@@ -13,8 +13,13 @@
       tablo betiğini bir kez çalıştırın.
    5. Yayınladığınızda tüm cihazlar otomatik bağlanır.
 
-   Güvenlik notu: buraya yazılan "anon public" anahtar Supabase tasarımı gereği
-   herkese açık olabilir; veri erişimi satır düzeyi güvenlik (RLS) ile sınırlıdır.
+   Güvenlik notu (2.29.0 / B3): buraya yazılan "anon public" anahtar Supabase
+   tasarımı gereği herkese açıktır. B3 incelemesinde görüldü ki canlı
+   veritabanındaki politika hâlâ anon rolüne tam okuma/yazma veriyor
+   ("for all to anon using (true) with check (true)"); bu durumda anahtarı
+   bilen herkes paylaşılan kaydı okuyup değiştirebilir. İstemci kodu bunu
+   kapatamaz — gerçek sınır R4 Auth + RLS'tir
+   (bkz. supabase/migrations/20261110_b3_anon_kapatma.sql, UYGULANMAMIŞTIR).
    Yalnızca "anon public" anahtar kullanın; "service_role" anahtarını ASLA
    yazmayın. Oda kodu ortak sırdır: bilen herkes o kayıtları görebildiği için
    tahmin edilemeyecek bir kod seçin. */
@@ -38,6 +43,16 @@
     otomatik: true,
 
     /* Bulut kontrol aralığı (saniye): 10–300. */
-    aralik: 20
+    aralik: 20,
+
+    /* ---- Düz metin parola aktarımı (B3 / 2.29.0) ----
+       false (VARSAYILAN, güvenli): kullanıcı parolaları paylaşılan JSONB
+       gövdesine YAZILMAZ ve ortak kayıttan GELEN parola yok sayılır; parola
+       yalnızca tanımlandığı cihazda geçerlidir.
+       true: eski davranış — düz metin parola paylaşılan kayda yazılır. Yalnızca
+       R4 Auth geçişine kadar çok cihazlı giriş zorunluysa ve risk bilinerek
+       açılmalıdır: kaydı okuyabilen herkes parolaları görür ve değiştirebilir.
+       Bu bayrak güvenlik sağlamaz; yalnızca geçiş dönemi uyumluluğudur. */
+    sifreAktarimi: false
   };
 })(window);

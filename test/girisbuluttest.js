@@ -1,12 +1,19 @@
-/* ISG Takip Merkezi - giriş öncesi bulut eşitlemesi testi (sahte Supabase).
-   Kanıtlanmak istenen davranışlar:
-     1) Uygulama açılırken (oturum yokken) bulut eşitlemesi BAŞLAR ve ortak
-        kayıttaki hesaplar yerele iner; taze tarayıcıda hesap bulunabilir.
-     2) Yerelde olmayan ama bulutta tanımlı hesap formdan giriş yapabilir:
-        giriş reddedilmeden önce ortak kayıt çekilir, doğrulama yeniden denenir.
-     3) Bu deneme sürerken kullanıcıya "ortak kayıt denetleniyor" bilgisi verilir.
-     4) Buluta ulaşılamıyorsa kullanıcı yanıltılmaz: hata mesajı bağlantı
-        denetimi önerir ve oturum açılmaz.
+/* İSG Takip Merkezi — giriş öncesi bulut eşitlemesi + B3 güvenlik testi
+   (sahte Supabase; canlı ağa istek GİTMEZ).
+
+   2.29.0 sonrası kanıtlanmak istenen davranışlar:
+     1) Oturum yokken bulut eşitlemesi başlar; ortak kayıttaki hesaplar yerele iner.
+     2) B3: ORTAK KAYITTAN GELEN düz metin parola kullanılmaz (varsayılan
+        `sifreAktarimi: false`). Yeni cihazda o parolayla oturum açılamaz.
+     3) B3: giriş hatası hesabın varlığını, pasifliğini ya da kayıtlı adresleri
+        ifşa etmez; tek genel metin döner.
+     4) Yavaş indirmede kullanıcı bilgilendirilir; indirme bitmeden yanlış hüküm
+        verilmez ve indirme tekrarlanmaz.
+     5) B3: buluta gönderilen gövdede düz metin parola YOKTUR; sağlık verisi yoktur;
+        cihazdaki kayıtlı parola korunur (kullanıcı kilitlenmez).
+     6) B3: istemci taraflı şifre sıfırlama kapalıdır — kod üretilmez, DOM'a
+        yazılmaz, localStorage kaydı oluşmaz, API dışarıya açık değildir.
+
    Çalıştırma: node test/girisbuluttest.js */
 const fs = require('fs');
 const path = require('path');
@@ -33,10 +40,10 @@ indexMetni.replace(/<script[^>]+src="(assets\/js\/[^"?]+)/g, function (_eslesme,
   return _eslesme;
 });
 
-/* Ortak kayıtta bulunan, yerelde HİÇ olmayan test hesabı */
+/* Sentetik hesaplar: gerçek kullanıcı/e-posta/parola kullanılmaz. */
 const BULUT_HESAP = {
-  id: 'ub-test', adSoyad: 'Bulut Kullanıcı', eposta: 'bulut.kullanici@ornek.com',
-  sifre: '2468', rol: 'uzman', gorev: 'İSG uzmanı', isyerleri: [], aktif: true, sonGiris: ''
+  id: 'ub-test', adSoyad: 'Bulut Kullanıcı', eposta: 'uzm@test.local',
+  sifre: '2468', rol: 'yetkili', gorev: 'İSG uzmanı', isyerleri: [], aktif: true, sonGiris: ''
 };
 
 function yanitla(govde, durumKodu) {
@@ -46,8 +53,8 @@ function yanitla(govde, durumKodu) {
     text: () => Promise.resolve(JSON.stringify(govde))
   };
 }
-
-/* Sahte PostgREST: tek satırlı isg_veri tablosu + damga yoklaması + koşullu PATCH */
+/* Sahte PostgREST: tek satırlı isg_veri tablosu + damga yoklaması + koşullu PATCH.
+   Gönderilen gövdeler `durum.gonderiler` içinde saklanır (B3 testi inceler). */
 function sahteFetch(durum, sayac, url, secenekler) {
   const ayrica = new URL(url);
   const yontem = (secenekler && secenekler.method) || 'GET';
@@ -66,11 +73,13 @@ function sahteFetch(durum, sayac, url, secenekler) {
   if (yontem === 'POST') {
     sayac.post += 1;
     const satir = govde[0];
+    durum.gonderiler.push(satir.veri);
     durum.satir = { oda: satir.oda, veri: satir.veri, guncelleme: satir.guncelleme };
     return yanitla(null, 201);
   }
   if (yontem === 'PATCH') {
     sayac.patch += 1;
+    durum.gonderiler.push(govde.veri);
     const beklenen = String(sorgu.get('guncelleme') || '').replace(/^eq\./, '');
     if (!durum.satir || durum.satir.guncelleme !== beklenen) { return yanitla([]); }
     durum.satir.veri = govde.veri;
@@ -84,9 +93,6 @@ function sahteFetch(durum, sayac, url, secenekler) {
    kapı (kapi) ile tutulur; test satırı hazırlayınca coz() ile bırakılır. */
 const PENCELER = [];
 
-/* `pretendToBeVisual` jsdom içinde çizim döngüsü (requestAnimationFrame)
-   çalıştırır; pencere kapatılmazsa Node süreci hiç sonlanmaz ve testi çağıran
-   çalıştırıcı (npm run test:giris, git kancası) asılı kalır. */
 function hepsiniKapat() {
   PENCELER.forEach(function (dom) {
     try { dom.window.close(); } catch (hata) { /* yok say */ }
@@ -110,7 +116,7 @@ function pencereKur(secenek) {
   pencere.HTMLElement.prototype.scrollIntoView = () => {};
 
   const sayac = { govde: 0, damga: 0, patch: 0, post: 0 };
-  const durum = { satir: null, cevrimdisi: !!sec.cevrimdisi, gecikme: sec.gecikme || 0 };
+  const durum = { satir: null, cevrimdisi: !!sec.cevrimdisi, gecikme: sec.gecikme || 0, gonderiler: [] };
   let kapiCoz = null;
   const kapi = new Promise((coz) => { kapiCoz = coz; });
 
@@ -128,9 +134,7 @@ function pencereKur(secenek) {
   return { pencere: pencere, ISG: pencere.ISG, sayac: sayac, durum: durum, coz: kapiCoz };
 }
 
-/* Açılışta (DOMContentLoaded) kurulan uygulamayı bekler; bazı jsdom
-   sürümlerinde hazır durum betik yüklenirken "complete" olur ve başlatma
-   eşzamanlı çalışır. Giriş katmanı yoksa elle başlatılır. */
+/* Açılışta (DOMContentLoaded) kurulan uygulamayı bekler. */
 async function uygulamayiBekle(pencere, ISG) {
   await bekle(80);
   if (!pencere.document.getElementById('girisKatman')) {
@@ -160,36 +164,6 @@ function uyariMetni(pencere) {
   return kutu ? String(kutu.textContent || '') : '';
 }
 
-function sifirlaUyariMetni(pencere) {
-  const kutu = pencere.document.getElementById('sifirlaUyari');
-  return kutu ? String(kutu.textContent || '') : '';
-}
-
-/* Şifre sıfırlama formu iki adımlıdır: 1) e-posta 2) kod + yeni şifre. */
-function sifirlaFormuGonder(pencere, eposta) {
-  const belge = pencere.document;
-  belge.getElementById('sifirlaEposta').value = eposta;
-  const form = belge.getElementById('sifirlaForm');
-  form.dispatchEvent(new pencere.Event('submit', { bubbles: true, cancelable: true }));
-  return form;
-}
-
-function sifirlaKoduGonder(pencere, eposta, kod, sifre) {
-  const form = pencere.document.getElementById('sifirlaForm');
-  form.elements.eposta.value = eposta;
-  form.elements.kod.value = kod;
-  form.elements.sifre.value = sifre;
-  form.elements.sifreTekrar.value = sifre;
-  form.dispatchEvent(new pencere.Event('submit', { bubbles: true, cancelable: true }));
-}
-
-/* E-posta servisi tanımsızken kod ekranda gösterilir (#sifirlaKod). */
-function ekrandakiKod(pencere) {
-  const kutu = pencere.document.getElementById('sifirlaKod');
-  const eslesme = String(kutu ? kutu.textContent : '').match(/\d{6}/);
-  return eslesme ? eslesme[0] : '';
-}
-
 function buluttakiHesap(durum, eposta) {
   const veri = (durum && durum.satir && durum.satir.veri) || {};
   const hesaplar = veri.kullanicilar || [];
@@ -199,53 +173,55 @@ function buluttakiHesap(durum, eposta) {
   return null;
 }
 
+/* Gövdede düz metin parola var mı? (B3 testi) */
+function govdedeParolaVar(durum) {
+  return (durum.gonderiler || []).some(function (veri) {
+    return (veri.kullanicilar || []).some(function (kisi) { return !!kisi && kisi.sifre !== undefined; });
+  });
+}
 (async function main() {
-  /* --- Senaryo 1: taze tarayıcı, ortak kayıtta hesap var --- */
+  /* --- Senaryo 1: taze tarayıcı; ortak kayıttaki hesap yerele iner ---
+     B3: gelen düz metin parola KULLANILMAZ, giriş yapılamaz, hata geneldir. */
   const a = pencereKur();
   a.durum.satir = bulutSatiri(a.ISG, [BULUT_HESAP]);
   a.coz();
   const katmanA = await uygulamayiBekle(a.pencere, a.ISG);
-  await bekle(120);
+  await bekle(150);
 
   ok(!!katmanA && katmanA.hidden === false, 'taze tarayıcıda giriş ekranı açıldı');
   ok(a.sayac.govde >= 1, 'oturum açılmadan önce ortak kayıt okundu (gövde isteği: ' +
     a.sayac.govde + ')');
   ok(!!a.ISG.depo.kullaniciEpostaBul(BULUT_HESAP.eposta),
     'ortak kayıttaki hesap giriş öncesi yerele indi');
+  const inenHesap = a.ISG.depo.kullaniciEpostaBul(BULUT_HESAP.eposta);
+  ok(!!inenHesap && !String(inenHesap.sifre || ''),
+    'B3: ortak kayıttan gelen düz metin parola yok sayıldı');
+  ok(!!inenHesap && inenHesap.ilkKurulum === true,
+    'B3: parolası aktarılmayan hesap "ilk kurulum" durumuna düştü');
 
   formuGonder(a.pencere, BULUT_HESAP.eposta, BULUT_HESAP.sifre);
-  await bekle(80);
-  const oturumA = a.ISG.yetki.oturum();
-  ok(!!oturumA && oturumA.eposta === BULUT_HESAP.eposta,
-    'taze tarayıcıda bulut hesabıyla giriş başarılı (' +
-    (oturumA ? oturumA.eposta : 'oturum yok') + ')');
-  ok(katmanA.hidden === true, 'giriş başarılı olunca giriş ekranı kapandı');
+  await bekle(250);
+  ok(!a.ISG.yetki.oturum(), 'B3: ortak kayıttaki parolayla yeni cihazda oturum AÇILMADI');
+  ok(uyariMetni(a.pencere).indexOf('E-posta veya şifre hatalı') >= 0,
+    'B3: hata metni genel ("' + uyariMetni(a.pencere) + '")');
+  ok(uyariMetni(a.pencere).indexOf('@') < 0 &&
+    uyariMetni(a.pencere).indexOf('Kayıtlı hesaplar') < 0,
+    'B3: hata metni kayıtlı e-posta listesi ifşa etmedi');
 
-  /* --- Senaryo 2: açılış eşitlemesi başarısız, kullanıcı erken davranıyor --- */
+  /* --- Senaryo 2: cihazda kayıtlı parola korunur (kilitlenme yok) --- */
   const b = pencereKur({ cevrimdisi: true });
   b.durum.satir = bulutSatiri(b.ISG, [BULUT_HESAP]);
   b.coz();
-  const katmanB = await uygulamayiBekle(b.pencere, b.ISG);
+  await uygulamayiBekle(b.pencere, b.ISG);
   await bekle(120);
-  ok(!b.ISG.depo.kullaniciEpostaBul(BULUT_HESAP.eposta),
-    'ilk eşitleme başarısızken hesap henüz yerelde yok');
-  ok(!!katmanB && katmanB.hidden === false, 'eşitleme hatası giriş ekranını engellemedi');
-
-  /* Bağlantı düzeldi; giriş denemesi ortak kaydı kendisi çeksin. */
-  b.durum.cevrimdisi = false;
-  b.durum.gecikme = 120;
-  const govdeOncesi = b.sayac.govde;
-  formuGonder(b.pencere, BULUT_HESAP.eposta, BULUT_HESAP.sifre);
-  await bekle(40);
-  ok(uyariMetni(b.pencere).indexOf('denetleniyor') >= 0,
-    'bulut denetimi sürerken kullanıcıya durum bildirildi ("' + uyariMetni(b.pencere) + '")');
-  await bekle(400);
-  ok(b.sayac.govde > govdeOncesi, 'giriş sırasında ortak kayıt yeniden çekildi');
-  const oturumB = b.ISG.yetki.oturum();
-  ok(!!oturumB && oturumB.eposta === BULUT_HESAP.eposta,
-    'yerelde olmayan hesap buluttan doğrulanıp giriş yaptı (' +
-    (oturumB ? oturumB.eposta : 'oturum yok') + ')');
-  ok(uyariMetni(b.pencere) === '', 'başarılı girişten sonra uyarı metni temizlendi');
+  const yerelK = b.ISG.depo.al().kullanicilar[0];
+  yerelK.sifre = 'cihaz-parolasi-1';
+  yerelK.ilkKurulum = false;
+  const birlesik = b.ISG.depo.birlestir(b.ISG.BOS_VERI(), b.durum.satir.veri);
+  b.ISG.depo.yukle(birlesik.veri);
+  const korunan = b.ISG.depo.kullaniciBul(yerelK.id);
+  ok(!!korunan && korunan.sifre === 'cihaz-parolasi-1',
+    'B3: birleştirme sonrası cihazdaki parola korundu (kullanıcı kilitlenmedi)');
 
   /* --- Senaryo 3: bulut kapalı, hesap yerelde de yok --- */
   const c = pencereKur({ cevrimdisi: true });
@@ -253,102 +229,102 @@ function buluttakiHesap(durum, eposta) {
   c.coz();
   const katmanC = await uygulamayiBekle(c.pencere, c.ISG);
   await bekle(120);
-  formuGonder(c.pencere, BULUT_HESAP.eposta, BULUT_HESAP.sifre);
-  await bekle(600);
+  formuGonder(c.pencere, 'gor@test.local', 'yanlis-parola');
+  await bekle(800);
   const uyariC = uyariMetni(c.pencere);
   ok(!c.ISG.yetki.oturum(), 'buluta ulaşılamıyorsa oturum açılmadı');
   ok(uyariC.indexOf('Ortak kayda ulaşılamadı') >= 0,
     'bağlantı hatası kullanıcıya açıkça bildirildi ("' + uyariC + '")');
   ok(!!katmanC && katmanC.hidden === false, 'başarısız denemeden sonra giriş ekranı açık kaldı');
-
   /* --- Senaryo 4: yerelde VAR olan hesapta hatalı şifre buluta sorulmaz --- */
   const d = pencereKur();
   d.durum.satir = bulutSatiri(d.ISG, [BULUT_HESAP]);
   d.coz();
   await uygulamayiBekle(d.pencere, d.ISG);
-  await bekle(120);
+  await bekle(150);
+  const dHesap = d.ISG.depo.al().kullanicilar[0];
+  const dEposta = dHesap.eposta;
+  dHesap.sifre = 'dogru-parola-2';
+  dHesap.ilkKurulum = false;
+  d.ISG.depo.kaydet();
   const oncesi = { govde: d.sayac.govde, patch: d.sayac.patch };
-  formuGonder(d.pencere, 'mehmetkurt0948@gmail.com', 'yanlis-sifre');
-  await bekle(300);
+  formuGonder(d.pencere, dEposta, 'yanlis-sifre');
+  await bekle(350);
   ok(!d.ISG.yetki.oturum(), 'hatalı şifreyle oturum açılmadı');
   ok(d.sayac.govde === oncesi.govde && d.sayac.patch === oncesi.patch,
     'bilinen hesapta hatalı şifre için gereksiz bulut isteği yapılmadı');
   ok(uyariMetni(d.pencere).indexOf('Ortak kayda ulaşılamadı') < 0,
-    'hatalı şifre mesajı bağlantı hatasıyla karıştırılmadı ("' +
-    uyariMetni(d.pencere) + '")');
+    'hatalı şifre mesajı bağlantı hatasıyla karıştırılmadı ("' + uyariMetni(d.pencere) + '")');
 
-  /* --- Senaryo 5: yavaş bağlantı (açılış indirmesi 4 sn sürüyor) ---
-     Kullanıcı indirme bitmeden şifresini yazıp Enter'a bastı. Açılıştaki
-     eşitleme "meşgul" gerekçesiyle düşürülmemeli; indirme biter bitmez giriş
-     İKİNCİ KEZ BASKI GEREKMEDEN tamamlanmalı. (Sahadaki şikâyet: yöneticinin
-     oluşturduğu hesap telefonda "kullanıcı bulunamadı" veriyordu.) */
-  const e = pencereKur({ gecikme: 4000 });
+  /* --- Senaryo 5: yavaş bağlantı (açılış indirmesi 2,5 sn sürüyor) ---
+     Kullanıcı indirme bitmeden Enter'a basar: bekleme bilgisi görünür; indirme
+     bitince hüküm verilir, indirme tekrarlanmaz. (B3: parola aktarılmadığı için
+     oturum yine açılmaz.) */
+  const e = pencereKur({ gecikme: 1200 });
   e.durum.satir = bulutSatiri(e.ISG, [BULUT_HESAP]);
   e.coz();
   await uygulamayiBekle(e.pencere, e.ISG);
-  e.durum.istekler = []; /* bundan sonrası: yalnızca giriş sırasında yapılan istekler */
+  const govdeOncesi = e.sayac.govde;
   formuGonder(e.pencere, BULUT_HESAP.eposta, BULUT_HESAP.sifre);
-  await bekle(1200);
-  const uyariBekleme = uyariMetni(e.pencere);
-  ok(!e.ISG.yetki.oturum(), 'yavaş bağlantıda indirme bitmeden oturum açılmadı');
-  ok(uyariBekleme.indexOf('ortak kayıt denetleniyor') >= 0,
-    'indirme sürerken kullanıcıya bekleme bilgisi verildi ("' + uyariBekleme + '")');
-  ok(uyariBekleme.indexOf('bulunamadı') < 0,
-    'indirme bitmeden "kullanıcı bulunamadı" denmedi ("' + uyariBekleme + '")');
-  let girisE = null;
-  for (let i = 0; i < 60; i += 1) {
-    girisE = e.ISG.yetki.oturum();
-    if (girisE) { break; }
-    await bekle(250);
-  }
-  ok(!!girisE && girisE.kullaniciId === BULUT_HESAP.id,
-    'yavaş bağlantıda ikinci kez basmadan giriş tamamlandı (' +
-    (girisE ? girisE.kullaniciId : 'oturum yok') + ')');
-  const indirmeSayisi = e.durum.istekler.filter(function (s) { return s.indexOf('select=') === 0; }).length;
-  ok(indirmeSayisi === 0,
-    'başarılı açılış indirmesi giriş için yeniden yapılmadı (yeniden indirme: ' + indirmeSayisi + ')');
-  ok(uyariMetni(e.pencere).indexOf('Ortak kayda ulaşılamadı') < 0,
-    'yavaş bağlantı bağlantı hatası gibi sunulmadı');
+  await bekle(300);
+  ok(uyariMetni(e.pencere).indexOf('ortak kayıt denetleniyor') >= 0,
+    'indirme sürerken kullanıcıya bekleme bilgisi verildi ("' + uyariMetni(e.pencere) + '")');
+  ok(!e.ISG.yetki.oturum(), 'indirme bitmeden oturum açılmadı');
+  await bekle(6000);
+  ok(!e.ISG.yetki.oturum(), 'B3: indirme sonrası da oturum açılmadı (parola aktarılmaz)');
+  ok(uyariMetni(e.pencere).indexOf('E-posta veya şifre hatalı') >= 0,
+    'indirme sonrası hüküm genel metinle verildi ("' + uyariMetni(e.pencere) + '")');
+  ok(e.sayac.govde - govdeOncesi <= 2,
+    'giriş için gövde tekrar tekrar indirilmedi (' + (e.sayac.govde - govdeOncesi) + ')');
 
-  /* --- Senaryo 6: yeni cihazda şifre sıfırlama hesabı buluttan bulur --- */
+  /* --- Senaryo 6: B3 — gönderilen gövdede düz metin parola ve sağlık verisi yok --- */
   const f = pencereKur({ cevrimdisi: true });
-  f.durum.satir = bulutSatiri(f.ISG, [BULUT_HESAP]);
   f.coz();
-  const katmanF = await uygulamayiBekle(f.pencere, f.ISG);
-  await bekle(220);
-  ok(!!katmanF && katmanF.hidden === false, 'senaryo 6: taze tarayıcıda giriş ekranı açık');
-  ok(!f.ISG.depo.kullaniciEpostaBul(BULUT_HESAP.eposta),
-    'senaryo 6: hesap bu cihazda tanımlı değil (açılış eşitlemesi başarısız)');
-
-  /* Bağlantı düzeldi: kod isteği hesabı kendisi bulmalı. */
+  await uygulamayiBekle(f.pencere, f.ISG);
+  await bekle(150);
+  const fYon = f.ISG.depo.al().kullanicilar[0];
+  fYon.sifre = 'gizli-parola-3';
+  fYon.ilkKurulum = false;
+  f.ISG.depo.al().saglikTakip = [{ id: 's1', tani: 'gizli saglik kaydi' }];
+  f.ISG.depo.kaydet();
   f.durum.cevrimdisi = false;
-  f.durum.gecikme = 120;
-  const govdeOncesiF = f.sayac.govde;
-  sifirlaFormuGonder(f.pencere, BULUT_HESAP.eposta);
-  await bekle(700);
-  ok(f.sayac.govde > govdeOncesiF,
-    'şifre sıfırlama da hesabı ortak kayıtta aradı (gövde isteği: ' + f.sayac.govde + ')');
-  ok(!!f.ISG.depo.kullaniciEpostaBul(BULUT_HESAP.eposta),
-    'sıfırlama öncesi ortak kayıttaki hesap yerele indi');
-  ok(sifirlaUyariMetni(f.pencere).indexOf('bulunamadı') < 0,
-    'ortak kayıttaki hesap için "kullanıcı bulunamadı" denmedi ("' + sifirlaUyariMetni(f.pencere) + '")');
-  const kodF = ekrandakiKod(f.pencere);
-  ok(/^\d{6}$/.test(kodF), 'doğrulama kodu ekranda gösterildi (' + kodF + ')');
+  f.ISG.bulut.ayarYaz({
+    url: 'https://ornek.supabase.co', anahtar: 'anon-test', oda: 'test-oda',
+    otomatik: false, aralik: 30
+  });
+  await f.ISG.bulut.gonder(true);
+  await bekle(200);
+  ok(f.durum.gonderiler.length >= 1, 'gönderim yapıldı (gövde sayısı: ' + f.durum.gonderiler.length + ')');
+  const sonGovde = f.durum.gonderiler[f.durum.gonderiler.length - 1] || {};
+  ok(!govdedeParolaVar(f.durum), 'B3: buluta gönderilen gövdede düz metin parola YOK');
+  ok(Array.isArray(sonGovde.saglikTakip) && sonGovde.saglikTakip.length === 0,
+    'B3: sağlık verisi buluta gönderilmedi');
+  ok(Object.keys(sonGovde).every((alan) => [
+    'surum', 'olusturma', 'ayarlar', 'kurumlar', 'isyerleri', 'kullanicilar', 'personel',
+    'egitimler', 'riskler', 'olaylar', 'dosyalar', 'belgeler', 'planlar', 'tespitler',
+    'riskEkipleri', 'acilPlanlar', 'mevzuat', 'talepler', 'denetim', 'senkron', 'saglikTakip'
+  ].indexOf(alan) >= 0), 'gönderi gövdesi açık alan listesiyle sınırlı');
 
-  /* --- Senaryo 7: yenilenen şifre beklemeden ortak kayda yazılır --- */
-  const YENI_SIFRE = 'yeni-sifre-9137';
-  sifirlaKoduGonder(f.pencere, BULUT_HESAP.eposta, kodF, YENI_SIFRE);
-  let bulutHesabi = null;
-  for (let i = 0; i < 14; i += 1) {
-    bulutHesabi = buluttakiHesap(f.durum, BULUT_HESAP.eposta);
-    if (bulutHesabi && bulutHesabi.sifre === YENI_SIFRE) { break; }
-    await bekle(250);
-  }
-  const yerelHesap = f.ISG.depo.kullaniciEpostaBul(BULUT_HESAP.eposta);
-  ok(!!yerelHesap && yerelHesap.sifre === YENI_SIFRE, 'yenilenen şifre bu cihazda geçerli');
-  ok(!!bulutHesabi && bulutHesabi.sifre === YENI_SIFRE,
-    'yenilenen şifre ortak kayda anında yazıldı (buluttaki: ' +
-    (bulutHesabi ? bulutHesabi.sifre : 'hesap yok') + ')');
+  /* --- Senaryo 7: B3 — istemci taraflı şifre sıfırlama kapalı --- */
+  const g = pencereKur({ cevrimdisi: true });
+  g.coz();
+  await uygulamayiBekle(g.pencere, g.ISG);
+  await bekle(150);
+  const sekme = g.pencere.document.querySelector('[data-giris-sekme="sifirla"]');
+  if (sekme) { sekme.click(); }
+  await bekle(100);
+  const belge = g.pencere.document;
+  ok(!belge.getElementById('sifirlaKod'), 'B3: kod kutusu (#sifirlaKod) DOM\'da yok');
+  ok(!belge.getElementById('sifirlaEposta'), 'B3: sıfırlama e-posta alanı DOM\'da yok');
+  ok(!!belge.getElementById('sifirlaBilgi') &&
+    String(belge.getElementById('sifirlaBilgi').textContent).indexOf('kapalı') >= 0,
+    'B3: sıfırlama sekmesi kapalı olduğunu bildiriyor');
+  ok(g.pencere.localStorage.getItem('isgtakip.sifirlama') === null,
+    'B3: sıfırlama kaydı localStorage\'a yazılmadı');
+  ok(typeof g.ISG.giris.kodGonder === 'undefined' && typeof g.ISG.giris.sifreSifirla === 'undefined',
+    'B3: sıfırlama API\'si (kodGonder/sifreSifirla) dışarıya kapalı');
+  ok(typeof g.ISG.yetki.korunmasiz === 'undefined',
+    'B3: yetki.korunmasiz API\'si kaldırıldı');
 
   console.log(process.exitCode ? 'SONUC: FAIL' : 'SONUC: PASS');
   hepsiniKapat(); /* jsdom zamanlayicilari process'i ayakta tutmasin */
@@ -358,3 +334,8 @@ function buluttakiHesap(durum, eposta) {
   hepsiniKapat();
   process.exit(1);
 });
+
+
+
+
+﻿

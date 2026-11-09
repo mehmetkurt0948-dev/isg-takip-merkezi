@@ -361,6 +361,49 @@
 
   /* ---------- Aktarım ---------- */
 
+  /* ---------- Gönderi gövdesi (B3 / 2.29.0) ----------
+     Ortak kayda gönderilen alanlar AÇIK listedir: veri kümesine ileride eklenen
+     yeni bir üst düzey alan kendiliğinden paylaşılan kayda sızmaz.
+     Kullanıcı kayıtlarındaki düz metin `sifre` alanı, site sahibi
+     `bulut-kimlik.js` içinde `sifreAktarimi: true` demedikçe GÖNDERİLMEZ.
+     Sağlık verisi ayrı kasada tutulur ve gövdeye hiçbir koşulda girmez. */
+  var GOVDE_ALANLARI = [
+    'surum', 'olusturma', 'ayarlar',
+    'kurumlar', 'isyerleri', 'kullanicilar', 'personel',
+    'egitimler', 'riskler', 'olaylar', 'dosyalar', 'belgeler',
+    'planlar', 'tespitler', 'riskEkipleri', 'acilPlanlar', 'mevzuat',
+    'talepler', 'denetim', 'senkron'
+  ];
+
+  function sifreAktarilirMi() {
+    try {
+      if (typeof ISG.sifreAktarimiAcik === 'function') { return ISG.sifreAktarimiAcik(); }
+    } catch (hata) { /* yok say */ }
+    var kimlik = global.ISG_KIMLIK || {};
+    return kimlik.sifreAktarimi === true;
+  }
+
+  function gonderiGovdesi() {
+    var veri = ISG.depo.al() || {};
+    var kopya = {};
+    GOVDE_ALANLARI.forEach(function (alan) {
+      if (veri[alan] !== undefined) { kopya[alan] = veri[alan]; }
+    });
+    /* Sağlık verisi paylaşılan gövdeye girmez (kasada tutulur). */
+    kopya.saglikTakip = [];
+    if (Array.isArray(kopya.kullanicilar) && !sifreAktarilirMi()) {
+      kopya.kullanicilar = kopya.kullanicilar.map(function (kisi) {
+        if (!kisi || typeof kisi !== 'object') { return kisi; }
+        var temiz = {};
+        Object.keys(kisi).forEach(function (alan) {
+          if (alan !== 'sifre') { temiz[alan] = kisi[alan]; }
+        });
+        return temiz;
+      });
+    }
+    return kopya;
+  }
+
   function gonder(elle, cakismaDenemesi) {
     if (!hazirMi()) { return Promise.resolve(false); }
     if (istekSuruyor) { return Promise.resolve(false); }
@@ -369,7 +412,7 @@
     asama('senkron');
 
     var zaman = new Date().toISOString();
-    var govde = ISG.depo.al();
+    var govde = gonderiGovdesi();
     var gonderilenSurum = durum.degisiklikNo;
     /* Satirin bizde gorulen son damgasi: kosullu yazmanin referansi. */
     var gorulen = durum.sonUzakZaman;
@@ -739,21 +782,30 @@
     if (typeof fn === 'function') { aboneler.push(fn); }
   }
 
-  /* Supabase SQL editöründe bir kez çalıştırılacak kurulum betiği. */
-  var SQL = [
-    'create table if not exists public.isg_veri (',
-    '  oda text primary key,',
-    '  veri jsonb not null,',
-    '  guncelleme timestamptz not null default now()',
-    ');',
+  /* B3 (2.29.0): İstemci dosyasından SQL politika üretimi kaldırıldı.
+     Eski sürüm burada `for all to anon using (true) with check (true)` politikası
+     oluşturan bir betik gösteriyordu: siteyi açan herkes (anon anahtarı istemci
+     paketinde olduğu için) paylaşılan JSONB gövdesini okuyup yazabiliyordu.
+     İstemciden bu betiği kaldırmak canlı veritabanındaki politikayı SİLMEZ;
+     gerçek kapatma sunucu tarafında yapılır (bkz. supabase/migrations/
+     20261110_b3_anon_kapatma.sql — bu dosya UYGULANMAMIŞTIR, yalnızca plandır).
+     Arayüz bu metni bilgilendirme olarak gösterir; betik çalıştırılabilir SQL
+     içermez. */
+  var SUNUCU_NOTU = [
+    'Ortak kayıt (Supabase) güvenliği istemciden yönetilmez.',
     '',
-    'alter table public.isg_veri enable row level security;',
+    'Önemli: RLS politikaları bu ekrandan oluşturulmaz. Eski sürümlerde',
+    'gösterilen betik "for all to anon using (true) with check (true)"',
+    'politikası oluşturuyordu; bu politika paylaşılan kaydı herkese açık',
+    'yazılabilir yapar ve B3 açığının sunucu tarafındaki dayanağıdır.',
     '',
-    'drop policy if exists "isg_veri_anon" on public.isg_veri;',
-    'create policy "isg_veri_anon" on public.isg_veri',
-    '  for all to anon',
-    '  using (true)',
-    '  with check (true);'
+    'Yapılması gerekenler (yönetici onayı ve sunucu erişimi ile):',
+    '  1) supabase/migrations/20261110_b3_anon_kapatma.sql dosyasını inceleyin.',
+    '  2) Supabase Auth (R4) geçişini tamamlayın; tablo erişimini anon yerine',
+    '     "authenticated" rolüne ve satır sahipliğine bağlayın.',
+    '  3) Eski düz metin şifreleri paylaşılan gövdeden temizleyin.',
+    '',
+    'Bu uygulama canlı veritabanına bağlanıp politika değiştirmez.'
   ].join('\n');
 
   /* Açılışta kayıtlı ayarları ve son eşitleme zamanını geri yükler. */
@@ -816,7 +868,7 @@
     kimlikUygula: kimlikUygula,
     kimlikVarMi: function () { return !!kimlikOku(); },
     kimlikKapaliMi: kimlikKapaliMi,
-    sqlMetni: function () { return SQL; },
+    sqlMetni: function () { return SUNUCU_NOTU; },
     tablo: TABLO
   };
 })(window);

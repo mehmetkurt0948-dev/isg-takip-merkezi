@@ -62,17 +62,18 @@ function sunucuBaslat() {
     await new Promise((r) => setTimeout(r, 250));
   };
   kontrol('Giriş katmanı açılışta görünür', d.getElementById('girisKatman').hidden === false);
-  /* R0 (2.28.0): kurulum hesabı şifresiz doğar; ilk açılışta şifre belirlenir. */
-  d.getElementById('girisEposta').value = 'mehmetkurt0948@gmail.com';
-  d.getElementById('girisSifre').value = '1234';
-  d.getElementById('girisForm').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
-  await new Promise((r) => setTimeout(r, 250));
-  kontrol('Şifresiz hesap ilk kurulum adımına yönlendirilir',
-    d.getElementById('kurulumForm').hidden === false && !ISG.yetki.oturum());
-  d.getElementById('kurulumSifre').value = 'Kurulum123';
-  d.getElementById('kurulumSifreTekrar').value = 'Kurulum123';
-  d.getElementById('kurulumForm').dispatchEvent(new w.Event('submit', { bubbles: true, cancelable: true }));
-  await new Promise((r) => setTimeout(r, 250));
+  /* B3 (2.29.0): ortak kayıt yapılandırılmış kurulumda istemci taraflı ilk
+     şifre belirleme KAPALIDIR (adresi bilen kişi yönetici şifresini belirleyemez).
+     Test, giriş yapabilmek için yönetici şifresini fixture olarak yazar. */
+  kontrol('B3: ortak kayıtlı kurulumda ilk şifre yolu kapalı', (function () {
+    try { ISG.depo.ilkSifreBelirle('mehmetkurt0948@gmail.com', 'Kurulum123'); return false; }
+    catch (hata) { return /kapalı/i.test(hata.message); }
+  })());
+  const yonHesap = D.kullaniciEpostaBul('mehmetkurt0948@gmail.com');
+  yonHesap.sifre = 'Kurulum123';
+  yonHesap.ilkKurulum = false;
+  D.kaydet();
+  await girisYap('mehmetkurt0948@gmail.com', 'Kurulum123');
   kontrol('Yönetici oturumu açıldı', !!ISG.yetki.oturum() && ISG.yetki.oturum().rol === 'yonetici');
 
   /* Site boş açılır; belge akışı gerçekçi bir işyeri ve kontrol kataloğu

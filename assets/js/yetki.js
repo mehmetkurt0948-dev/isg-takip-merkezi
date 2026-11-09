@@ -40,10 +40,16 @@
       aciklama: 'Atandığı işyerlerinde çalışır; değişiklikler yetki modeline göre doğrudan ya da onaya gönderilir.',
       tumIsyerleri: false, dogrudanYazar: false, onaylar: false, yonetir: false
     },
+    /* Görüntüleyici: kesinlikle salt okunur. Kayıt oluşturamaz/değiştiremez/
+       silemez, onay talebi oluşturamaz, onay kararı veremez, veri içe aktaramaz,
+       kullanıcı/rol yönetemez; yalnızca atandığı işyerlerini görür.
+       `saltOkunur` bayrağı 2.29.0'da açıkça işaretlendi: arayüzdeki rol tablosu
+       bu bayrağı okur, böylece ekranda yazan yetki ile gerçek yetki ayrışmaz. */
     goruntuleyici: {
       id: 'goruntuleyici', ad: 'Görüntüleyici', kisa: 'Görüntüleyici',
-      aciklama: 'Yalnızca okuma yetkisi; hiçbir kaydı değiştiremez.',
-      tumIsyerleri: false, dogrudanYazar: false, onaylar: false, yonetir: false
+      aciklama: 'Yalnızca okuma yetkisi; hiçbir kaydı değiştiremez, onay talebi oluşturamaz.',
+      tumIsyerleri: false, dogrudanYazar: false, onaylar: false, yonetir: false,
+      saltOkunur: true
     }
   };
 
@@ -1432,12 +1438,15 @@
     D.denetimEkle(kayit);
   }
 
-  /* Şifre sıfırlama gibi oturum öncesi meşru işlemler için korumasız erişim. */
-  function korunmasiz(ad) {
-    var asil = orijinal[ad] || D[ad];
-    if (typeof asil !== 'function') { throw new Error('Bilinmeyen depo işlemi: ' + ad); }
-    return function () { return asil.apply(D, arguments); };
-  }
+  /* B3 (2.29.0): `korunmasiz` kaldırıldı.
+     Eski sürümde `ISG.yetki.korunmasiz('sifreGuncelle')` sarmalayıcıyı atlayıp
+     düz metin şifre yazan alt seviye mutatöre doğrudan erişim veriyordu; tarayıcı
+     konsolundan tek satırla yönetici hesabı devralınabiliyordu. Üretimde hiçbir
+     genel API oturum/kapsam denetimini atlayarak depo yazma fonksiyonu döndürmez.
+     Oturumsuz meşru tek yol yerel ilk kurulumdur (`depo.ilkSifreBelirle`); o da
+     bulut yapılandırılmış kurulumlarda kendini reddeder (bkz. depo.js).
+     Bu bir güvenlik SINIRI DEĞİLDİR: paylaşılan Supabase kaydı anon anahtarıyla
+     hâlâ yazılabilir; gerçek sınır R4 Auth + RLS'tir (bkz. README). */
 
   /* ---------- Yönetim yazmalarının kapsam denetimi ----------
      Her yönetim eyleminin hedefi ayrı okunur; denetim depo yazımından ÖNCE
@@ -1466,6 +1475,29 @@
     });
     if (yoneticiler.length !== 1) { return false; }
     return yoneticiler[0].id === kullanici.id;
+  }
+
+  /* ---------- Son SİSTEM yöneticisi koruması (2.29.0 / Aşama 3.1) ----------
+     `sonYoneticiMi` yalnızca "hiç yönetim hesabı kalmasın" kilidini korur.
+     Sistem geneli yetki (Sistem Yöneticisi ya da açık "Tüm işyerleri") tek bir
+     hesapta kaldıysa, o hesabın silinmesi/pasife alınması/rolünün düşürülmesi
+     sistemi kilitlemez ama SİSTEM YETKİSİZ bırakır: kurum açma, "tüm işyerleri"
+     verme ve onay modeli değiştirme artık hiçbir hesapta olamaz. Bu yüzden son
+     sistem geneli hesabı ayrıca korunur. */
+  function sistemGeneliMi(kullanici) {
+    if (!kullanici || kullanici.aktif === false) { return false; }
+    var rol = rolTanimi(kullanici.rol);
+    if (!rol.yonetir) { return false; }
+    if (rol.sistem === true) { return true; }
+    return kullanici.tumIsyerleri === true;
+  }
+
+  function sonSistemYoneticisiMi(kullanici) {
+    if (!sistemGeneliMi(kullanici)) { return false; }
+    var id = String(kullanici.id || '');
+    return !(D.al().kullanicilar || []).some(function (kisi) {
+      return kisi && String(kisi.id) !== id && sistemGeneliMi(kisi);
+    });
   }
 
   function isyeriYazmaDenetle(girdi) {
@@ -1614,10 +1646,20 @@
     if (pasif && sonYoneticiMi(mevcut)) {
       throw yonetimReddi('Son yönetici hesabı pasife alınamaz; önce yeni bir yönetici atayın.');
     }
+    /* 2.29.0: son SİSTEM yetkili hesabı da korunur (sistem yetkisiz kalmasın). */
+    if (pasif && sonSistemYoneticisiMi(mevcut)) {
+      throw yonetimReddi('Son sistem yöneticisi hesabı pasife alınamaz; önce yeni bir sistem yöneticisi atayın.');
+    }
     /* Rol düşürmesi de kilitleme üretir: hesap açık kalsa bile sistem yönetimsiz
        kalırsa hiçbir yönetim işlemi yapılamaz. */
     if (mevcut && rolTanimi(rolYeni).yonetir !== true && sonYoneticiMi(mevcut)) {
       throw yonetimReddi('Son yönetici hesabının rolü düşürülemez; önce yeni bir yönetici atayın.');
+    }
+    /* 2.29.0: sistem geneli yetki de tek hesapta kalıyorsa düşürülemez. */
+    if (mevcut && sonSistemYoneticisiMi(mevcut) &&
+      !(rolTanimi(rolYeni).sistem === true || (rolTanimi(rolYeni).yonetir && tumu))) {
+      throw yonetimReddi('Son sistem yöneticisinin rolü/yetkisi düşürülemez; ' +
+        'önce yeni bir sistem yöneticisi atayın.');
     }
     if (y.tum) { return; }
 
@@ -1660,6 +1702,10 @@
     if (!hedef) { return; }
     if (sonYoneticiMi(hedef)) {
       throw yonetimReddi('Son yönetici hesabı silinemez; önce yeni bir yönetici atayın.');
+    }
+    /* 2.29.0: son sistem yetkili hesabı silinemez (sistem yetkisiz kalmasın). */
+    if (sonSistemYoneticisiMi(hedef)) {
+      throw yonetimReddi('Son sistem yöneticisi hesabı silinemez; önce yeni bir sistem yöneticisi atayın.');
     }
     if (y.tum) { return; }
     if (!kullaniciYonetimKapsaminda(hedef)) {
@@ -1713,9 +1759,10 @@
        · Başka hesabın şifresini yalnızca sistem geneli yetkili yönetici
          (destek amacıyla) değiştirebilir; sınırlı yönetici kapsam dışı hesaba
          dokunamaz.
-     Tek meşru oturumsuz yol şifre sıfırlama akışıdır: `giris.js` → `sifreSifirla`
-     e-posta kodunu kendi içinde doğrular ve `yetki.korunmasiz('sifreGuncelle')`
-     ile bu sarmalayıcıyı atlar. */
+     B3 (2.29.0): eskiden şifre sıfırlama akışı `yetki.korunmasiz('sifreGuncelle')`
+     ile bu sarmalayıcıyı atlıyordu. O kaçış yolu kaldırıldı; oturumsuz şifre
+     yazma yolu yoktur. İstemcide üretilen sıfırlama kodu güvenilir bir sınır
+     olmadığı için şifre sıfırlama özelliği kapatıldı (bkz. giris.js). */
   (function () {
     var ad = 'sifreGuncelle';
     var asil = D[ad];
@@ -1765,9 +1812,9 @@
         return sonuc;
       }
       if (rol.id !== 'yetkili') {
-        throw new Error(rol.saltOkunur
-          ? 'Salt okunur hesap kayıt değiştiremez.'
-          : 'Görüntüleyici hesabıyla kayıt değiştirilemez.');
+        throw new Error(rol.id === 'goruntuleyici'
+          ? 'Görüntüleyici hesabıyla kayıt değiştirilemez.'
+          : 'Salt okunur hesap kayıt değiştiremez.');
       }
       var isyeriId = hedefIsyeri(ad, args);
       if (!isyeriId) {
@@ -1848,6 +1895,8 @@
     kullaniciYonetimKapsaminda: kullaniciYonetimKapsaminda,
     kapsamMetni: kapsamMetni,
     sonYoneticiMi: sonYoneticiMi,
+    sonSistemYoneticisiMi: sonSistemYoneticisiMi,
+    sistemGeneliMi: sistemGeneliMi,
     kapsamliVeri: kapsamliVeri,
     gorunum: function () { return kapsamliVeri(D.al()); },
     izin: izin,
@@ -1875,7 +1924,6 @@
     talepOnayla: talepOnayla,
     talepReddet: talepReddet,
     denetimListe: denetimListe,
-    korunmasiz: korunmasiz,
     etiket: function (ad) { return ETIKETLER[ad] || ad; }
   };
 })(window);

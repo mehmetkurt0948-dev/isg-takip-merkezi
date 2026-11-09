@@ -263,8 +263,18 @@ if (ok(duzenleAc('isyeri-B'), 'isyeri B duzenleme akisi basladi')) {
     'reddedilen istek kayda dokunmadi');
 
   /* 6b) Depo katmani: iceri aktarma / bulut birlesimi gibi yetki kapisindan
-     gecmeyen yazmalarda kurum disi atama dusurulur, silinmis hesap korunur. */
-  const kapisiz = Y.korunmasiz('isyeriKaydet');
+     gecmeyen yazmalarda kurum disi atama dusurulur, silinmis hesap korunur.
+     B3 (2.29.0): `yetki.korunmasiz` kaldirildi; ayni normalizasyon artik
+     `depo.iceAktar` (yonetici yolu) uzerinden sinanir. */
+  const kapisiz = (kayit) => {
+    const veri = JSON.parse(JSON.stringify(D.al()));
+    const liste = veri.isyerleri || [];
+    const kopya = Object.assign({}, kayit);
+    const sira = liste.findIndex((x) => x.id === kayit.id);
+    if (sira >= 0) { liste[sira] = kopya; } else { liste.push(kopya); }
+    D.iceAktar(JSON.stringify(veri));
+    return (D.al().isyerleri || []).filter((x) => x.id === kayit.id)[0];
+  };
   const sonuc = kapisiz(Object.assign({}, isyeriKaydi('isyeri-A'), {
     uzmanGorevlendirmeleri: [
       { kullaniciId: 'u-uzman-a1', aktif: true },

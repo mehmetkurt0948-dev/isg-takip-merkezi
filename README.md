@@ -1187,6 +1187,60 @@ Notlar:
 
 ## 10. Bu sürümde neler değişti?
 
+### 2.29.0 — B3 kritik güvenlik düzeltmesi: hesap devralma yolları kapatıldı
+
+B3 incelemesinde, **oturum açmamış** bir kişinin yönetici dâhil herhangi bir
+hesabı ele geçirebildiği ve paylaşılan bulut kaydını değiştirebildiği
+doğrulandı. Bu sürüm istemci tarafında kapatılabilen yolları kapatır.
+
+- **`ISG.yetki.korunmasiz` kaldırıldı.** Eski API, yetki sarmalayıcısını atlayıp
+  düz metin şifre yazan alt seviye mutatöre doğrudan erişim veriyordu; tarayıcı
+  konsolundan tek satırla herhangi bir hesabın şifresi değiştirilebiliyordu.
+  Üretimde artık oturum/kapsam denetimini atlayan genel yazma API'si yoktur.
+- **İstemci taraflı şifre sıfırlama kapatıldı.** Kod istemcide üretiliyor,
+  `localStorage['isgtakip.sifirlama']` içinde saklanıyor ve aynı istemcide
+  doğrulanıyordu; posta servisi tanımsızken kod ekrana basılıyordu. Artık kod
+  üretilmez, DOM'a yazılmaz, kaydı tutulmaz; `kodGonder`, `kodDogrulama`,
+  `sifreSifirla` API'leri kaldırıldı. Sekme yalnızca bilgilendirme gösterir.
+  Güvenli sıfırlama sunucu tarafı doğrulama (R4 Supabase Auth) ile gelecektir.
+- **İlk kurulum yetkiye bağlandı.** Şifresi belirlenmemiş bir hesabın ilk
+  şifresini belirleme yolu yalnızca **ortak kayıt kapalı** (tek cihaz)
+  kurulumlarda açıktır; bulut yapılandırılmışsa `depo.ilkSifreBelirle` kendini
+  reddeder. Yayındaki pakette bulut kimliği gömülü olduğu için bu yol kapalıdır:
+  yönetici şifresini kullanıcı yönetiminden belirler.
+- **Hesap envanteri ifşa edilmiyor.** Giriş ekranındaki “Kayıtlı hesaplar: …”
+  listesi kaldırıldı; tanınmayan e-posta, pasif hesap ve hatalı şifre **aynı
+  genel** “E-posta veya şifre hatalı.” metnini görür.
+- **Bulut gövdesi açık alan listesine bağlandı.** Paylaşılan kayda gönderilen
+  üst düzey alanlar tek listede tanımlıdır; sağlık verisi hiçbir koşulda
+  gönderilmez ve **düz metin parola gönderilmez** (`bulut-kimlik.js` →
+  `sifreAktarimi`, varsayılan `false`). Ortak kayıttan **gelen** parola da yok
+  sayılır; cihazdaki kayıtlı parola korunur, kullanıcı kilitlenmez.
+- **İstemciden SQL politikası üretimi kaldırıldı.** Bulut paneli artık
+  `for all to anon using (true) with check (true)` betiğini göstermez/üretmez;
+  yalnızca sunucu tarafı kurulum notunu gösterir. **Bu, canlı veritabanındaki
+  politikayı kaldırmaz** (aşağıdaki açık risklere bakın).
+- **Rol yetkileri:** Görüntüleyici `saltOkunur` olarak açıkça işaretlendi, arayüz
+  rol tablosu bu bayrağı okur (artık “Değişiklik onaya gider” yazmaz). **Son
+  sistem yöneticisi** ayrıca korunur: son sistem geneli yetkili hesap
+  silinemez, pasife alınamaz, rolü/yetkisi düşürülemez (önce yeni bir sistem
+  yöneticisi atanmalı).
+- **Yeni testler:** `test/sifirlamaguvenlik_test.js` (B3, 14 senaryo),
+  `test/yetkirol_test.js` (roller, 18 senaryo) ve `test/girisbuluttest.js`
+  güvenlik iddialarına göre yeniden yazıldı.
+
+**Kırıcı davranış değişiklikleri (bilinçli):**
+
+1. **Şifre sıfırlama yok.** Şifresini unutan kullanıcının şifresini yönetici
+   yeniler; kendi kendine sıfırlama R4 Auth ile gelecek.
+2. **Parola cihaza bağlı.** Varsayılan ayarda parola paylaşılan kayda gitmediği
+   için **ikinci cihazda o parolayla giriş yapılamaz**. Çok cihazlı giriş
+   zorunluysa `bulut-kimlik.js` içinde `sifreAktarimi: true` yazılabilir; bu,
+   düz metin parolayı paylaşılan kayda geri koyar ve **açık risk** kabul etmek
+   demektir (R4 Auth'a kadar geçici).
+3. Bulut kimliği gömülü kurulumlarda şifresi hiç belirlenmemiş hesap, giriş
+   ekranından şifre belirleyemez (yönetici belirler).
+
 ### 2.28.0 — Varsayılan yönetici şifresi kaldırıldı; uzman görevlendirmesi ve onay yetkisi (A′)
 
 - **R0 — varsayılan yönetici şifresi yok.** Boş şifreli `YONETICI_HESAP`
@@ -1306,31 +1360,31 @@ Notlar:
   mutatörü artık yetki katmanından geçer: **oturum yoksa çağrı reddedilir**
   (veriye dokunulmaz), oturum sahibi yalnız **kendi** şifresini değiştirebilir,
   başka hesabın şifresini yalnızca **sistem geneli yetkili yönetici**
-  değiştirebilir ve her değişiklik denetim izine yazılır. Şifre sıfırlama akışı
-  oturumsuz çalışmaya devam eder: e-posta kodu doğrulandıktan sonra
-  `yetki.korunmasiz('sifreGuncelle')` çağrılır (`giris.js` → `sifreSifirla`).
+  değiştirebilir ve her değişiklik denetim izine yazılır.
+  **2.29.0 (B3):** sıfırlama akışının kullandığı `yetki.korunmasiz(...)` kaçış
+  yolu kaldırıldı; istemci taraflı sıfırlama kapatıldı. Oturumsuz şifre yazma
+  yolu yoktur (yerel ilk kurulum hariç; o da bulut yapılandırılmışsa kapalıdır).
 - **Test ağı kesildi (R5, düzeltildi).** `test/bulutgiristest.js` üretim
   Supabase satırını çekmeyi bıraktı: sentetik veri + stub `fetch` ile çalışır
   (ağ çağrısı sayısı 0), dosyada gerçek adres, oda kodu, e-posta veya parola
   yoktur; gömülü bulut kimliği testte devre dışı bırakılır.
-- **Supabase RLS yok (R4, açık — 2.28.0'da plan hazır).** Tablo politikası
-  `for all to anon using (true) with check (true)`; gömülü `anon` anahtarı
-  tasarımı gereği herkese açıktır. Yani istemci tarafı yetki kuralları
-  **güvenlik sınırı değildir**. 2.28.0'da geçiş planı ve betik taslağı yazıldı
-  (`PLAN-R4-SUPABASE.md`, `supabase/migrations/20261108_r4_auth_rls.sql`) ama
-  **canlı projeye hiçbir DDL uygulanmadı**; istemci Auth'a taşınmadı. Canlıya
-  yayın öncesi RLS + Supabase Auth geçişi tamamlanmalıdır (bkz. §8 Bilinen
-  sınırlar).
-- **R4'ün somut sonucu — hesap devralma (R6, açık, yüksek).** `depo.yukle` ve
-  `depo.birlestir` oturum denetiminden geçmediği için gelen veri kümesindeki
-  `kullanicilar[].sifre` alanı yerel kaydın üzerine yazılır. Oturum **yokken**
-  çağrılan bir yükleme, yönetici hesabının parolasını değiştirebiliyor
-  (2.27.0'da sonda ile doğrulandı: `1234` → dışarıdan verilen değer, kurum adı
-  da değişti). Aynı etki bulut satırına doğrudan yazılarak da elde edilir,
-  çünkü `anon` anahtarı istemcidedir. Bu yüzden **çözüm istemci tarafında
-  parola koruma kuralı eklemek değil**, R4'teki sunucu tarafı yetkilendirmedir;
-  `yukle`/`birlestir`/`damgala` sarmalayıcıları geçici bir yumuşatma olarak
-  değerlendirilmelidir. R4 ile birlikte, **canlıya yayın öncesi** kapatılmalıdır.
+- **Supabase RLS yok (R4, AÇIK — 2.29.0'da da açık).** Tablo politikası hâlâ
+  `for all to anon using (true) with check (true)` olabilir; gömülü `anon`
+  anahtarı tasarımı gereği herkese açıktır. Yani istemci tarafı yetki kuralları
+  **güvenlik sınırı değildir**. 2.29.0'da istemci dosyasından SQL politika
+  üretimi **kaldırıldı** ve sunucu tarafı plan yazıldı
+  (`supabase/migrations/20261110_b3_anon_kapatma.sql`) ama **canlı projeye
+  hiçbir DDL uygulanmadı**; politika kaldırılmış sayılmaz. Canlıya yayın öncesi
+  RLS + Supabase Auth geçişi tamamlanmalıdır (bkz. §8 Bilinen sınırlar).
+- **R4'ün somut sonucu — hesap devralma (R6, 2.29.0'da KISMEN kapandı).**
+  `depo.yukle` artık ortak kayıttan gelen `kullanicilar[].sifre` alanını **yok
+  sayar** ve cihazdaki parolayı korur; buluta gönderilen gövdede de düz metin
+  parola bulunmaz. Ancak **doğrudan REST çağrısı** yapan bir saldırgan `anon`
+  anahtarıyla satırı yazmaya devam edebilir: paylaşılan gövdedeki roller,
+  işyerleri ve kayıtlar hâlâ değiştirilebilir; oturum kaydı imzasız olduğu için
+  tarayıcı deposunu yazabilen kişi var olan bir hesabın kimliğiyle işlem
+  yapabilir. Bu yüzden **çözüm istemci tarafında değil**, R4'teki sunucu tarafı
+  yetkilendirmededir. R4 ile birlikte, **canlıya yayın öncesi** kapatılmalıdır.
 
 ### 2.26.0 — Rol ≠ kapsam: atamasız yönetici artık hiçbir işyerini görmüyor
 

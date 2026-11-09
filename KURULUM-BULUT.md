@@ -34,9 +34,19 @@ Toplam süre: yaklaşık 5 dakika.
 
 ## 2) Tabloyu oluşturma (yaklaşık 1 dk)
 
+> ⚠️ **2.29.0 (B3) uyarısı.** Eski sürümler burada, tabloyu `anon` rolüne tam
+> okuma/yazma açan bir politika betiği gösteriyordu
+> (`for all to anon using (true) with check (true)`). Bu politika paylaşılan
+> kaydı **herkese açık yazılabilir** yapar: anahtarı bilen herkes bütün veriyi
+> okuyup değiştirebilir. Sitedeki Bulut paneli artık **SQL üretmez**; politika
+> oluşturma istemciye bırakılmaz.
+>
+> Güvenli kurulum için **Supabase Auth (R4)** geçişi gerekir. Hazırlanan (ancak
+> **uygulanmamış**) plan: `supabase/migrations/20261110_b3_anon_kapatma.sql`.
+> Bu dosya canlı veritabanına uygulanmadan anon erişimi kapanmış sayılmaz.
+
 1. Sol menüde **SQL Editor**'ü açın (**New query**).
-2. Aşağıdaki betiği yapıştırıp **Run** düğmesine basın
-   (bu betikle sitedeki *Ayarlar → Bulut eşitleme* panelinde gösterilen betik aynıdır):
+2. Tabloyu oluşturun (yalnızca tablo; politika aşağıdaki uyarıya göre ayrıca ele alınır):
 
 ```sql
 create table if not exists public.isg_veri (
@@ -46,13 +56,13 @@ create table if not exists public.isg_veri (
 );
 
 alter table public.isg_veri enable row level security;
-
-drop policy if exists "isg_veri_anon" on public.isg_veri;
-create policy "isg_veri_anon" on public.isg_veri
-  for all to anon
-  using (true)
-  with check (true);
 ```
+
+> RLS açıktır ama **politika yoktur**: bu durumda tabloya anon erişimi kapalıdır
+> ve uygulama eşitleme yapamaz. Politika, R4 Auth geçişiyle birlikte
+> `authenticated` rolüne ve satır sahipliğine göre yazılmalıdır. Geçiş
+> tamamlanana kadar bilinçli bir geçici çözüm uygulanacaksa, bunun tüm veriyi
+> herkese açık yazılabilir yaptığı açıkça kabul edilmelidir.
 
 Başarılıysa `Success. No rows returned` yazar.
 
@@ -109,8 +119,17 @@ Bunu yazılım tarafı doldurup yayınlayacaktır; el ile düzenlemeniz gerekmez
 ## Güvenlik notu
 
 - Kimlik dosyasına yalnızca **anon public** anahtar gömülür; `service_role` asla gömülmez.
-- Tablo, RLS ile `anon` rolüne açıktır ancak **oda kodu** bilinmeden kayıtlara
-  erişilemez (URL sorgusu `oda eq.` filtresi ile çalışır). Oda kodunu tahmin
-  edilemez seçmek bu nedenle önemlidir.
+- **2.29.0 (B3) düzeltmesi:** Oda kodu bir güvenlik sınırı **değildir**; eski
+  belgelerdeki "oda kodu bilinmeden kayıtlara erişilemez" ifadesi yanlıştı.
+  Anon anahtarı istemci paketinde olduğu için tablo satırları filtresiz de
+  listelenebilir. Bu nedenle:
+  - Kullanıcı parolaları artık paylaşılan gövdeye **yazılmaz** (varsayılan);
+    ortak kayıttan gelen parola da **yok sayılır** (`bulut-kimlik.js` →
+    `sifreAktarimi`, varsayılan `false`).
+  - Parola yalnızca tanımlandığı cihazda geçerlidir; çok cihazlı giriş için
+    Supabase Auth (R4) gerekir. Geçici olarak eski davranış isteniyorsa
+    `sifreAktarimi: true` yazılabilir — bu, düz metin parolayı paylaşılan kayda
+    geri koyar ve **açık risk** kabul etmek demektir.
 - Yerel kayıt her zaman önceliklidir: bulut yalnızca kayıt bazlı birleştirme
   yapar, elle silinen kayıtlar "mezar taşı" mekanizmasıyla geri gelmez.
+- Sağlık verisi paylaşılan gövdeye hiçbir koşulda gönderilmez (ayrı kasa).

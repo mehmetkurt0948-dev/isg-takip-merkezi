@@ -95,13 +95,14 @@ function bekle(ms) {
   doc.querySelector('[data-giris-sekme="sifirla"]').click();
   await bekle(60);
   kontrol('Şifremi unuttum formu açılır', doc.getElementById('sifirlaForm').hidden === false && doc.getElementById('girisForm').hidden === true);
-  kontrol('Sıfırlama ilk adımı görünür', doc.getElementById('sifirlaAdim1').hidden === false && doc.getElementById('sifirlaAdim2').hidden === true);
-  doc.getElementById('sifirlaEposta').value = 'mehmetkurt0948@gmail.com';
-  doc.getElementById('sifirlaForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
-  await bekle(160);
-  kontrol('Kod adımı açıldı', doc.getElementById('sifirlaAdim2').hidden === false && doc.getElementById('sifirlaAdim1').hidden === true);
-  kontrol('Servis yokken kod ekranda gösterilir', doc.getElementById('sifirlaKodKutu').hidden === false && /^\d{6}$/.test(metin('#sifirlaKod')), metin('#sifirlaKod'));
-  ISG.giris.sifirlamaSil();
+  kontrol('B3: sıfırlama kapalı olduğunu bildirir', /kapalı/i.test(metin('#sifirlaBilgi')), metin('#sifirlaBilgi'));
+  kontrol('B3: doğrulama kodu DOM\'da gösterilmez',
+    !doc.getElementById('sifirlaKod') && !doc.getElementById('sifirlaKodKutu'));
+  kontrol('B3: sıfırlama kaydı localStorage\'a yazılmadı',
+    window.localStorage.getItem('isgtakip.sifirlama') === null);
+  kontrol('B3: sıfırlama API\'si dışarıya kapalı',
+    typeof ISG.giris.kodGonder === 'undefined' && typeof ISG.giris.sifreSifirla === 'undefined');
+  kontrol('B3: yetki.korunmasiz kaldırıldı', typeof ISG.yetki.korunmasiz === 'undefined');
   doc.querySelector('[data-giris-sekme="giris"]').click();
   await bekle(40);
 
@@ -113,19 +114,20 @@ function bekle(ms) {
     await bekle(220);
   };
 
-  /* R0 (2.28.0): kurulum hesabı ŞİFRESİZ doğar. Bilinen varsayılan şifre
-     yayındaki her kurulumda aynı kimlik bilgisi demekti; giriş ekranı ilk
-     açılışta tek seferlik şifre belirleme adımını zorunlu kılar. */
+  /* B3 (2.29.0): İlk kurulum (şifre belirleme) yalnızca ORTAK KAYIT KAPALI
+     kurulumda açıktır. Yayındaki pakette bulut kimliği gömülü olduğu için bu yol
+     KAPALIDIR: adresi bilen bir kişi yönetici hesabının ilk şifresini belirleyemez.
+     Yönetici şifresini kullanıcı yönetiminden belirler. Test, giriş yapabilmek
+     için şifreyi fixture olarak yazar (test verisi, üretim yolu değil). */
   const ILK_SIFRE = 'Kurulum123';
   const kurulumHesap = () => ISG.depo.kullaniciEpostaBul('mehmetkurt0948@gmail.com');
   kontrol('Kurulum hesabı şifresiz doğar', ISG.giris.ilkKurulumMu(kurulumHesap()));
-
-  const kurulumGonder = async (sifre, tekrar) => {
-    doc.getElementById('kurulumSifre').value = sifre;
-    doc.getElementById('kurulumSifreTekrar').value = tekrar === undefined ? sifre : tekrar;
-    doc.getElementById('kurulumForm').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
-    await bekle(180);
-  };
+  kontrol('B3: ortak kayıtlı kurulum algılanıyor', ISG.bulutYapilandirilmis() === true);
+  let ilkSifreReddi = '';
+  try { ISG.depo.ilkSifreBelirle('mehmetkurt0948@gmail.com', ILK_SIFRE); }
+  catch (hata) { ilkSifreReddi = hata.message; }
+  kontrol('B3: yetkisiz kişi ilk yönetici şifresini belirleyemez',
+    /kapalı/i.test(ilkSifreReddi) && ISG.giris.ilkKurulumMu(kurulumHesap()), ilkSifreReddi);
 
   /* 2.26.0: kurulum hesabı kapsamsız gelir (rol ≠ kapsam). Bu kontrol dosyası
      boş veriyle bütün ekranları dolaştığı için yöneticiye "tüm işyerleri"
@@ -135,23 +137,20 @@ function bekle(ms) {
     .filter((k) => k.eposta === 'mehmetkurt0948@gmail.com')[0];
   if (acilisYonetici) { acilisYonetici.tumIsyerleri = true; ISG.depo.kaydet(); }
 
+  /* Fixture: şifre test tarafından atanır (üretimde yönetici belirler). */
+  kurulumHesap().sifre = ILK_SIFRE;
+  kurulumHesap().ilkKurulum = false;
+  ISG.depo.kaydet();
+
   await girisYap('mehmetkurt0948@gmail.com', '1234');
-  kontrol('Şifresiz hesapta şifre denemesi oturum açmaz', !ISG.yetki.oturum());
-  kontrol('Giriş yerine ilk kurulum adımı açılır',
-    doc.getElementById('kurulumForm').hidden === false && doc.getElementById('girisForm').hidden === true);
+  kontrol('Hatalı şifrede oturum açılmaz', !ISG.yetki.oturum());
+  kontrol('B3: giriş yerine ilk kurulum formu açılmaz',
+    doc.getElementById('kurulumForm').hidden === true);
+  kontrol('B3: hata metni hesap varlığını/şifresizliğini ifşa etmez',
+    /E-posta veya şifre hatalı/i.test(metin('#girisUyari')) &&
+    !/şifre belirlenmemiş/i.test(metin('#girisUyari')), metin('#girisUyari'));
 
-  await kurulumGonder('1234');
-  kontrol('İlk kurulum kısa şifreyi reddeder',
-    /en az 8 karakter/i.test(metin('#kurulumUyari')) && !ISG.yetki.oturum(), metin('#kurulumUyari'));
-  await kurulumGonder(ILK_SIFRE, 'Kurulum124');
-  kontrol('İlk kurulum şifre tekrarı uyuşmazlığını reddeder',
-    /uyuşmuyor/i.test(metin('#kurulumUyari')) && !ISG.yetki.oturum(), metin('#kurulumUyari'));
-
-  await kurulumGonder(ILK_SIFRE);
-  kontrol('İlk kurulum şifreyi belirledi', kurulumHesap().sifre === ILK_SIFRE, String(kurulumHesap().sifre));
-  kontrol('İlk kurulum işareti temizlendi', !ISG.giris.ilkKurulumMu(kurulumHesap()));
-  kontrol('İlk kurulum denetim kaydı yazıldı',
-    (ISG.depo.al().denetim || []).some((k) => k.islem === 'ilkKurulum'));
+  await girisYap('mehmetkurt0948@gmail.com', ILK_SIFRE);
   kontrol('Yönetici oturumu açıldı', !!ISG.yetki.oturum() && ISG.yetki.oturum().rol === 'yonetici');
   kontrol('Giriş katmanı kapandı', doc.getElementById('girisKatman').hidden === true);
   kontrol('Gövde oturum sınıfı temizlendi', !doc.body.classList.contains('oturum-yok'));
@@ -163,12 +162,14 @@ function bekle(ms) {
   ISG.yetki.oturumKapat();
   ISG.giris.goster();
   await girisYap('mehmetkurt0948@gmail.com', 'yanlis');
-  kontrol('Hatalı şifre uyarısı', doc.getElementById('girisUyari').hidden === false && /Şifre hatalı/.test(metin('#girisUyari')), metin('#girisUyari'));
+  kontrol('Hatalı şifre uyarısı', doc.getElementById('girisUyari').hidden === false && /şifre hatalı/i.test(metin('#girisUyari')), metin('#girisUyari'));
   kontrol('Hatalı girişte oturum açılmaz', !ISG.yetki.oturum());
 
   await girisYap('admin@isg.local', '1234');
-  kontrol('Kayıtsız e-postada kayıtlı hesaplar hatırlatılır',
-    /kayıtlı kullanıcı bulunamadı/i.test(metin('#girisUyari')) && /mehmetkurt0948@gmail\.com/.test(metin('#girisUyari')),
+  kontrol('B3: kayıtsız e-postada kayıtlı hesaplar ifşa edilmez',
+    /E-posta veya şifre hatalı/i.test(metin('#girisUyari')) &&
+    !/mehmetkurt0948@gmail\.com/.test(metin('#girisUyari')) &&
+    !/Kayıtlı hesaplar/i.test(metin('#girisUyari')),
     metin('#girisUyari'));
   kontrol('Kayıtsız e-postada oturum açılmaz', !ISG.yetki.oturum());
 
@@ -184,11 +185,10 @@ function bekle(ms) {
   kontrol('Site boş açılıyor: işyeri yok', bos.isyerleri.length === 0, String(bos.isyerleri.length));
   kontrol('Site boş açılıyor: personel yok', bos.personel.length === 0, String(bos.personel.length));
   kontrol('Site boş açılıyor: tüm kayıt listeleri boş', doluDolanlar.length === 0, doluDolanlar.join(', '));
-  /* R0 (2.28.0): ilk kurulumda yazılan `sifre/ilkKurulum` denetim kaydı da
-     oturum kayıtlarıyla birlikte beklenen izdir. */
-  kontrol('Boş açılışta denetim izinde yalnızca oturum ve ilk kurulum kayıtları var',
-    bos.denetim.length > 0 && bos.denetim.every((k) => k.tur === 'giris' || k.tur === 'cikis' ||
-      (k.tur === 'sifre' && k.islem === 'ilkKurulum')),
+  /* B3 (2.29.0): istemci taraflı şifre sıfırlama kapalıdır; denetim izinde
+     yalnızca oturum kayıtları beklenir (`ilkKurulum` kaydı üretimde yoktur). */
+  kontrol('Boş açılışta denetim izinde yalnızca oturum kayıtları var',
+    bos.denetim.length > 0 && bos.denetim.every((k) => k.tur === 'giris' || k.tur === 'cikis'),
     bos.denetim.map((k) => k.tur + '/' + k.islem).join(', '));
   kontrol('Boş açılışta örnek (@ornek.com) hesap yok',
     !bos.kullanicilar.some((k) => /@ornek\.com$/i.test(String(k.eposta || ''))),
@@ -1952,19 +1952,43 @@ function bekle(ms) {
 
 
 
-  console.log('\n12d) Şifre sıfırlama kodu');
-  const sifirlama = await ISG.giris.kodGonder('mehmetkurt0948@gmail.com');
-  kontrol('6 haneli kod üretildi', /^\d{6}$/.test(sifirlama.kayit.kod), sifirlama.kayit.kod);
-  kontrol('Kod 10 dakika geçerli', sifirlama.kayit.sonGecerlilik - sifirlama.kayit.olusturma === 600000);
-  kontrol('E-posta servisi tanımsızken kod gönderilmedi olarak işaretlenir', sifirlama.sonuc.gonderildi === false);
-  let hataliKodReddedildi = false;
-  try { ISG.giris.kodDogrula('mehmetkurt0948@gmail.com', '000000'); } catch (e) { hataliKodReddedildi = /Kod hatalı/.test(e.message); }
-  kontrol('Hatalı kod reddedildi', hataliKodReddedildi);
-  ISG.giris.sifreSifirla('mehmetkurt0948@gmail.com', sifirlama.kayit.kod, 'yeniSifre9', 'yeniSifre9');
-  kontrol('Şifre güncellendi', ISG.depo.kullaniciEpostaBul('mehmetkurt0948@gmail.com').sifre === 'yeniSifre9');
-  kontrol('Kod kaydı temizlendi', ISG.giris.sifirlamaOku() === null);
-  ISG.yetki.korunmasiz('sifreGuncelle')('mehmetkurt0948@gmail.com', '1234');
-  kontrol('Şifre sınama için geri alındı', ISG.depo.kullaniciEpostaBul('mehmetkurt0948@gmail.com').sifre === '1234');
+  console.log('\n12d) Şifre sıfırlama kapalı (B3)');
+  /* 2.29.0: istemci taraflı sıfırlama kaldırıldı. Kod üretilmez, DOM'a yazılmaz,
+     localStorage'a kaydedilmez, kod doğrulama API'si yoktur; parola yalnızca
+     oturumlu yetkili yollar ve yerel ilk kurulum ile yazılır. */
+  kontrol('Sıfırlama API yüzeyi kapalı',
+    typeof ISG.giris.kodGonder === 'undefined' && typeof ISG.giris.sifreSifirla === 'undefined' &&
+    typeof ISG.giris.sifirlamaOku === 'undefined');
+  kontrol('Sıfırlama kapalı bilgisi veriliyor',
+    typeof ISG.giris.sifirlamaBilgi === 'string' && /kapalı/i.test(ISG.giris.sifirlamaBilgi));
+  kontrol('Sıfırlama kaydı yok', window.localStorage.getItem('isgtakip.sifirlama') === null);
+  const sifreOncesi = kurulumHesap().sifre;
+  /* Sahte sıfırlama kaydı parola değiştirmez. */
+  window.localStorage.setItem('isgtakip.sifirlama', JSON.stringify({
+    eposta: 'mehmetkurt0948@gmail.com', kod: '123456', olusturma: Date.now(),
+    sonGecerlilik: Date.now() + 600000, deneme: 0, gonderildi: true
+  }));
+  let sifreDegisti = false;
+  try {
+    if (typeof ISG.giris.sifreSifirla === 'function') {
+      ISG.giris.sifreSifirla('mehmetkurt0948@gmail.com', '123456', 'yeniSifre9', 'yeniSifre9');
+      sifreDegisti = true;
+    }
+  } catch (hata) { sifreDegisti = false; }
+  kontrol('B3: sahte localStorage kaydı parolayı değiştirmedi',
+    !sifreDegisti && kurulumHesap().sifre === sifreOncesi,
+    String(kurulumHesap() && kurulumHesap().sifre));
+  window.localStorage.removeItem('isgtakip.sifirlama');
+  /* Oturumsuz parola yazma yolu yoktur. */
+  const oturumVardi = !!ISG.yetki.oturum();
+  ISG.yetki.oturumKapat();
+  let oturumsuzRed = '';
+  try { ISG.depo.sifreGuncelle('mehmetkurt0948@gmail.com', '1234'); }
+  catch (hata) { oturumsuzRed = hata.message; }
+  kontrol('B3: oturumsuz parola güncelleme reddedildi', /oturum/i.test(oturumsuzRed), oturumsuzRed);
+  kontrol('B3: reddedilen istek parolayı değiştirmedi', kurulumHesap().sifre === sifreOncesi);
+  kontrol('B3: yetki.korunmasiz yok', typeof ISG.yetki.korunmasiz === 'undefined');
+  if (oturumVardi) { ISG.yetki.oturumAc(kurulumHesap()); }
 
   console.log('\n13) Yönetim raporu');
   await sayfaAc('#rapor');
@@ -2184,8 +2208,9 @@ function bekle(ms) {
     ['bulutUrl', 'bulutAnahtar', 'bulutOda', 'bulutAralik', 'bulutOtomatik', 'bulutYukari',
       'bulutDurumSatir', 'bulutUyari', 'bulutKes', 'bulutSimdi', 'bulutSql']
       .every((id) => !!doc.getElementById(id)));
-  kontrol('Bulut SQL betiği dolduruldu',
-    /create table if not exists public\.isg_veri/.test((doc.getElementById('bulutSql') || {}).textContent || ''));
+  kontrol('Bulut paneli sunucu notunu gösteriyor (SQL üretilmiyor)',
+    /RLS politikaları bu ekrandan oluşturulmaz/.test((doc.getElementById('bulutSql') || {}).textContent || '') &&
+    !/create policy "isg_veri_anon"/.test((doc.getElementById('bulutSql') || {}).textContent || ''));
   /* Yayınlanan kimlik (bulut-kimlik.js) dolu olduğu için site artık varsayılan
      olarak buluta bağlıdır; düğmeler görünür gelir. Elle bağlantıyı kesen cihazda
      gizlendiği 21b bölümünde doğrulanır. */
@@ -2477,7 +2502,7 @@ function bekle(ms) {
   const bulutDiyalog = doc.getElementById('bulutDiyalog');
   const bulutForm = doc.getElementById('bulutForm');
   kontrol('Bulut diyaloğu açıldı', bulutDiyalog.open === true);
-  kontrol('SQL betiği diyaloğa yazıldı', /create table if not exists public\.isg_veri/.test(metin('#bulutSql')));
+  kontrol('SQL betiği diyaloğa yazıldı', /RLS politikaları bu ekrandan oluşturulmaz/.test(metin('#bulutSql')));
   kontrol('Bağlantı yokken kes/eşitle gizli, yukarı seçeneği açık',
     doc.getElementById('bulutKes').hidden === true && doc.getElementById('bulutSimdi').hidden === true &&
     doc.getElementById('bulutYukari').closest('label').hidden === false);

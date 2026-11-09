@@ -1572,7 +1572,10 @@
           });
         });
       isyeri.uzmanGorevlendirmeleri = atamalar;
-      isyeri.onayYetkilisiId = String(isyeri.onayYetkilisiId || '').trim();
+      /* B3/2.29.0: kurum dışı görevlendirme yalnız yetki kapısında değil, içe
+         aktarma ve bulut birleşiminde de düşürülür (tek kaynak: kurumIciAtamalar). */
+      isyeri.uzmanGorevlendirmeleri = kurumIciAtamalar(isyeri, veri);
+      isyeri.onayYetkilisiId = kurumIciOnayYetkilisi(isyeri, veri);
     });
 
     /* Uzman sınıfı (A/B/C) tek biçime indirilir; tanınmayan değer boşaltılır.
@@ -1944,6 +1947,10 @@
       var veri = veriTamamla(girdi);
       /* Eski/uzak JSON içindeki sağlık satırları kasaya aktarılmaz. */
       veri.saglikTakip = [];
+      /* B3 (2.29.0): paylaşılan kayıttan gelen parola güvenilmez; varsayılan
+         olarak yok sayılır ve cihazdaki kayıtlı parola korunur (bkz.
+         sifreKuraliUygula). Kullanıcı güncelleme sonrası kilitlenmez. */
+      sifreKuraliUygula(depoDurumu.veri, veri);
       depoDurumu.veri = veri;
       temelAl(veri);
       try {
@@ -2124,6 +2131,23 @@
     return atamalar;
   }
 
+  /* Kurum içi onay yetkilisi: başka kurumun hesabı seçilmişse seçim düşürülür;
+     tanınmayan ya da pasif hesap seçimi korunur (arayüzde "geçersiz atama"
+     olarak görünür). Tek karar noktası: hem isyeriKaydet hem veriTamamla. */
+  function kurumIciOnayYetkilisi(isyeri, veri) {
+    var yetkiliId = String((isyeri && isyeri.onayYetkilisiId) || '').trim();
+    if (!yetkiliId) { return ''; }
+    var isyeriKurum = String((isyeri && isyeri.kurumId) || '');
+    if (!isyeriKurum) { return yetkiliId; }
+    var hesap = (veri.kullanicilar || []).filter(function (kullanici) {
+      return kullanici && String(kullanici.id) === yetkiliId;
+    })[0];
+    if (!hesap) { return yetkiliId; }
+    var hesapKurum = String(hesap.kurumId || '');
+    if (hesapKurum && hesapKurum !== isyeriKurum) { return ''; }
+    return yetkiliId;
+  }
+
   ISG.depo.isyeriKaydet = function (kayit) {
     var veri = depo.al();
     /* Alanı hiç göndermeyen çağrı (içe aktarma, test fikstürü) mevcut atamayı
@@ -2141,20 +2165,8 @@
       }
     }
     kayit.uzmanGorevlendirmeleri = kurumIciAtamalar(kayit, veri);
-    /* Atanan onay yetkilisi başka kurumun hesabıysa seçim düşürülür; tanınmayan
-       ya da pasif hesap seçimi korunur (arayüzde "geçersiz atama" olarak görünür). */
-    var yetkiliId = String(kayit.onayYetkilisiId || '').trim();
-    if (yetkiliId) {
-      var yetkiliHesap = (veri.kullanicilar || []).filter(function (kullanici) {
-        return kullanici && String(kullanici.id) === yetkiliId;
-      })[0];
-      var isyeriKurum = String(kayit.kurumId || '');
-      if (yetkiliHesap && isyeriKurum) {
-        var yetkiliKurum = String(yetkiliHesap.kurumId || '');
-        if (yetkiliKurum && yetkiliKurum !== isyeriKurum) { yetkiliId = ''; }
-      }
-    }
-    kayit.onayYetkilisiId = yetkiliId;
+    /* Atanan onay yetkilisi başka kurumun hesabıysa seçim düşürülür (tek kaynak). */
+    kayit.onayYetkilisiId = kurumIciOnayYetkilisi(kayit, veri);
     var sonuc = kaydetListede(veri.isyerleri, kayit, 'iy');
     if (kayit.ana) {
       veri.isyerleri.forEach(function (isyeri) { if (isyeri.id !== sonuc.id) { isyeri.ana = false; } });
@@ -3043,9 +3055,10 @@
 
   /* DİKKAT: bu fonksiyon yetki katmanından geçen genel yoldur; oturum ve kapsam
      denetimi `yetki.js` içindeki sarmalayıcıda yapılır (oturum yoksa ret, oturum
-     varsa yalnız kendi şifresi ya da sistem geneli yetkili yönetici). Oturumsuz
-     meşru yol şifre sıfırlamadır ve kod doğrulamasının ardından
-     `yetki.korunmasiz('sifreGuncelle')` ile çağrılır (bkz. giris.js). */
+     varsa yalnız kendi şifresi ya da sistem geneli yetkili yönetici).
+     B3 (2.29.0): eskiden oturumsuz şifre yazma yolu `yetki.korunmasiz(...)` ile
+     bu fonksiyona ulaşıyordu; o kaçış yolu kaldırıldı. Oturumsuz tek meşru yol
+     aşağıdaki `ilkSifreBelirle`dir ve yalnızca bulut kapalı kurulumda çalışır. */
   ISG.depo.sifreGuncelle = function (eposta, yeniSifre) {
     var kullanici = ISG.depo.kullaniciEpostaBul(eposta);
     if (!kullanici) { return null; }
@@ -3056,6 +3069,103 @@
        düşmezse giriş ekranı hesabı sürekli kurulum adımına yönlendirirdi. */
     kullanici.ilkKurulum = !String(kullanici.sifre || '');
     if (!depo.kaydet()) {
+      throw new Error('Şifre bu cihazın kayıtlarına yazılamadı; depolama alanı dolmuş olabilir.');
+    }
+    return kullanici;
+  };
+
+  /* ---------- Oturumsuz parola yazma yolu (B3 / 2.29.0) ---------- */
+
+  /* Ortak kayıt (bulut) bu kurulumda yapılandırılmış mı?
+     Siteye gömülü kimlik doluysa ya da kullanıcı elle ayar girdiyse true.
+     Yerel-only kurulumda false döner. */
+  ISG.bulutYapilandirilmis = function () {
+    var BUL = ISG.bulut;
+    if (!BUL) { return false; }
+    try {
+      if (typeof BUL.hazirMi === 'function' && BUL.hazirMi()) { return true; }
+    } catch (hata) { /* yok say */ }
+    try {
+      if (typeof BUL.kimlikVarMi === 'function' && BUL.kimlikVarMi() &&
+        !(typeof BUL.kimlikKapaliMi === 'function' && BUL.kimlikKapaliMi())) { return true; }
+    } catch (hata) { /* yok say */ }
+    return false;
+  };
+
+  /* Ortak kayıtla DÜZ METİN parola taşınsın mı? Varsayılan HAYIR: paylaşılan
+     JSONB gövdesi anon anahtarıyla okunabildiği için parola oraya yazılmaz.
+     Yalnızca site sahibi `bulut-kimlik.js` içinde `sifreAktarimi: true` yazarak
+     R4 Auth öncesi çok cihazlı girişi bilinçli olarak açabilir. Bu bayrak
+     güvenlik sağlamaz; düz metin parolayı paylaşılan kayda geri koyar. */
+  ISG.sifreAktarimiAcik = function () {
+    var kimlik = global.ISG_KIMLIK || {};
+    return kimlik.sifreAktarimi === true;
+  };
+
+  /* Gelen (ortak kayıttan indirilen) kullanıcı listesine parola kuralını uygular:
+       · `sifreAktarimi` kapalıyken gelen `sifre` SİLİNİR (paylaşılan gövdedeki
+         parola hiçbir zaman güvenilir kabul edilmez),
+       · cihazda kayıtlı parola varsa korunur → kullanıcı güncelleme sonrası
+         kilitlenmez,
+       · `ilkKurulum` bayrağı şifreden yeniden türetilir. */
+  function sifreKuraliUygula(yerel, gelen) {
+    if (!gelen || !Array.isArray(gelen.kullanicilar)) { return gelen; }
+    var aktarim = ISG.sifreAktarimiAcik();
+    var harita = {};
+    (yerel && Array.isArray(yerel.kullanicilar) ? yerel.kullanicilar : []).forEach(function (kisi) {
+      if (!kisi) { return; }
+      if (kisi.id) { harita['i:' + kisi.id] = kisi; }
+      if (kisi.eposta) { harita['e:' + String(kisi.eposta).trim().toLowerCase()] = kisi; }
+    });
+    gelen.kullanicilar.forEach(function (kisi) {
+      if (!kisi || typeof kisi !== 'object') { return; }
+      var onceki = harita['i:' + String(kisi.id || '')] ||
+        harita['e:' + String(kisi.eposta || '').trim().toLowerCase()] || null;
+      /* DİKKAT: `kisi` ile `onceki` AYNI nesne olabilir (birleştirme yerel kaydın
+         referansını döndürür). Bu yüzden değerler silmeden ÖNCE okunur; aksi
+         hâlde cihazdaki parola kendi kendine silinir. */
+      var yerelSifre = onceki ? String(onceki.sifre || '') : '';
+      var yerelDegisim = onceki ? String(onceki.sifreDegisim || '') : '';
+      if (!aktarim) { delete kisi.sifre; }
+      if (!String(kisi.sifre || '') && yerelSifre) {
+        kisi.sifre = yerelSifre;
+        if (yerelDegisim) { kisi.sifreDegisim = yerelDegisim; }
+      }
+      kisi.ilkKurulum = !String(kisi.sifre || '');
+    });
+    return gelen;
+  }
+  ISG.sifreKuraliUygula = sifreKuraliUygula;
+
+  /* Yerel ilk kurulum: ortak kayıt YAPILANDIRILMAMIŞ kurulumda, şifresi hiç
+     belirlenmemiş hesap için ilk şifreyi yazar. Oturum istemez (henüz oturum
+     açılabilecek bir kimlik yoktur); bu yüzden kapsamı dardır:
+       · bulut yapılandırılmışsa reddeder — paylaşılan kayıtta bu yol, adresi
+         bilen herkesin hesabı devralmasına açık kapı olurdu,
+       · şifresi zaten belirlenmiş hesabı reddeder,
+       · şifre uzunluk kuralına uyar.
+     Bu bir güvenlik sınırı DEĞİLDİR: cihaza erişen kişi localStorage'ı zaten
+     değiştirebilir. Paylaşılan kayıt için gerçek sınır R4 Auth + RLS'tir. */
+  ISG.depo.ilkSifreBelirle = function (eposta, yeniSifre) {
+    if (ISG.bulutYapilandirilmis()) {
+      throw new Error('Bu kurulum ortak kayıtla çalışıyor; ilk şifre belirleme kapalıdır. ' +
+        'Hesabınızın şifresini yöneticiniz belirler.');
+    }
+    var kullanici = ISG.depo.kullaniciEpostaBul(eposta);
+    if (!kullanici) { return null; }
+    if (kullanici.aktif === false) { throw new Error('Bu kullanıcı pasif durumda.'); }
+    if (String(kullanici.sifre || '') !== '') {
+      throw new Error('Bu hesabın şifresi zaten belirlenmiş. Giriş sekmesini kullanın.');
+    }
+    var uzunluk = Number(ISG.SIFRE_MIN_UZUNLUK) > 0 ? Number(ISG.SIFRE_MIN_UZUNLUK) : 8;
+    if (String(yeniSifre || '').length < uzunluk) {
+      throw new Error('Yeni şifre en az ' + uzunluk + ' karakter olmalı.');
+    }
+    kullanici.sifre = String(yeniSifre);
+    kullanici.sifreDegisim = new Date().toISOString();
+    kullanici.guncelleme = kullanici.sifreDegisim;
+    kullanici.ilkKurulum = false;
+    if (!ISG.depo.kaydet()) {
       throw new Error('Şifre bu cihazın kayıtlarına yazılamadı; depolama alanı dolmuş olabilir.');
     }
     return kullanici;

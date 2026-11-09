@@ -119,23 +119,30 @@ function girisDene(eposta, sifre) {
   ok((birlesik.personel || []).length === 1 && (birlesik.isyerleri || []).length === 1,
     'birlesim sentetik isyeri ve personeli koruyor',
     (birlesik.isyerleri || []).length + ' isyeri / ' + (birlesik.personel || []).length + ' personel');
+  /* B3 (2.29.0): ortak kayıttan gelen düz metin parola KULLANILMAZ. */
   let sonuc = girisDene(sentetikHesap.eposta, sentetikHesap.sifre);
-  ok(sonuc.basarili, 'yeni cihaz: sentetik kullanici girisi ' +
-    (sonuc.basarili ? 'basarili' : ('BASARISIZ -> ' + sonuc.mesaj)));
+  ok(!sonuc.basarili, 'B3: yeni cihazda ortak kayıttaki parolayla giriş REDDEDİLDİ');
+  ok(!String(ISG.depo.kullaniciEpostaBul(sentetikHesap.eposta).sifre || ''),
+    'B3: birleşim hesabın parolasını yerel kayda taşımadı');
   sonuc = girisDene(varsayilanEposta, 'sentetik-yonetici-2');
-  ok(sonuc.basarili, 'yeni cihaz: varsayilan yonetici buluttaki sifreyle giriyor ' +
-    (sonuc.basarili ? 'basarili' : ('BASARISIZ -> ' + sonuc.mesaj)));
+  ok(!sonuc.basarili, 'B3: yöneticinin buluttaki parolası yeni cihazda geçerli değil');
 
-  /* --- Senaryo 2: eski cihaz (yalnizca varsayilan yonetici) + bulut birlesimi --- */
+  /* --- Senaryo 2: eski cihaz — kendi parolası korunur, bulut onu ezmez --- */
   ISG.depo.yukle(ISG.BOS_VERI());
   const eskiYerel = ISG.BOS_VERI();
   eskiYerel.kullanicilar = ISG.YONETICI_HESAP();
   ISG.depo.yukle(eskiYerel);
+  const eskiYon = ISG.depo.kullaniciEpostaBul(varsayilanEposta);
+  eskiYon.sifre = 'cihaz-yerel-parola-1';
+  eskiYon.ilkKurulum = false;
+  ISG.depo.kaydet();
   const birlesik2 = ISG.depo.birlestir(uzak).veri;
   ISG.depo.yukle(birlesik2);
-  sonuc = girisDene(sentetikHesap.eposta, sentetikHesap.sifre);
-  ok(sonuc.basarili, 'eski cihaz: sentetik kullanici girisi ' +
+  sonuc = girisDene(varsayilanEposta, 'cihaz-yerel-parola-1');
+  ok(sonuc.basarili, 'eski cihaz: kendi parolası birleşimden sonra geçerli ' +
     (sonuc.basarili ? 'basarili' : ('BASARISIZ -> ' + sonuc.mesaj)));
+  sonuc = girisDene(varsayilanEposta, 'sentetik-yonetici-2');
+  ok(!sonuc.basarili, 'B3: buluttan gelen parola cihazdaki parolayı ezmedi');
 
   /* --- Senaryo 3: cevrimdisi cihaz (bulut yok) - raporlanan belirti ---
      Not: arayuzde giris, yerelde bulunamayan hesap icin once ortak kaydi dener
@@ -144,8 +151,8 @@ function girisDene(eposta, sifre) {
   ISG.depo.yukle(ISG.BOS_VERI());
   sonuc = girisDene(sentetikHesap.eposta, sentetikHesap.sifre);
   ok(!sonuc.basarili, 'cevrimdisi cihaz: yeni kullanici girisi REDDEDILMELI (belirtinin mekanizmasi)');
-  ok(sonuc.mesaj.indexOf(varsayilanEposta) >= 0,
-    'cevrimdisi cihaz: hata mesaji yalnizca varsayilan yoneticiyi listeliyor -> "' + sonuc.mesaj + '"');
+  ok(sonuc.mesaj.indexOf('E-posta veya şifre hatalı') >= 0 && sonuc.mesaj.indexOf('@') < 0,
+    'B3: hata mesaji kayitli hesap listesi icermiyor -> "' + sonuc.mesaj + '"');
   const yerelHesaplar = (ISG.depo.al().kullanicilar || []).map(function (k) { return k.eposta; });
   ok(yerelHesaplar.length === 1 && yerelHesaplar[0] === varsayilanEposta,
     'cevrimdisi cihaz: yerelde tek hesap var', yerelHesaplar.join(', '));
