@@ -50,6 +50,10 @@
     yerelZaman: '',
     sonUzakZaman: '',
     kirli: false,
+    /* Buluta GÖNDERİLEMEYEN yerel değişiklik var mı? (U-15)
+       `kirli`den farkı: kirli olmayan yerel değişiklik yoktur demek değildir;
+       salt okunur rolün değişiklikleri yerelde durur ve buluta gönderilmez. */
+    yerelBekleyen: false,
     degisiklikNo: 0,
     sonCekme: '',
     sonGonderme: ''
@@ -120,6 +124,62 @@
     return !!(durum.ayar && durum.ayar.url && durum.ayar.anahtar && durum.ayar.oda);
   }
 
+  /* ---------- Yazma yetkisi (U-15) -------------------------------------
+     Salt okunur roller (Görüntüleyici, OSGB Müdürü) yerel kayıt yapabilir
+     ama ORTAK KAYDA YAZAMAZ: sunucu tarafında RLS bu yazmaları reddeder
+     (isg_uye_yazar → yalnız yönetici/sistem yöneticisi/yetkili). İstemci bunu
+     ÖNCEDEN bilir; yasak PATCH/POST/DELETE isteği hiç oluşturulmaz ve art
+     arda 403 döngüsü doğmaz. OKUMA (SELECT) etkilenmez: görüntüleme sürer.
+
+     Sunucu yine de 401/403 döndürürse (ör. üyelik yazma yetkisi kaldırıldı)
+     durum `sunucuReddi` içinde hatırlanır ve AYNI oturumda yeniden yazma
+     denenmez. Oturum kimliği/rolü değişince (başka kullanıcı girişi) kayıt
+     sıfırlanır; başarılı bir yazma da kaydı temizler. */
+  var sunucuReddi = { etkin: false, kimlik: '', mesaj: '', kod: 0 };
+
+  function oturumKimligi() {
+    var Y = ISG.yetki;
+    if (!Y || typeof Y.oturum !== 'function') { return ''; }
+    var o = null;
+    try { o = Y.oturum(); } catch (hata) { return ''; }
+    if (!o) { return ''; }
+    return String(o.kullaniciId || '') + '|' + String(o.rol || '');
+  }
+
+  /* { izinli, kod, rol, mesaj } döner.
+     kod: '' (yazabilir) | 'salt-okunur' (rol gereği) | 'sunucu-reddi' (403/401) */
+  function yazmaDurumu() {
+    var Y = ISG.yetki;
+    var o = null;
+    if (Y && typeof Y.oturum === 'function') {
+      try { o = Y.oturum(); } catch (hata) { o = null; }
+    }
+    /* Oturum değiştiyse eski 403 kaydı bu oturuma taşınmaz. */
+    var kimlik = o ? (String(o.kullaniciId || '') + '|' + String(o.rol || '')) : '';
+    if (sunucuReddi.etkin && sunucuReddi.kimlik !== kimlik) {
+      sunucuReddi = { etkin: false, kimlik: '', mesaj: '', kod: 0 };
+    }
+
+    if (o && Y && typeof Y.rolTanimi === 'function') {
+      var tanim = Y.rolTanimi(o.rol);
+      if (tanim && tanim.saltOkunur) {
+        return {
+          izinli: false,
+          kod: 'salt-okunur',
+          rol: tanim.ad || '',
+          mesaj: (tanim.ad || 'Bu rol') + ' salt okunur: değişiklikler yalnızca bu cihazda tutulur, ' +
+            'ortak kayda yazılmaz.'
+        };
+      }
+    }
+
+    if (sunucuReddi.etkin) {
+      return { izinli: false, kod: 'sunucu-reddi', rol: '', mesaj: sunucuReddi.mesaj };
+    }
+
+    return { izinli: true, kod: '', rol: '', mesaj: '' };
+  }
+
   /* ---------- Siteye gömülü kimlik (bulut-kimlik.js) ---------- */
 
   /* Sitede hazır yapılandırma var mı? Doldurulmuş bir kimlik, hiçbir ayar
@@ -162,6 +222,7 @@
       yerelZaman: durum.yerelZaman,
       sonUzakZaman: durum.sonUzakZaman,
       kirli: durum.kirli,
+      yerelBekleyen: durum.yerelBekleyen,
       sonCekme: durum.sonCekme,
       sonGonderme: durum.sonGonderme
     });
@@ -192,13 +253,34 @@
       return { asama: 'senkron', metin: 'Bulut eşitleniyor…', ayrinti: ayar.oda, hata: false };
     }
 
+    /* U-15: salt okunur oturumda bulut YALNIZ okunur. Arayüz bunu açıkça
+       yazar; "kaydedildi" izlenimi vermez, yerel kaydın cihazda kaldığını
+       söyler. */
+    var yetki = yazmaDurumu();
+    if (!yetki.izinli) {
+      return {
+        asama: 'hazir',
+        metin: 'Bulut salt okunur · yerel kayıt',
+        ayrinti: 'Oda: ' + ayar.oda +
+          (yetki.kod === 'sunucu-reddi'
+            ? ' · sunucu yazmayı reddetti (' + (sunucuReddi.kod || 403) + ')'
+            : ' · ' + (yetki.rol ? yetki.rol + ' salt okunur' : 'bu rol salt okunur')) +
+          ' · değişiklikler yalnızca bu cihazda' +
+          (durum.yerelBekleyen ? ' (buluta gönderilmedi)' : ''),
+        hata: false,
+        yazmaKapali: true,
+        yazmaKodu: yetki.kod,
+        kimlikten: !!durum.kimlikten
+      };
+    }
+
     var saat = zamanMetni(durum.sonGonderme || durum.sonCekme);
     return {
       asama: 'hazir',
       metin: 'Bulut kayıt açık' + (saat ? ' · ' + saat : ''),
       ayrinti: 'Oda: ' + ayar.oda +
         (durum.kimlikten ? ' · site varsayılanı' : '') +
-        (durum.kirli ? ' · bekleyen değişiklik var' : ''),
+        (durum.kirli || durum.yerelBekleyen ? ' · bekleyen değişiklik var' : ''),
       hata: false,
       kimlikten: !!durum.kimlikten
     };
@@ -289,7 +371,12 @@
         if (govde && (govde.message || govde.hint)) {
           mesaj += ' ' + (govde.message || govde.hint);
         }
-        throw new Error(mesaj);
+        var ret = new Error(mesaj);
+        /* HTTP kodu çağırana taşınır: yazma reddi (401/403) ayrı ele alınır,
+           ağ hatası gibi sonsuz yeniden denenmez (U-15). */
+        ret.durum = yanit.status;
+        ret.kod = yanit.status;
+        throw ret;
       });
     }, function (hata) {
       global.clearTimeout(zamanlayici);
@@ -406,6 +493,21 @@
 
   function gonder(elle, cakismaDenemesi) {
     if (!hazirMi()) { return Promise.resolve(false); }
+
+    /* U-15 ÖN DENETİM: yazma yetkisi yoksa istek HİÇ oluşturulmaz.
+       Böylece salt okunur rolde 403 üretilmez, tekrar denenmez. */
+    var yetki = yazmaDurumu();
+    if (!yetki.izinli) {
+      durum.kirli = false;
+      durum.yerelBekleyen = true;
+      kaydetDurum();
+      bildir();
+      if (elle && yetki.mesaj && ISG.bicim && typeof ISG.bicim.bildir === 'function') {
+        ISG.bicim.bildir(yetki.mesaj, 'uyari');
+      }
+      return Promise.resolve(false);
+    }
+
     if (istekSuruyor) { return Promise.resolve(false); }
 
     istekSuruyor = true;
@@ -467,6 +569,9 @@
       durum.yerelZaman = zaman;
       /* Gönderim sürerken yeni bir yerel değişiklik olduysa kirli kalır. */
       durum.kirli = durum.degisiklikNo !== gonderilenSurum;
+      durum.yerelBekleyen = durum.kirli;
+      /* Yazma başarılı: varsa eski 403 kaydı artık geçerli değil. */
+      sunucuReddi = { etkin: false, kimlik: '', mesaj: '', kod: 0 };
       kaydetDurum();
       asama('hazir');
       if (elle) { bildirBasari('Veriler buluta kaydedildi.'); }
@@ -474,6 +579,29 @@
       return true;
     }).catch(function (hata) {
       istekSuruyor = false;
+
+      /* 401/403 = sunucu bu hesabın YAZMASINI reddetti (RLS / üyelik).
+         Bu bir ağ hatası değildir; yeniden denemek yalnızca 403 döngüsü
+         üretir. Oturum boyunca yazma kapatılır, yerel değişiklik korunur
+         ve durum arayüzde açıkça "salt okunur" olarak gösterilir. */
+      if (hata && (hata.durum === 401 || hata.durum === 403)) {
+        sunucuReddi = {
+          etkin: true,
+          kimlik: oturumKimligi(),
+          kod: hata.durum,
+          mesaj: 'Sunucu bu hesabın ortak kayda yazmasına izin vermiyor (HTTP ' +
+            hata.durum + '). Değişiklikler yalnızca bu cihazda tutuluyor.'
+        };
+        durum.kirli = false;
+        durum.yerelBekleyen = true;
+        kaydetDurum();
+        asama('hazir');
+        if (elle && ISG.bicim && typeof ISG.bicim.bildir === 'function') {
+          ISG.bicim.bildir(sunucuReddi.mesaj, 'hata');
+        }
+        return false;
+      }
+
       hataDurumu(hata, !elle);
       return false;
     });
@@ -609,7 +737,20 @@
       if (durum.asama === 'hata') { return false; }
       /* Uygulanan uzak kayıt zaten sunucuda: yeniden gönderilmez. */
       if (durum.kirli) { return gonder(!!elle); }
-      if (elle) { asama('hazir'); bildirBasari('Bulut verileri güncel.'); }
+      if (elle) {
+        var yetki = yazmaDurumu();
+        if (!yetki.izinli && durum.yerelBekleyen) {
+          /* Okuma başarılı ama yerel değişiklikler buluta GİTMEDİ:
+             "güncel" demek yanlış olur. */
+          asama('hazir');
+          if (ISG.bicim && typeof ISG.bicim.bildir === 'function') {
+            ISG.bicim.bildir('Bulut okundu; yerel değişiklikler bu hesapta buluta gönderilmiyor (salt okunur).', 'uyari');
+          }
+          return true;
+        }
+        asama('hazir');
+        bildirBasari('Bulut verileri güncel.');
+      }
       return true;
     });
   }
@@ -618,6 +759,20 @@
 
   function degisiklik() {
     if (uygulaniyor || !hazirMi()) { return; }
+
+    /* U-15: yazma yetkisi yoksa yerel kayıt sürer, buluta gönderim
+       PLANLANMAZ. `kirli` bilinçli olarak false bırakılır; aksi hâlde her
+       yoklama turu göndermeyi yeniden dener ve 403 tekrarlanır. */
+    var yetki = yazmaDurumu();
+    if (!yetki.izinli) {
+      durum.kirli = false;
+      durum.yerelBekleyen = true;
+      durum.yerelZaman = new Date().toISOString();
+      kaydetDurum();
+      bildir();
+      return;
+    }
+
     durum.kirli = true;
     durum.degisiklikNo += 1;
     durum.yerelZaman = new Date().toISOString();
@@ -721,12 +876,25 @@
      false: buluttaki veri öncelikli olarak birleştirilir. Her iki yönde de
      yalnızca öteki tarafta olmayan kayıtlar eklenir, hiçbir kayıt silinmez. */
   function baglan(girdi, yukari) {
-    var ayar = ayarYaz(girdi, yukari ? { yukari: true } : { sifirla: true });
+    /* U-15: salt okunur rol "bu cihazdaki veriyi yukarı gönder" seçemez.
+       Yerel kayıtlar damgalanmaz (bulut birleşiminde öne geçmez); yalnız
+       okuma yapılır. */
+    var yetki = yazmaDurumu();
+    var yukariEtkin = !!yukari && yetki.izinli;
+    var ayar = ayarYaz(girdi, yukariEtkin ? { yukari: true } : { sifirla: true });
     if (!ayar) { return Promise.resolve(false); }
     bagla();
     zamanlayiciKur();
 
-    if (yukari && ISG.depo && typeof ISG.depo.damgala === 'function') {
+    if (yukari && !yetki.izinli) {
+      durum.kirli = false;
+      kaydetDurum();
+      if (ISG.bicim && typeof ISG.bicim.bildir === 'function') {
+        ISG.bicim.bildir(yetki.mesaj || 'Salt okunur: bu cihazdaki veri buluta yüklenmez.', 'uyari');
+      }
+    }
+
+    if (yukariEtkin && ISG.depo && typeof ISG.depo.damgala === 'function') {
       /* Yerel kayıtlar "şimdi değişti" olarak damgalanır: çakışan kayıtlarda
          bu cihaz kazanır, buluta özgü kayıtlar ise korunur. */
       uygulaniyor = true;
@@ -738,7 +906,7 @@
       return cek(false);
     }
 
-    return yukari ? gonder(true) : cek(false);
+    return yukariEtkin ? gonder(true) : cek(false);
   }
 
   function kapat() {
@@ -833,6 +1001,7 @@
     durum.yerelZaman = String(kayitliDurum.yerelZaman || '');
     durum.sonUzakZaman = String(kayitliDurum.sonUzakZaman || '');
     durum.kirli = !!kayitliDurum.kirli;
+    durum.yerelBekleyen = !!kayitliDurum.yerelBekleyen;
     durum.sonCekme = String(kayitliDurum.sonCekme || '');
     durum.sonGonderme = String(kayitliDurum.sonGonderme || '');
   }
@@ -841,6 +1010,9 @@
     ayar: function () { return durum.ayar; },
     ayarYaz: ayarYaz,
     hazirMi: hazirMi,
+    /* U-15: arayüz ve testler için yazma yetkisi sorgusu.
+       { izinli, kod, rol, mesaj } döner; kod 'salt-okunur' | 'sunucu-reddi'. */
+    yazmaDurumu: yazmaDurumu,
     ozet: ozet,
     abone: abone,
     baslat: baslat,

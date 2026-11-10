@@ -87,14 +87,62 @@
     admin: 'yonetici'
   };
 
+  /* ---------- Rol anahtarı: TEK kanonik normalizasyon (U-7) ----------
+
+     Problem (U-7): eski sürüm `toLocaleLowerCase('tr-TR')` kullanıyordu.
+     Türkçe yerel ayarda ASCII "I" noktasız "ı"ya düşer:
+         'YONETICI'.toLocaleLowerCase('tr-TR') === 'yonetıcı'
+     Bu değer ROL_ESLEME'de bulunmadığı için rol SESSİZCE görüntüleyiciye
+     iniyordu. Sunucu tarafı ise `lower('YONETICI')` ile 'yonetici' bulup
+     yönetici yetkisi veriyordu: aynı kayıt istemcide ve sunucuda FARKLI
+     yetkiye çözülüyordu.
+
+     Çözüm: Türkçe I ailesi (İ, I, ı, i) ve diğer Türkçe harfler ASCII'ye
+     KATLANIR, sonra dil bağımsız toLowerCase uygulanır. SQL tarafı aynı
+     katlamayı translate()+lower() ile yapar; iki taraf tek sözleşmeyi
+     paylaşır (supabase/migrations/20261109_r4_v2_rol_parite.sql).
+     Kural: büyük/küçük harf ve Türkçe yazım farkı YETKİ DEĞİŞTİRMEZ. */
+  var HARF_KATLAMA = {
+    'İ': 'i', 'I': 'i', 'ı': 'i', 'i': 'i',
+    'Ş': 's', 'ş': 's', 'Ğ': 'g', 'ğ': 'g', 'Ç': 'c', 'ç': 'c',
+    'Ö': 'o', 'ö': 'o', 'Ü': 'u', 'ü': 'u'
+  };
+
   function kucult(metin) {
-    return String(metin || '').toLocaleLowerCase('tr-TR').trim();
+    return String(metin === null || metin === undefined ? '' : metin)
+      .replace(/[İIıiŞşĞğÇçÖöÜü]/g, function (harf) { return HARF_KATLAMA[harf] || harf; })
+      /* Eski SQL `lower()` çıktısından gelebilen birleşik nokta (U+0307):
+         'İ' → 'i' + U+0307. Katlama sonrası kalırsa anahtar eşleşmez. */
+      .replace(/\u0307/g, '')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim();
   }
+
+  /* Eşleme tabloları da aynı katlamadan geçirilir: 'yönetici', 'osgb müdürü'
+     gibi eski Türkçe anahtarlar tek arama tablosunda toplanır, böylece hem
+     kanonik kimlikler hem de eski yazımlar aynı role çözülür. */
+  var ROLLER_ANAHTAR = (function () {
+    var tablo = {};
+    Object.keys(ROLLER).forEach(function (anahtar) { tablo[kucult(anahtar)] = anahtar; });
+    return tablo;
+  })();
+
+  var ROL_ESLEME_ANAHTAR = (function () {
+    var tablo = {};
+    Object.keys(ROL_ESLEME).forEach(function (anahtar) {
+      var katli = kucult(anahtar);
+      if (!tablo[katli]) { tablo[katli] = ROL_ESLEME[anahtar]; }
+    });
+    return tablo;
+  })();
 
   function rolCoz(deger) {
     var anahtar = kucult(deger);
-    if (ROLLER[anahtar]) { return anahtar; }
-    if (ROL_ESLEME[anahtar]) { return ROL_ESLEME[anahtar]; }
+    if (ROLLER_ANAHTAR[anahtar]) { return ROLLER_ANAHTAR[anahtar]; }
+    if (ROL_ESLEME_ANAHTAR[anahtar]) { return ROL_ESLEME_ANAHTAR[anahtar]; }
+    /* FAIL-CLOSED: tanınmayan rol en dar yetkiye (görüntüleyici) düşer.
+       Hiçbir koşulda yetki büyütülmez; sunucu da aynı varsayılanı kullanır. */
     return 'goruntuleyici';
   }
 
@@ -1879,6 +1927,12 @@
   ISG.yetki = {
     ROLLER: ROLLER,
     rolCoz: rolCoz,
+    /* U-7: normalizasyon tek yerden sınanabilsin (istemci/SQL parite testi). */
+    rolAnahtari: kucult,
+    /* U-7: eşleme tablosunun katlanmış anahtarları. Parite testi SQL
+       dosyasındaki CASE anahtarlarıyla KÜME EŞİTLİĞİ kurar; yeni bir yazım
+       eklenip SQL tarafı güncellenmezse test kırılır. */
+    rolEslemeAnahtarlari: function () { return Object.keys(ROL_ESLEME_ANAHTAR); },
     rolTanimi: rolTanimi,
     oturum: oturum,
     oturumAc: oturumAc,

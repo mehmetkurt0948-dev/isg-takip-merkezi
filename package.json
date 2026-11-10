@@ -8,13 +8,16 @@
     "node": ">=22.22.2"
   },
   "scripts": {
-    "test": "node tools/kontrol.js && node tools/belge-test.js && node tools/acil-tarih-dogrula.js --sessiz && node test/yetkikapsam.js && node test/uzmanatama_ui_test.js && node test/sifirlamaguvenlik_test.js && node test/yetkirol_test.js",
+    "test": "node tools/kontrol.js && node tools/belge-test.js && node tools/acil-tarih-dogrula.js --sessiz && node test/yetkikapsam.js && node test/uzmanatama_ui_test.js && node test/sifirlamaguvenlik_test.js && node test/yetkirol_test.js && node test/rolparite_test.js && node test/sema_rls_test.js",
     "test:kontrol": "node tools/kontrol.js",
     "test:belge": "node tools/belge-test.js",
     "test:acil": "node tools/acil-tarih-dogrula.js",
     "test:yetki": "node test/yetkikapsam.js",
     "test:b3": "node test/sifirlamaguvenlik_test.js && node test/girisbuluttest.js",
     "test:roller": "node test/yetkirol_test.js",
+    "test:parite": "node test/rolparite_test.js",
+    "test:sema": "node test/sema_rls_test.js",
+    "test:senaryo": "node test/p7_senaryo_test.js",
     "test:uzmanatama": "node test/uzmanatama_ui_test.js",
     "acil:canli": "node tools/acil-tarih-canli.js",
     "test:kullanici": "node test/kullanicitest.js",
