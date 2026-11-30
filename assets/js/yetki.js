@@ -812,6 +812,15 @@
       var sinif = uzmanSinifKodu(uzman);
       return !!sinif && esik.indexOf(sinif) >= 0;
     });
+    /* İki liste AYRI kavramdır (ASKİ 1 düzeltmesi):
+         · `yazanlar`     → tehlike sınıfı eşiğini karşılayan, aktif görevlendirmesi
+                            ve OSGB uyumu olan uzmanlar. DOĞRUDAN YAZMA kararı
+                            yalnız bu listeden verilir.
+         · `onaylayanlar` → onay kuyruğundaki taleplere kimin karar vereceği.
+                            Sabit `onayYetkilisiId` seçimi YALNIZ bu listeyi
+                            daraltır; yeterliliği bulunan uzmanın kendi işyerine
+                            doğrudan yazma hakkını elinden almaz. */
+    var yazanlar = uygun.slice();
     var uyarilar = [];
 
     atama.gecersiz.forEach(function (kayit) {
@@ -897,6 +906,10 @@
       onayYetkilisiId: yetkiliId,
       onayYetkilisi: yetkili,
       onaylayanlar: onaylayanlar,
+      /* Doğrudan yazma listesi (onay listesinden bağımsız): sınıf eşiğini
+         karşılayan görevlendirilmiş uzmanlar. */
+      yazanlar: yazanlar,
+      yazanIdler: yazanlar.map(function (uzman) { return String(uzman.id); }),
       onaylayanIdler: onaylayanlar.map(function (uzman) { return uzman.id; }),
       uyarilar: uyarilar
     };
@@ -977,8 +990,12 @@
     var durum = onayDurumu(isyeriId);
     /* Rol modeli açıkken (bugünkü varsayılan) bütün yazımlar talebe dönüşür. */
     if (onayModeli() !== 'isyeri') { return 'talep'; }
-    if (durum.mod === 'tekUzman') { return 'dogrudan'; }
-    if (durum.mod === 'onayli') { return 'talep'; }
+    /* ASKİ 1 düzeltmesi: doğrudan yazma kararı `yazanIdler` listesinden verilir.
+       `onaylayanIdler` listesi sabit onay yetkilisi seçimiyle daralır ve yalnız
+       "talebe kim karar verir" sorusunu yanıtlar; yazma kararına karışmaz.
+       Görevlendirme, OSGB uyumu ve veri erişimi koşulları yukarıda aynen aranır. */
+    if (durum.yazanIdler.indexOf(String(o.kullaniciId)) >= 0) { return 'dogrudan'; }
+    if (durum.onaylayanlar.length) { return 'talep'; }
     return 'eksik';
   }
 
