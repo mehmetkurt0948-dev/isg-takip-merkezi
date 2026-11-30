@@ -10,7 +10,12 @@
        aranir (gevsetilmez).
      - Uygun onaylayici yoksa talep "eksik" durumunda bekler.
      - Kendi islemini onaylama yasagi ve parola/giris akislari korunur.
-     - Rol modeli (varsayilan anahtar kapali) davranisi degismez.
+     - Is plani kaydi (gercek kayit zinciri: uygulama.js planForm → D.planKaydet)
+       da ayni tek karar noktasindan gecer; dogrudan yazimda talep olusmaz.
+     - Rol uyum modeli (yalnizca `ayarlar.onayModeli: 'rol'` ACIKCA secilirse)
+       esigi karsilamayan yazarin degisikligini talebe donusturur; esigi
+       karsilayan uzman bu modelde de dogrudan yazar. Eksik/bos/tanimsiz deger
+       is kuralini gevsetmez: varsayilan isyeri modelidir.
 
    Calistirma: node test/aski1_yazma_test.js */
 const fs = require('fs');
@@ -96,7 +101,10 @@ function gorevlendirme(idler) {
 function veriKur(onayModeli) {
   const veri = ISG.BOS_VERI();
   veri.ayarlar.kurum = 'Test OSGB';
-  if (onayModeli) { veri.ayarlar.onayModeli = onayModeli; }
+  /* null → anahtar hic yazilmaz (eski/canli veri), string → deger aynen yazilir
+     (bos ve tanimsiz degerler dahil). */
+  if (onayModeli === null) { delete veri.ayarlar.onayModeli; }
+  else if (typeof onayModeli === 'string') { veri.ayarlar.onayModeli = onayModeli; }
   veri.kurumlar = [
     { id: 'k-a', ad: 'Birinci OSGB' },
     { id: 'k-b', ad: 'Ikinci OSGB' }
@@ -396,18 +404,154 @@ ok(ISG.depo.kullaniciEpostaBul('u-a@test.local').sifre === '9876',
 ok(typeof ISG.depo.kullaniciEpostaBul('u-a@test.local').sifreDegisim === 'string',
   'sifre degisim damgasi mevcut modelde kaliyor');
 
-/* 19) Rol modeli (isyeri anahtari kapali) davranisi degismedi: butun yetkili
-   yazimlari talebe donusur. Bu, 2.28.0 sozlesmesinin korunma kanitidir. */
-console.log('\n15) Rol modeli sozlesmesi (anahtar kapali)');
-ISG.depo.geriYukle(veriKur(''));
-ok(ISG.yetki.onayModeli() === 'rol', 'rol modeli etkin', ISG.yetki.onayModeli());
-ok(karar(U_A, 's-az') === 'talep', 'rol modelinde A uzmani talebe duser', karar(U_A, 's-az'));
-ok(karar(U_B, 's-teh') === 'talep', 'rol modelinde B uzmani talebe duser', karar(U_B, 's-teh'));
-const rolYazim = yaz(U_A, 's-az', 'Rol Modeli Kaydi');
-ok(rolYazim.yazildi === false && rolYazim.talepOlustu === true,
-  'rol modelinde kayit dogrudan yazilmaz',
+/* 19) Varsayilan onay modeli is kuralidir: anahtar eksik, bos ya da tanimsiz
+   oldugunda isyeri modeli uygulanir. Eksik yapilandirma, tehlike sinifi esigini
+   karsilayan yetkilinin dogrudan yazma hakkini elinden ALAMAZ (ASKİ 1 kok
+   nedeni: eksik `onayModeli` sessizce 'rol' sayiliyordu). */
+console.log('\n15) Eksik/bos/tanimsiz onay modeli anahtari');
+const modelSenaryolari = [
+  ['anahtar yok', null],
+  ['bos deger', '   '],
+  ['tanimsiz deger', 'eski-model']
+];
+modelSenaryolari.forEach(function (senaryo) {
+  ISG.depo.geriYukle(veriKur(senaryo[1]));
+  ok(ISG.yetki.onayModeli() === 'isyeri', senaryo[0] + ' -> isyeri modeli',
+    ISG.yetki.onayModeli());
+  ok(karar(U_A, 's-cok') === 'dogrudan', senaryo[0] + ': A uzmani dogrudan yazar',
+    karar(U_A, 's-cok'));
+  ok(karar(U_C, 's-cok') === 'talep', senaryo[0] + ': C uzmani onaya duser',
+    karar(U_C, 's-cok'));
+  const varsayilanYazim = yaz(U_A, 's-cok', 'Varsayilan Model ' + senaryo[0]);
+  ok(varsayilanYazim.yazildi === true && varsayilanYazim.talepOlustu === false,
+    senaryo[0] + ': kayit onay kuyruguna dusmedi',
+    'yazildi=' + varsayilanYazim.yazildi + ' talep=' + varsayilanYazim.talepOlustu);
+});
+
+/* 20) Geriye donuk uyum modeli yalniz ACIKCA secildiginde gecerlidir: esigi
+   karsilamayan yazar talebe duser, "yetkili eksik" durumu uretilmez; esigi
+   karsilayan uzman dogrudan yazmaya devam eder. */
+console.log('\n16) Acik rol uyum modeli');
+ISG.depo.geriYukle(veriKur('rol'));
+ok(ISG.yetki.onayModeli() === 'rol', 'acik secim uyum modelini aciyor', ISG.yetki.onayModeli());
+ok(karar(U_A, 's-az') === 'dogrudan', 'rol modelinde yetkili A uzmani dogrudan yazar',
+  karar(U_A, 's-az'));
+ok(karar(U_C, 's-teh') === 'talep', 'rol modelinde esigi karsilamayan C uzmani talebe duser',
+  karar(U_C, 's-teh'));
+ok(karar(U_C, 's-cok2') === 'talep', 'rol modelinde "yetkili eksik" durumu uretilmiyor',
+  karar(U_C, 's-cok2'));
+const rolYazim = yaz(U_C, 's-az', 'Rol Modeli Kaydi');
+ok(rolYazim.yazildi === true && rolYazim.talepOlustu === false,
+  'rol modelinde az tehlikelide yetkili C uzmani dogrudan yazdi',
   'yazildi=' + rolYazim.yazildi + ' talep=' + rolYazim.talepOlustu);
+const rolTalepYazim = yaz(U_C, 's-teh', 'Rol Modeli Talep Kaydi');
+ok(rolTalepYazim.yazildi === false && rolTalepYazim.talepOlustu === true,
+  'rol modelinde esik alti kayit talebe donustu',
+  'yazildi=' + rolTalepYazim.yazildi + ' talep=' + rolTalepYazim.talepOlustu);
+
+/* 21) GERCEK IS PLANI KAYIT ZINCIRI: kullanicinin sikayet ettigi ekran.
+   `assets/js/uygulama.js` plan formu `D.planKaydet(...)` cagirir; D, yetki.js
+   icindeki YAZMA_ISLEMLERI sarmalayicisiyla sarilmis depodur. Karar personel
+   kaydiyla ayni tek noktadan (`yazmaModu`) gelir; bu bolum o yolu plan kaydi
+   uzerinde uctan uca dogrular. */
+console.log('\n17) Is plani kayit zinciri');
+const uygulamaKaynagi = dosyaOku('assets/js/uygulama.js');
+ok(/formuBagla\('planForm'[\s\S]{0,1500}?D\.planKaydet\(\{[\s\S]{0,400}?isyeriId: veriForm\.isyeriId/
+  .test(uygulamaKaynagi),
+  'plan formu kaydi D.planKaydet uzerinden isyeri kimligiyle yapiliyor');
+
+function planSayisi() { return (ISG.depo.al().planlar || []).length; }
+/* Formun gonderdigi govdenin aynisi (uygulama.js planForm alanlari). */
+function planGovdesi(isyeriId, faaliyet) {
+  return {
+    id: '', isyeriId: isyeriId, sira: planSayisi() + 1, yil: 2026,
+    aylar: [3, 5], ay: 3, gun: 0, anaBaslik: 'ASKI 1 Plan Basligi',
+    faaliyet: faaliyet, sorumlu: '', takipTarihi: '2026-03-10',
+    durum: 'yapilacak', aciklama: ''
+  };
+}
+function planYaz(kullanici, isyeriId, faaliyet) {
+  girisYap(kullanici);
+  const oncekiTalep = talepSayisi();
+  const oncekiPlan = planSayisi();
+  const hata = hataMetni(function () {
+    ISG.depo.planKaydet(planGovdesi(isyeriId, faaliyet));
+  });
+  const eklenen = (ISG.depo.al().planlar || []).filter(function (plan) {
+    return plan.faaliyet === faaliyet;
+  })[0] || null;
+  return {
+    hata: hata, kayit: eklenen,
+    planArtti: planSayisi() > oncekiPlan,
+    talepOlustu: talepSayisi() > oncekiTalep
+  };
+}
+
+sifirla();
+const askiPlan = planYaz(U_A, 's-cok', 'ASKI 1 plan faaliyeti');
+ok(!askiPlan.hata && !!askiPlan.kayit && askiPlan.kayit.isyeriId === 's-cok',
+  'A uzmani plan kaydini dogrudan yazdi, kayit secili isyerine bagli',
+  'hata=' + (askiPlan.hata || 'yok') + ' isyeri=' + (askiPlan.kayit && askiPlan.kayit.isyeriId));
+ok(askiPlan.planArtti === true && askiPlan.talepOlustu === false &&
+  ISG.depo.al().talepler.length === 0,
+  'plan kaydinda onay talebi olusmadi', String(ISG.depo.al().talepler.length));
+
+/* Duzenleme: form `id` ile birlikte `isyeriId` alanini da gonderir (index.html
+   #planForm). Kismi govde dogrudan yazilir; yil/ay bilgisi korunur. */
+const planDuzenHatasi = hataMetni(function () {
+  ISG.depo.planKaydet({ id: askiPlan.kayit.id, isyeriId: 's-cok', durum: 'tamamlandi' });
+});
+const planSonHali = ISG.depo.al().planlar.filter(function (plan) {
+  return plan.id === askiPlan.kayit.id;
+})[0] || {};
+ok(!planDuzenHatasi && planSonHali.durum === 'tamamlandi' &&
+  Number(planSonHali.yil) === 2026 && JSON.stringify(planSonHali.aylar) === '[3,5]',
+  'plan duzenlemesi dogrudan yazildi, yil/ay korundu',
+  'hata=' + (planDuzenHatasi || 'yok') + ' durum=' + planSonHali.durum);
+ok(ISG.depo.al().talepler.length === 0, 'plan duzenlemesinde talep olusmadi',
+  String(ISG.depo.al().talepler.length));
+
+/* Isyeri kimligi cozulemeyen govde sessizce yazilmaz ve talebe de donusmez:
+   yetki denetimi hedef isyeri olmadan yapilamaz (fail-closed). */
+const kimliksizPlanHatasi = hataMetni(function () {
+  ISG.depo.planKaydet({ id: askiPlan.kayit.id, durum: 'iptal' });
+});
+const planKimliksizSonra = ISG.depo.al().planlar.filter(function (plan) {
+  return plan.id === askiPlan.kayit.id;
+})[0] || {};
+ok(/işyeri belirlenemedi/.test(kimliksizPlanHatasi) &&
+  planKimliksizSonra.durum === 'tamamlandi' && ISG.depo.al().talepler.length === 0,
+  'isyeri kimligi olmayan plan govdesi yazilmaz, talebe donusmez',
+  kimliksizPlanHatasi);
+
+/* Esik alti: cok tehlikelide C uzmani ayni plan kaydinda onaya duser. */
+const cPlan = planYaz(U_C, 's-cok', 'C uzmani plan faaliyeti');
+ok(!cPlan.hata && !cPlan.kayit && cPlan.planArtti === false && cPlan.talepOlustu === true,
+  'esik altindaki C uzmaninin plan kaydi dogrudan yazilmadi, talebe dustu',
+  'yazildi=' + (!!cPlan.kayit) + ' talep=' + cPlan.talepOlustu);
+const planTalebi = ISG.depo.al().talepler.filter(function (talep) {
+  return talep.modul === 'plan' && talep.islemTuru === 'ekle' &&
+    String((talep.yeniKayit || {}).faaliyet || '') === 'C uzmani plan faaliyeti';
+})[0] || {};
+ok(planTalebi.isyeriId === 's-cok' && planTalebi.kullaniciId === 'u-c',
+  'plan talebi isyeri ve yazan hesabi tasiyor',
+  [planTalebi.isyeriId, planTalebi.kullaniciId].join(' / '));
+
+/* OSGB ve veri erisimi izolasyonu plan kaydinda da aynen gecerlidir. */
+sifirla();
+const kurumDisiPlan = planYaz(U_A, 's-b', 'Kurum Disi Plan');
+ok(!kurumDisiPlan.hata && !kurumDisiPlan.kayit && kurumDisiPlan.talepOlustu === true,
+  'baska OSGB isyerine plan kaydi dogrudan yazilmiyor',
+  'yazildi=' + (!!kurumDisiPlan.kayit) + ' talep=' + kurumDisiPlan.talepOlustu);
+const kapsamDisiPlan = planYaz(U_A, 's-bB', 'Kapsam Disi Plan');
+ok(/kapsamınızda değil/.test(kapsamDisiPlan.hata) && !kapsamDisiPlan.kayit,
+  'veri erisimi olmayan isyerine plan kaydi reddediliyor', kapsamDisiPlan.hata);
 
 console.log('\nOzet: ASKI 1 minimal duzeltmesi regresyon testi tamamlandi.' +
   (process.exitCode ? ' BASARISIZ' : ' TUM KONTROLLER GECTI'));
+
+/* Eşitleme yoklaması (bulut.js setInterval) Node düğümünü açık tuttuğu için
+   pencere kapatılır; aksi hâlde sonuçlar basılsa da süreç sonlanmaz. */
+if (ISG.bulut && typeof ISG.bulut.durdur === 'function') { ISG.bulut.durdur(); }
+pencere.close();
 

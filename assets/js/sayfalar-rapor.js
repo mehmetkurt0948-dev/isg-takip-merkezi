@@ -2123,7 +2123,7 @@
 
     var aciklama = onaylayabilir ?
       'Yetkili kullanıcıların gönderdiği değişiklik taleplerini inceleyin. Onaylanan talepler kayda hemen uygulanır.' :
-      'Gönderdiğiniz değişiklik taleplerinin durumu. Onay yönetici tarafından verilir.';
+      'Gönderdiğiniz değişiklik taleplerinin durumu. Karar, işyerinin onay yetkilisi tarafından verilir.';
 
     return P.sayfaBaslik('DEĞİŞİKLİK ONAYLARI', 'Onay kuyruğu', aciklama,
       '<button type="button" class="dugme ince" data-islem="yenile">' + B.ikon('i-refresh') + 'Yenile</button>') +
@@ -2133,7 +2133,7 @@
         (satirlar ? satirlar :
           '<div class="kart-ic">' + B.bosDurum('Bekleyen talep yok', onaylayabilir ?
             'Yetkili kullanıcılar değişiklik gönderdiğinde burada listelenir.' :
-            'Bir kaydı değiştirdiğinizde talep otomatik olarak yönetici onayına gönderilir.', 'i-check') + '</div>') +
+            'Bir kaydı değiştirdiğinizde talep otomatik olarak onay kuyruğuna gönderilir.', 'i-check') + '</div>') +
       '</section>';
   };
 })(window);

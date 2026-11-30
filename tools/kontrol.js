@@ -2396,14 +2396,31 @@ function bekle(ms) {
   kontrol('Yetkili ekip sayfasını görmez', doc.querySelector('.menu-oge[data-sayfa="ekip"]').hidden === true);
   kontrol('Yetkili onay kuyruğunu görür', doc.getElementById('menuOnaylar').hidden === false);
 
+  /* Varsayılan onay modeli işyeri modelidir (ASKİ 1): tehlike sınıfı eşiğini
+     karşılayan yetkili doğrudan yazar. Buse B sınıfıdır ve iy1 "tehlikeli"
+     olduğundan eşiği (A/B) karşılar; kuyruk akışını sınamak için eşik ALTINDAKİ
+     geçici bir C sınıfı uzman kullanılır, kalıcı veri değiştirilmez. */
+  kontrol('Eşiği karşılayan yetkili doğrudan yazar', ISG.yetki.yazmaModu('iy1') === 'dogrudan',
+    ISG.yetki.yazmaModu('iy1'));
   const tabanBekleyen = ISG.yetki.bekleyenSayisi();
+  await cikisYap();
+  await girisAcVeYap('mehmetkurt0948@gmail.com', '1234');
+  const geciciUzman = ISG.depo.kullaniciKaydet({
+    id: '', adSoyad: 'Geçici C Uzmanı', eposta: 'gecici.c@deneme.test', sifre: '1234',
+    rol: 'yetkili', uzmanSinifi: 'C', isyerleri: ['iy1'], aktif: true
+  });
+  await cikisYap();
+  await girisAcVeYap('gecici.c@deneme.test', '1234');
+  const tabanGecici = ISG.yetki.bekleyenSayisi();
+  kontrol('Eşik altındaki yetkili talebe düşer', ISG.yetki.yazmaModu('iy1') === 'talep',
+    ISG.yetki.yazmaModu('iy1'));
   const yetkiliSonuc = ISG.depo.personelKaydet({
     adSoyad: 'Onay Bekleyen', sicil: '77', meslek: 'Test operatörü', isyeriId: 'iy1', iseBaslama: '2026-02-01'
   });
   kontrol('Yetkili yazımı talebe dönüştü', !!(yetkiliSonuc && yetkiliSonuc.bekliyor === true), JSON.stringify(yetkiliSonuc && yetkiliSonuc.bekliyor));
   kontrol('Kayıt doğrudan yazılmadı', !ISG.depo.al().personel.some((p) => p.adSoyad === 'Onay Bekleyen'));
-  kontrol('Bekleyen talep sayısı arttı', ISG.yetki.bekleyenSayisi() === tabanBekleyen + 1,
-    tabanBekleyen + ' -> ' + ISG.yetki.bekleyenSayisi());
+  kontrol('Bekleyen talep sayısı arttı', ISG.yetki.bekleyenSayisi() === tabanGecici + 1,
+    tabanGecici + ' -> ' + ISG.yetki.bekleyenSayisi());
 
   await cikisYap();
   await girisAcVeYap('selin.aydin@ornek.com', '1234');
@@ -2446,6 +2463,8 @@ function bekle(ms) {
   kontrol('Talep onaylandı olarak kapandı', (ISG.depo.talepBul(bizimTalep.id) || {}).durum === 'onaylandi');
   kontrol('Bekleyen talep azaldı', ISG.yetki.bekleyenSayisi() === tabanBekleyen, String(ISG.yetki.bekleyenSayisi()));
   kontrol('Denetim izi kaydedildi', ISG.yetki.denetimListe().length > 0, String(ISG.yetki.denetimListe().length));
+  ISG.depo.kullaniciSil(geciciUzman.id);
+  kontrol('Geçici C uzmanı temizlendi', !ISG.depo.kullaniciBul(geciciUzman.id));
 
   console.log('\n21) Bulut eşitleme akışı');
   if (ISG.bulut.hazirMi()) { ISG.bulut.kapat(); }
@@ -2791,8 +2810,17 @@ function bekle(ms) {
   console.log('\n24) Onay mekanizması: sürüm, kendini onaylama, çift uygulama');
   const hedefKisi = ISG.depo.al().personel.filter((p) => p.isyeriId === 'iy1')[0];
   kontrol('Test için iy1 personeli bulundu', !!hedefKisi);
+  /* iy1 geçici olarak "çok tehlikeli" yapılır: B sınıfı uzman eşiğin (A)
+     altında kalır ve güncelleme/silme yazımları varsayılan işyeri modelinde
+     talebe dönüşür. Bölüm sonunda sınıf geri alınır. */
+  const iy1IlkTehlike = (ISG.depo.al().isyerleri.filter((i) => i.id === 'iy1')[0] || {}).tehlikeSinifi;
+  ISG.depo.isyeriKaydet(Object.assign({}, ISG.depo.al().isyerleri.filter((i) => i.id === 'iy1')[0],
+    { tehlikeSinifi: 'cokTehlikeli' }));
   await cikisYap();
   await girisAcVeYap('buse.senol@ornek.com', '1234');
+  kontrol('Eşik altındaki uzmanın yazımı talebe düşer (talep/eksik)',
+    ['talep', 'eksik'].indexOf(ISG.yetki.yazmaModu('iy1')) >= 0,
+    ISG.yetki.yazmaModu('iy1'));
   const guncellemeSonucu = ISG.depo.personelKaydet(Object.assign({}, hedefKisi, { meslek: 'Yetkili meslek' }));
   kontrol('Yetkili güncellemesi talebe dönüşür', !!(guncellemeSonucu && guncellemeSonucu.bekliyor));
   const guncellemeTalebi = (guncellemeSonucu || {}).talep || {};
@@ -2874,6 +2902,11 @@ function bekle(ms) {
   kontrol('Karar veren ve tarih kayda işlendi',
     !!(ISG.depo.talepBul(silmeTalebi.id) || {}).kararVerenId &&
     !!(ISG.depo.talepBul(silmeTalebi.id) || {}).kararTarihi);
+  ISG.depo.isyeriKaydet(Object.assign({},
+    ISG.depo.al().isyerleri.filter((i) => i.id === 'iy1')[0], { tehlikeSinifi: iy1IlkTehlike }));
+  kontrol('iy1 tehlike sınıfı geri alındı',
+    (ISG.depo.al().isyerleri.filter((i) => i.id === 'iy1')[0] || {}).tehlikeSinifi === iy1IlkTehlike,
+    String((ISG.depo.al().isyerleri.filter((i) => i.id === 'iy1')[0] || {}).tehlikeSinifi));
 
   console.log('\n25) Çalışma planı: yıl/ay seçimi ve kısmi güncelleme');
   await sayfaAc('#plan');
@@ -3207,11 +3240,31 @@ function bekle(ms) {
   kontrol('Uzman sınıfı (A) kullanıcıya yazıldı', panelKullaniciKaydi.uzmanSinifi === 'A',
     String(panelKullaniciKaydi.uzmanSinifi));
 
-  /* Talep → onay akışı gerçek arayüzden: uzman yazar, sistem yöneticisi karar verir. */
+  /* Çok tehlikeli işyerinde eşik yalnız A sınıfıdır. A sınıfı uzman eşiği
+     karşıladığı için doğrudan yazar; aynı işyerine atanmış C sınıfı uzman ise
+     eşiğin altında kalır ve yazımı onay kuyruğuna düşer. Panel onay/ret akışı
+     bu C sınıfı kullanıcı üzerinden sınanır. */
+  const panelYazar = ISG.depo.kullaniciKaydet({
+    id: '', adSoyad: 'Panel C Uzmanı', eposta: 'panel.yazar@deneme.local', sifre: '1234',
+    rol: 'yetkili', uzmanSinifi: 'C', kurumId: panelKurum ? panelKurum.id : '',
+    isyerleri: [panelIsyeri.id], tumIsyerleri: false, aktif: true
+  });
   ISG.yetki.oturumKapat();
   await girisYap('panel.uzman@deneme.local', '1234');
   kontrol('Panel uzmanı oturumu açıldı',
     !!ISG.yetki.oturum() && ISG.yetki.oturum().rol === 'yetkili');
+  kontrol('Eşiği karşılayan A sınıfı uzman doğrudan yazar',
+    ISG.yetki.yazmaModu(panelIsyeri.id) === 'dogrudan', ISG.yetki.yazmaModu(panelIsyeri.id));
+  ISG.yetki.oturumKapat();
+  await girisYap('panel.yazar@deneme.local', '1234');
+  kontrol('Eşik altındaki C sınıfı uzmanın yazımı talep üretir',
+    ISG.yetki.yazmaModu(panelIsyeri.id) === 'talep', ISG.yetki.yazmaModu(panelIsyeri.id));
+
+  /* Talep → onay akışı gerçek arayüzden: eşik altı uzman yazar, sistem
+     yöneticisi karar verir. */
+  kontrol('Eşik altındaki uzman oturumu açıldı',
+    !!ISG.yetki.oturum() && ISG.yetki.oturum().rol === 'yetkili' &&
+    ISG.yetki.oturum().eposta === 'panel.yazar@deneme.local');
   const panelTalep = ISG.depo.personelKaydet({
     id: '', isyeriId: panelIsyeri.id, adSoyad: 'Panel Onay Testi', sicil: 'P1', durum: 'aktif'
   });
@@ -3238,7 +3291,7 @@ function bekle(ms) {
     ISG.depo.al().personel.some((p) => p.adSoyad === 'Panel Onay Testi'), String(onaylananTalep.durum));
 
   ISG.yetki.oturumKapat();
-  await girisYap('panel.uzman@deneme.local', '1234');
+  await girisYap('panel.yazar@deneme.local', '1234');
   const ikinciTalep = ISG.depo.personelKaydet({
     id: '', isyeriId: panelIsyeri.id, adSoyad: 'Panel Ret Testi', sicil: 'P2', durum: 'aktif'
   });
@@ -3330,13 +3383,13 @@ function bekle(ms) {
   await girisYap('mehmetkurt0948@gmail.com', '1234');
   const onayliKisi = ISG.depo.al().personel.filter((p) => p.adSoyad === 'Panel Onay Testi')[0];
   if (onayliKisi) { ISG.depo.personelSil(onayliKisi.id); }
-  [sistemDeneme, panelKullanici, sinirMudur].forEach((kisi) => {
+  [sistemDeneme, panelKullanici, panelYazar, sinirMudur].forEach((kisi) => {
     if (kisi && kisi.id) { ISG.depo.kullaniciSil(kisi.id); }
   });
   ISG.depo.isyeriSil(panelIsyeri.id);
   if (panelKurum) { ISG.depo.kurumSil(panelKurum.id); }
   ISG.depo.kurumSil(sinirKurum.id);
-  const testKimlikleri = [sistemDeneme.id, panelKullanici.id, sinirMudur.id];
+  const testKimlikleri = [sistemDeneme.id, panelKullanici.id, panelYazar.id, sinirMudur.id];
   kontrol('Sistem yöneticisi test verisi temizlendi',
     ISG.depo.al().kullanicilar.every((k) => testKimlikleri.indexOf(k.id) < 0) &&
     ISG.depo.al().isyerleri.every((i) => i.id !== panelIsyeri.id) &&
@@ -3396,13 +3449,19 @@ function bekle(ms) {
 
   await girisYap('mehmetkurt0948@gmail.com', '1234');
   ISG.depo.ayarKaydet({ onayModeli: 'rol' });
-  kontrol('Rol modeli geri yüklendi', ISG.yetki.onayModeli() === 'rol', ISG.yetki.onayModeli());
+  kontrol('Açık rol seçimi geriye dönük uyum modelini açar',
+    ISG.yetki.onayModeli() === 'rol', ISG.yetki.onayModeli());
+  /* Varsayılan iş kuralı işyeri modelidir (ASKİ 1): test sonunda varsayılana
+     dönülür, sonraki kontroller yapılandırma artığıyla çalışmaz. */
+  ISG.depo.ayarKaydet({ onayModeli: 'isyeri' });
+  kontrol('Varsayılan işyeri modeli geri yüklendi',
+    ISG.yetki.onayModeli() === 'isyeri', ISG.yetki.onayModeli());
   ISG.depo.kullaniciSil(cUzman.id);
   ISG.depo.isyeriKaydet(Object.assign({}, ISG.depo.al().isyerleri.filter((i) => i.id === 'iy1')[0],
     { tehlikeSinifi: ilkTehlike }));
   const eksikKayit = ISG.depo.al().personel.filter((p) => p.adSoyad === 'Eksik Yetki Testi')[0];
   if (!eksikKayit) {
-    const bekleyen = ISG.depo.al().talepler.filter((t) => t.yetkiDurumu === 'eksik');
+    const bekleyen = ISG.depo.al().talepler.filter((t) => t.yetkiDurumu === 'eksik' && t.durum === 'bekliyor');
     bekleyen.forEach((t) => { ISG.yetki.talepReddet(t.id, 'Test temizliği'); });
   }
   kontrol('Model testi verisi temizlendi',

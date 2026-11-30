@@ -300,15 +300,24 @@ function kayitEkle(personelId, isyeriId, tarih) {
   const disaAktarimKapsamDisi = hataMetni(() => ISG.saglikTakip.listele('isyeri-2', ''));
   ok(/kapsamınızda değil/.test(disaAktarimKapsamDisi), 'kapsam dışı işyeri için Excel kaynağı istenemiyor', disaAktarimKapsamDisi);
 
-  /* 14) Onay modeli ve uzman sinifi esikleri korunuyor. */
+  /* 14) Varsayılan onay modeli iş kuralıdır: tehlike sınıfı eşiğini karşılayan
+     yetkili doğrudan yazar. Açık 'rol' seçimi bu hakkı elinden almaz (ASKİ 1);
+     yalnız eşik altındaki yazımı talebe düşürür ve "yetkili eksik" üretmez. */
   girisYap(yonetici);
   ok(ISG.yetki.onayEsigi('Cok Tehlikeli').join(',') === 'A', 'çok tehlikeli eşiği A');
   ok(ISG.yetki.onayEsigi('Tehlikeli').join(',') === 'A,B', 'tehlikeli eşiği A/B');
   ok(ISG.yetki.onayEsigi('Az Tehlikeli').join(',') === 'A,B,C', 'az tehlikeli eşiği A/B/C');
-  ok(ISG.yetki.onayModeli() === 'rol', 'varsayılan onay modeli (rol) korunuyor');
+  ok(ISG.yetki.onayModeli() === 'isyeri', 'varsayılan onay modeli işyeri (iş kuralı)',
+    ISG.yetki.onayModeli());
   girisYap(uzman);
-  ok(ISG.yetki.yazmaModu('isyeri-1') === 'talep', 'uzman yazımı onaya gidiyor (rol modeli)');
+  ok(ISG.yetki.yazmaModu('isyeri-1') === 'dogrudan', 'eşiği karşılayan uzman doğrudan yazıyor');
   ok(ISG.yetki.yazmaModu('isyeri-2') === 'kapsam-disi', 'atandığı olmayan işyeri kapsam dışı');
+  girisYap(yonetici);
+  ISG.depo.ayarKaydet({ onayModeli: 'rol' });
+  ok(ISG.yetki.onayModeli() === 'rol', 'açık rol seçimi uyum modelini açıyor');
+  girisYap(uzman);
+  ok(ISG.yetki.yazmaModu('isyeri-1') === 'dogrudan',
+    'rol modeli eşiği karşılayan uzmanı kuyruğa düşürmüyor');
   girisYap(yonetici);
   ISG.depo.ayarKaydet({ onayModeli: 'isyeri' });
   girisYap(uzman);
@@ -580,14 +589,14 @@ function kayitEkle(personelId, isyeriId, tarih) {
     'sağlık kapsamı işyeri kapsamından bağımsız genişlemiyor');
 
   /* 19j) Onay mekanizması ve uzman sınıfı eşikleri değişmedi. */
-  ok(ISG.yetki.onayModeli() === 'rol', 'onay modeli varsayılanı değişmedi');
+  ok(ISG.yetki.onayModeli() === 'rol', 'açık rol uyum modeli korunuyor');
   ok(ISG.yetki.onayEsigi('Cok Tehlikeli').join(',') === 'A' &&
     ISG.yetki.onayEsigi('Tehlikeli').join(',') === 'A,B' &&
     ISG.yetki.onayEsigi('Az Tehlikeli').join(',') === 'A,B,C',
     'uzman sınıfı eşikleri değişmedi');
   girisYap(uzman);
-  ok(ISG.yetki.yazmaModu('isyeri-1') === 'talep' && ISG.yetki.yazmaModu('isyeri-2') === 'kapsam-disi',
-    'uzman onay akışı ve işyeri sınırı korunuyor');
+  ok(ISG.yetki.yazmaModu('isyeri-1') === 'dogrudan' && ISG.yetki.yazmaModu('isyeri-2') === 'kapsam-disi',
+    'eşiği karşılayan uzmanın yazması ve işyeri sınırı korunuyor');
 
   /* 20) Yönetim yazma kapsamı (P2): `yonetir` rolü sınırsız yazma demek değil.
      Bütün hesaplar ve kayıtlar sentetiktir; gerçek kullanıcı verisi kullanılmaz. */

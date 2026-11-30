@@ -96,7 +96,7 @@
       var isyeriId = sonuc.talep && sonuc.talep.isyeriId ? sonuc.talep.isyeriId : '';
       var kalan = (isyeriId && typeof D.talepBekleyenSayisi === 'function') ?
         Math.max(D.talepBekleyenSayisi(isyeriId) - 1, 0) : 0;
-      return etiket + ' talebi yönetici onayına gönderildi; onaylanınca ekrana yansır.' +
+      return etiket + ' talebi onay kuyruğuna gönderildi; onaylanınca ekrana yansır.' +
         (kalan ? ' Bu işyerinde bekleyen ' + kalan + ' talep daha var.' : '');
     }
     return etiket + ' kaydedildi.' + (sonuc && sonuc.id ? ' Kayıt kimliği: ' + sonuc.id + '.' : '');
@@ -1901,7 +1901,7 @@
   function personelTopluSonucMetni(sonuc) {
     var parcalar = [];
     if (sonuc.eklenen) { parcalar.push(sonuc.eklenen + ' personel eklendi'); }
-    if (sonuc.bekleyen) { parcalar.push(sonuc.bekleyen + ' kayıt yönetici onayına gönderildi'); }
+    if (sonuc.bekleyen) { parcalar.push(sonuc.bekleyen + ' kayıt onay kuyruğuna gönderildi'); }
     if (sonuc.mukerrer) { parcalar.push(sonuc.mukerrer + ' mükerrer satır atlandı'); }
     if (sonuc.hatali) { parcalar.push(sonuc.hatali + ' hatalı satır kaydedilmedi'); }
     if (!parcalar.length) { return 'Kaydedilecek yeni personel bulunamadı.'; }
@@ -2037,7 +2037,12 @@
     if (!durum || !durum.analiz || !ozet || !onizleme) { return; }
     var a = durum.analiz;
     var oturum = ISG.yetki && typeof ISG.yetki.oturum === 'function' ? ISG.yetki.oturum() : null;
-    var onayaGider = !!(oturum && !ISG.yetki.rolTanimi(oturum.rol).dogrudanYazar);
+    /* ASKİ 1: "onaya gönder" metni rol tanımından değil, işyeri bazlı yazma
+       kararından türetilir. Eşiği karşılayan yetkili doğrudan yazdığı için
+       onay metnini görmez; kararı `yazmaModu` verir. */
+    var yazma = (oturum && ISG.yetki && typeof ISG.yetki.yazmaModu === 'function')
+      ? ISG.yetki.yazmaModu(durum.isyeriId) : '';
+    var onayaGider = yazma === 'talep' || yazma === 'eksik';
 
     if (dosyaSatiri) {
       var isyeri = ISG.isyeriBul(veri(), durum.isyeriId);
@@ -2132,7 +2137,7 @@
   function planTopluSonucMetni(sonuc) {
     var parcalar = [];
     if (sonuc.eklenen) { parcalar.push(sonuc.eklenen + ' plan faaliyeti eklendi'); }
-    if (sonuc.bekleyen) { parcalar.push(sonuc.bekleyen + ' kayıt yönetici onayına gönderildi'); }
+    if (sonuc.bekleyen) { parcalar.push(sonuc.bekleyen + ' kayıt onay kuyruğuna gönderildi'); }
     if (sonuc.mukerrer) { parcalar.push(sonuc.mukerrer + ' mükerrer satır atlandı'); }
     if (sonuc.hatali) { parcalar.push(sonuc.hatali + ' hatalı satır kaydedilmedi'); }
     if (!parcalar.length) { return 'Kaydedilecek plan faaliyeti bulunamadı.'; }
@@ -2283,7 +2288,10 @@
     if (!durum || !durum.analiz || !ozet || !onizleme) { return; }
     var a = durum.analiz;
     var oturum = ISG.yetki && typeof ISG.yetki.oturum === 'function' ? ISG.yetki.oturum() : null;
-    var onayaGider = !!(oturum && !ISG.yetki.rolTanimi(oturum.rol).dogrudanYazar);
+    /* ASKİ 1: etiket işyeri bazlı yazma kararından türetilir (bkz. personel toplu). */
+    var yazma = (oturum && ISG.yetki && typeof ISG.yetki.yazmaModu === 'function')
+      ? ISG.yetki.yazmaModu(durum.isyeriId) : '';
+    var onayaGider = yazma === 'talep' || yazma === 'eksik';
     var ayiklanan = a.ozet.bolum + a.ozet.baslik + a.ozet.imza + a.ozet.ornek;
 
     if (dosyaSatiri) {
@@ -2413,7 +2421,7 @@
         else { silinen += (sonuc && sonuc.silinen) || 0; }
       } catch (e) { hata = e.message; }
     });
-    if (bekleyen) { return 'Silme talebi yönetici onayına gönderildi.'; }
+    if (bekleyen) { return 'Silme talebi onay kuyruğuna gönderildi.'; }
     if (hata && !silinen) { throw new Error(hata); }
     return B.sayi(silinen) + ' plan faaliyeti silindi.';
   }
@@ -2582,7 +2590,7 @@
       } else {
         var sonuc = ISG.depo.planTopluSil({ isyeriId: durum.isyeriId, yil: Number(durum.yil) || 0 });
         mesaj = sonuc && sonuc.bekliyor
-          ? 'Silme talebi yönetici onayına gönderildi.'
+          ? 'Silme talebi onay kuyruğuna gönderildi.'
           : B.sayi((sonuc && sonuc.silinen) || 0) + ' plan faaliyeti silindi · Kalan: ' +
             B.sayi((sonuc && sonuc.kalan) || 0) + ' kayıt.';
       }
@@ -3938,7 +3946,7 @@
       var sonuc = D.listeGeriAl(veriForm.isyeriId, veriForm.kod, veriForm.bolum || '');
       diyalogKapat(el('listeGeriAlDiyalog'));
       if (sonuc && sonuc.bekliyor) {
-        B.bildir('Listeyi silme talebi yönetici onayına gönderildi.', 'uyari');
+        B.bildir('Listeyi silme talebi onay kuyruğuna gönderildi.', 'uyari');
         ciz();
         return;
       }
@@ -3964,7 +3972,7 @@
       var sonuc = D.listeUygula(veriForm.isyeriId, veriForm.kod);
       diyalogKapat(el('listeDiyalog'));
       if (sonuc && sonuc.bekliyor) {
-        B.bildir('Liste ekleme talebi yönetici onayına gönderildi.', 'uyari');
+        B.bildir('Liste ekleme talebi onay kuyruğuna gönderildi.', 'uyari');
         ciz();
         return;
       }

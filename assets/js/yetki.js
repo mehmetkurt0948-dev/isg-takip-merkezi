@@ -666,18 +666,28 @@
   }
 
   /* ---------- Onay yetkisi motoru ----------
-     İki katman vardır:
-       1) `ayarlar.onayModeli !== 'isyeri'` (bugünkü varsayılan): yönetici
-          doğrudan yazar, diğer yazarların değişikliği talebe dönüşür.
-       2) `ayarlar.onayModeli === 'isyeri'`: işyeri bazlı model — tek aktif uzman
-          doğrudan yazar; çok uzmanlı işyerinde tehlike sınıfına uygun sınıftaki
-          uzman onay yetkilisidir; uygun uzman yoksa talep "yetkili eksik" bekler.
-     Model ayrı bir anahtarla açıldığı için canlı veri tek hamlede davranış
-     değiştirmez; anahtar silinirse eski davranışa dönülür. */
+     Onay kararı her zaman işyeri bazındadır (A′). `ayarlar.onayModeli` yalnız
+     "onay tarafı"nın nasıl raporlanacağını belirtir:
+       'isyeri' (VARSAYILAN): tek aktif uzman doğrudan yazar; çok uzmanlı
+         işyerinde tehlike sınıfına uygun sınıftaki uzman onay yetkilisidir;
+         uygun uzman yoksa talep "yetkili eksik" durumunda bekler.
+       'rol' (yalnız açıkça seçilirse, geriye dönük uyum): sınıf eşiğini
+         karşılayan uzman yine doğrudan yazar; onay yetkilisi eksik uyarıları
+         üretilmez, diğer yazarların değişikliği talebe dönüşür.
+     Anahtar hiç yazılmamışsa, boşsa ya da tanınmayan bir değer taşıyorsa
+     işyeri modeli geçerlidir. ASKİ 1 hatasının kök nedeni buydu: eksik ayar
+     'rol' sayılıyor, A sınıfı yetkili de onay kuyruğuna düşüyordu. Eksik
+     yapılandırma iş kuralını gevşetemez. */
+
+  var VARSAYILAN_ONAY_MODELI = 'isyeri';
 
   function onayModeli() {
     var ayarlar = (D.al() || {}).ayarlar || {};
-    return ayarlar.onayModeli === 'isyeri' ? 'isyeri' : 'rol';
+    var deger = String(ayarlar.onayModeli == null ? '' : ayarlar.onayModeli)
+      .toLocaleLowerCase('tr-TR').trim();
+    /* Yalnız açık 'rol' seçimi eski uyum modunu ister; boş/tanınmayan değer
+       iş kuralına (işyeri modeli) çözülür. */
+    return deger === 'rol' ? 'rol' : VARSAYILAN_ONAY_MODELI;
   }
 
   function onayEsigi(tehlikeSinifi) {
@@ -988,13 +998,17 @@
     if (rol.saltOkunur || rol.id === 'goruntuleyici') { return 'red'; }
     if (isyeriId && kapsam().indexOf(isyeriId) < 0) { return 'kapsam-disi'; }
     var durum = onayDurumu(isyeriId);
-    /* Rol modeli açıkken (bugünkü varsayılan) bütün yazımlar talebe dönüşür. */
-    if (onayModeli() !== 'isyeri') { return 'talep'; }
-    /* ASKİ 1 düzeltmesi: doğrudan yazma kararı `yazanIdler` listesinden verilir.
-       `onaylayanIdler` listesi sabit onay yetkilisi seçimiyle daralır ve yalnız
-       "talebe kim karar verir" sorusunu yanıtlar; yazma kararına karışmaz.
-       Görevlendirme, OSGB uyumu ve veri erişimi koşulları yukarıda aynen aranır. */
+    /* ASKİ 1 düzeltmesi: doğrudan yazma kararı `yazanIdler` listesinden verilir
+       ve onay modeli yapılandırmasından ÖNCE gelir. Böylece eksik/yanlış/eski
+       bir `ayarlar.onayModeli` değeri, tehlike sınıfı eşiğini karşılayan
+       yetkilinin doğrudan yazma hakkını elinden alamaz. `onaylayanIdler`
+       listesi sabit onay yetkilisi seçimiyle daralır ve yalnız "talebe kim
+       karar verir" sorusunu yanıtlar; yazma kararına karışmaz. Görevlendirme,
+       OSGB uyumu ve veri erişimi koşulları yukarıda aynen aranır. */
     if (durum.yazanIdler.indexOf(String(o.kullaniciId)) >= 0) { return 'dogrudan'; }
+    /* Açıkça 'rol' seçilmişse (geriye dönük uyum) eşiği karşılamayan yazarın
+       değişikliği talebe dönüşür; "yetkili eksik" durumu üretilmez. */
+    if (onayModeli() !== 'isyeri') { return 'talep'; }
     if (durum.onaylayanlar.length) { return 'talep'; }
     return 'eksik';
   }
@@ -1203,8 +1217,8 @@
   }
 
   /* Onay yetkilisi eksik işyerlerinin listesi: yönetici paneli bu listeyi
-     gösterip atama/sınıf düzeltmesi yapabilir. Yalnızca işyeri modeli açıkken
-     anlamlıdır; rol modelinde boş döner. */
+     gösterip atama/sınıf düzeltmesi yapabilir. Varsayılan işyeri modelinde
+     doludur; yalnız açıkça seçilmiş 'rol' uyum modunda boş döner. */
   function yetkiliEksikListe() {
     var o = oturum();
     if (!o) { return []; }
