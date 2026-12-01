@@ -7,6 +7,7 @@ _*.html
 
 # Yerel yayin paketi (npm run yayin ile uretilir)
 yayin/
+yayin-*/
 
 # Gecici teshis/QA ciktilari
 out-*.txt
@@ -14,6 +15,9 @@ out-*.js
 out-*.html
 out-*.log
 out-*.xlsx
+
+# Git yedekleri (git bundle) — tam geçmiş taşır, depoya girmez
+*.bundle
 
 # Canli veri yedekleri (kisisel veri icerir, depoya ASLA girmez)
 yedek-personel/
@@ -40,3 +44,11 @@ _*.json
 _*.csv
 _*.log
 _kurtar/
+
+# Supabase sorgu sonucu arsivleri (kisisel/kiraci verisi icerebilir; depoya ASLA girmez)
+# R22-K2 / K2-2: EK-A A6 ve Q-A6 ciktilari bu dosyalara yazilmamalidir.
+test/pg-sonuc-*.csv
+
+# Windows kisayollari (*.lnk) kisisel hedeflere isaret eder; depoya girmez.
+# Ornek: test/Resimler.lnk (yerel "Resimler" klasoru kisayolu).
+*.lnk

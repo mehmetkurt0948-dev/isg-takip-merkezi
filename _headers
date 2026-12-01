@@ -1,0 +1,29 @@
+# İSG Takip Merkezi — Cloudflare Pages yanıt başlıkları (R21)
+# Bu dosya yalnızca Cloudflare Pages tarafından okunur; GitHub Pages yok sayar.
+# Kural söz dizimi: https://developers.cloudflare.com/pages/configuration/headers/
+
+# --- Tüm yanıtlar: güvenlik başlıkları -------------------------------------
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Permissions-Policy: accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()
+  X-Robots-Tag: noindex, nofollow, noarchive
+  Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://*.supabase.co wss://*.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
+
+# --- HTML giriş noktaları: her zaman taze ----------------------------------
+/
+  Cache-Control: no-cache
+
+/index.html
+  Cache-Control: no-cache
+
+/404.html
+  Cache-Control: no-cache
+
+/manifest.webmanifest
+  Cache-Control: no-cache
+
+# --- Sürümlü varlıklar: ?v= damgası değişince adres değişir ---------------
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

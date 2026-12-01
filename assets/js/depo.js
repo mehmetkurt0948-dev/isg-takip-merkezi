@@ -1555,25 +1555,13 @@
        böylece içe aktarılan bozuk bir yedek motoru kilitlemez. */
     veri.isyerleri.forEach(function (isyeri) {
       if (!isyeri || typeof isyeri !== 'object') { return; }
-      var gorulen = {};
-      var atamalar = [];
-      (Array.isArray(isyeri.uzmanGorevlendirmeleri) ? isyeri.uzmanGorevlendirmeleri : [])
-        .forEach(function (atama) {
-          if (!atama || typeof atama !== 'object') { return; }
-          var kullaniciId = String(atama.kullaniciId || '').trim();
-          if (!kullaniciId || gorulen[kullaniciId]) { return; }
-          gorulen[kullaniciId] = true;
-          atamalar.push({
-            kullaniciId: kullaniciId,
-            /* Pasiflik bilinçli bir karardır (ayrılan uzman); silinmez, korunur. */
-            aktif: atama.aktif !== false,
-            gorevSinifi: String(atama.gorevSinifi || '').trim(),
-            baslangic: String(atama.baslangic || '').slice(0, 10)
-          });
-        });
-      isyeri.uzmanGorevlendirmeleri = atamalar;
-      /* B3/2.29.0: kurum dışı görevlendirme yalnız yetki kapısında değil, içe
-         aktarma ve bulut birleşiminde de düşürülür (tek kaynak: kurumIciAtamalar). */
+      /* 2.30.0 (dinamik yetki): kayıt tekilleştirme ve alan normalizasyonu TEK
+         yerde yapılır (`kurumIciAtamalar` → `gorevlendirmeBirlestir`). Eski
+         sürümde burada "ilk kayıt kazanır" kuralı vardı; bulut birleşimi ya da
+         içe aktarma aynı hesap için [pasif eski, aktif yeni] ürettiğinde pasif
+         kayıt kazanıyor ve yeniden yetkilendirilen uzman sistemde "uzman yok"
+         görünüyordu. Artık aktif kayıt her zaman pasif kaydı ezer.
+         Kurum dışı görevlendirme de aynı tek kaynaktan düşürülür. */
       isyeri.uzmanGorevlendirmeleri = kurumIciAtamalar(isyeri, veri);
       isyeri.onayYetkilisiId = kurumIciOnayYetkilisi(isyeri, veri);
     });
@@ -1909,6 +1897,10 @@
   var depo = ISG.depo = {
     anahtar: ANAHTAR,
     al: function () { return depoDurumu.veri; },
+    /* 2.30.0 (dinamik yetki): işyeri uzman görevlendirmelerinin tekilleştirme ve
+       normalizasyon kaynağı. yetki.js, veriTamamla ve kurumIciAtamalar aynı
+       fonksiyonu kullanır; "hangi atama geçerli" sorusunun tek cevabı vardır. */
+    gorevlendirmeBirlestir: gorevlendirmeBirlestir,
     /* Oturum sahibinin yetkisine göre süzülmüş görünüm (arayüz bunu kullanır). */
     gorunum: function () {
       if (ISG.yetki && typeof ISG.yetki.kapsamliVeri === 'function') {
@@ -2102,33 +2094,67 @@
      - Tanınmayan hesap kimliği ATILMAZ: silinmiş hesap "geçersiz atama" olarak
        görünür kalsın (yetki.js: isyeriAtamaBilgisi), sessiz veri kaybı olmasın.
      - Kurumu bilinen ve işyerinin kurumundan farklı hesap atılmaz. */
+  /* 2.30.0 (dinamik yetki) — görevlendirme normalizasyonunun TEK kaynağı.
+     Aynı hesap için birden çok kayıt bulunabilir: bulut birleşimi, içe aktarma
+     ya da iki cihazın eşzamanlı yazımı `uzmanGorevlendirmeleri` dizisine aynı
+     `kullaniciId` için ikinci bir satır ekleyebilir. Kural:
+       · AKTİF kayıt her zaman PASİF kaydı ezer (yeniden yetkilendirme),
+       · iki aktif kayıt varsa listede SONRA gelen geçerlidir (yeni atama),
+       · hiç aktif yoksa son pasif kayıt korunur (geçmiş/denetim izi silinmez),
+       · `gorevSinifi` / `baslangic` kazanan kayıttan; kazananda boşsa diğer
+         kayıttaki dolu değer korunur (bilgi kaybı olmaz).
+     Çıktı: hesap başına TEK kayıt, liste sırası ilk görülme sırasıdır. */
+  function gorevlendirmeBirlestir(liste) {
+    var sira = {};
+    var sonuc = [];
+    (Array.isArray(liste) ? liste : []).forEach(function (atama) {
+      if (!atama || typeof atama !== 'object') { return; }
+      var kullaniciId = String(atama.kullaniciId || '').trim();
+      if (!kullaniciId) { return; }
+      var kayit = {
+        kullaniciId: kullaniciId,
+        /* Pasiflik bilinçli bir karardır (ayrılan uzman); silinmez, korunur. */
+        aktif: atama.aktif !== false,
+        gorevSinifi: String(atama.gorevSinifi || '').trim(),
+        baslangic: String(atama.baslangic || '').slice(0, 10)
+      };
+      var mevcutSira = sira[kullaniciId];
+      if (mevcutSira === undefined) {
+        sira[kullaniciId] = sonuc.length;
+        sonuc.push(kayit);
+        return;
+      }
+      var hedef = sonuc[mevcutSira];
+      var kazanan = kayit.aktif ? kayit : (hedef.aktif ? hedef : kayit);
+      var digeri = kazanan === kayit ? hedef : kayit;
+      hedef.aktif = !!(kayit.aktif || hedef.aktif);
+      hedef.gorevSinifi = kazanan.gorevSinifi || digeri.gorevSinifi;
+      hedef.baslangic = kazanan.baslangic || digeri.baslangic;
+    });
+    return sonuc;
+  }
+
   function kurumIciAtamalar(isyeri, veri) {
     var kurumId = String((isyeri && isyeri.kurumId) || '');
     var hesaplar = {};
     (veri.kullanicilar || []).forEach(function (kullanici) {
       if (kullanici && kullanici.id) { hesaplar[String(kullanici.id)] = kullanici; }
     });
-    var gorulen = {};
-    var atamalar = [];
-    (Array.isArray(isyeri.uzmanGorevlendirmeleri) ? isyeri.uzmanGorevlendirmeleri : [])
-      .forEach(function (atama) {
-        if (!atama || typeof atama !== 'object') { return; }
+    /* 2.30.0: tekilleştirme `gorevlendirmeBirlestir` içinde; burada yalnız
+       kurum süzgeci uygulanır (kurumu bilinen ve farklı hesap atılmaz). */
+    var kurumIci = (Array.isArray(isyeri.uzmanGorevlendirmeleri) ? isyeri.uzmanGorevlendirmeleri : [])
+      .filter(function (atama) {
+        if (!atama || typeof atama !== 'object') { return false; }
         var kullaniciId = String(atama.kullaniciId || '').trim();
-        if (!kullaniciId || gorulen[kullaniciId]) { return; }
+        if (!kullaniciId) { return false; }
         var hesap = hesaplar[kullaniciId];
         if (hesap && kurumId) {
           var hesapKurum = String(hesap.kurumId || '');
-          if (hesapKurum && hesapKurum !== kurumId) { return; }
+          if (hesapKurum && hesapKurum !== kurumId) { return false; }
         }
-        gorulen[kullaniciId] = true;
-        atamalar.push({
-          kullaniciId: kullaniciId,
-          aktif: atama.aktif !== false,
-          gorevSinifi: String(atama.gorevSinifi || '').trim(),
-          baslangic: String(atama.baslangic || '').slice(0, 10)
-        });
+        return true;
       });
-    return atamalar;
+    return gorevlendirmeBirlestir(kurumIci);
   }
 
   /* Kurum içi onay yetkilisi: başka kurumun hesabı seçilmişse seçim düşürülür;
@@ -2375,6 +2401,12 @@
     return (depo.al().belgeler || []).filter(function (belge) { return belge.id === id; })[0] || null;
   };
 
+  /* EK YAZMA KAPISI (P0-A/E): `ekKaydet` ve `ekSil` kendi başına yetki
+     denetlemez; bilinçli olarak `belgeKaydet` / `belgeSil` üzerinden yazar.
+     Bu iki fonksiyon yetki.js'te sarmalanmıştır (YAZMA_ISLEMLERI): oturum,
+     OSGB/işyeri kapsamı, rol ve onay koşulları orada tek noktadan uygulanır.
+     Buradaki yönlendirme çalışma anında (`ISG.depo.belgeKaydet`) yapıldığı
+     için sarmalayıcı ATLANAMAZ; ek için ayrı bir yazma yolu yoktur. */
   ISG.depo.ekKaydet = function (kayit) {
     kayit.kaynak = kayit.kaynak || 'dosya';
     kayit.kaynakId = kayit.kaynakId || kayit.dosyaId || '';
@@ -2383,8 +2415,12 @@
     return ISG.depo.belgeKaydet(kayit);
   };
 
+  /* EK SİLME KAPISI (P0-A/E): dönüş değeri KAYBOLMAMALIDIR. `belgeSil`
+     yetki.js'te sarmalanmıştır; doğrudan silmede undefined, onaya düşen silmede
+     `{ bekliyor: true, talep }` döner. Arayüz bu ayrımı görmeden "Belge
+     kaldırıldı" derse gerçekleşmeyen işlemi başarılı gösterir. */
   ISG.depo.ekSil = function (id) {
-    ISG.depo.belgeSil(id);
+    return ISG.depo.belgeSil(id);
   };
 
   /* Geriye dönük uyumluluk: dosya maddesi belgeleri */
@@ -3029,6 +3065,28 @@
     kayit.eposta = String(kayit.eposta || '').trim().toLowerCase();
     if (!kayit.eposta) { throw new Error('Hesap için e-posta adresi zorunludur.'); }
     kayit.isyerleri = Array.isArray(kayit.isyerleri) ? kayit.isyerleri : [];
+    /* P0-A Görev 2 / 3.1: UZMANLIK SINIFI KAYDI.
+       - Sınıf TEK biçimde saklanır ('A' / 'B' / 'C'); 'a sınıfı', 'A SINIFI'
+         gibi yazımlar aynı koda iner (`ISG.uzmanSinifiKodu`).
+       - Tanınmayan değer SESSİZCE boşaltılmaz: hata verir. Sessiz boşaltma,
+         yöneticinin yazdığı değerin kaybolduğunu fark etmemesine ve hesabın
+         "sınıfı yok" sayılıp hiçbir eşiği karşılamamasına yol açıyordu.
+       - Boş değer "belirtilmedi"dir; sınıf UYDURULMAZ (otomatik A/B/C yok).
+       - Alan hiç gönderilmezse mevcut kaydın sınıfı korunur (kısmi güncelleme
+         sınıfı silmez); kullanıcı kimliği tek anahtardır, sınıf başka hesaba
+         yazılmaz. */
+    var mevcutHesap = kayit.id ? (veri.kullanicilar || []).filter(function (mevcut) {
+      return mevcut && String(mevcut.id) === String(kayit.id);
+    })[0] : null;
+    if (kayit.uzmanSinifi === undefined) {
+      kayit.uzmanSinifi = mevcutHesap ? mevcutHesap.uzmanSinifi : '';
+    }
+    var hamSinif = String(kayit.uzmanSinifi === null ? '' : kayit.uzmanSinifi).trim();
+    var sinifKodu = ISG.uzmanSinifiKodu(hamSinif);
+    if (hamSinif && !sinifKodu) {
+      throw new Error('Uzman sınıfı A, B ya da C olmalıdır. Girilen değer: ' + hamSinif);
+    }
+    kayit.uzmanSinifi = sinifKodu;
     /* Giriş hesabı e-posta ile bulunur: aynı adrese ikinci hesap açılırsa
        hangisinin kullanılacağı belirsizleşir ve kullanıcı "bulunamadı" görür.
        Yalnızca yeni kayıtta denetlenir; var olan hesap düzenlenebilir. */

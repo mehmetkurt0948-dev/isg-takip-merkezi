@@ -321,10 +321,15 @@ function bekle(ms) {
       .every((p) => veri.egitimler.some((e) => e.personelId === p.id && e.tur === 'temel')));
   kontrol('Her işyerinde güncel ilk yardımcı var', veri.isyerleri.every((i) => gecerliIlkYardim(i.id) >= 1),
     veri.isyerleri.map((i) => i.id + ':' + gecerliIlkYardim(i.id)).join(', '));
-  kontrol('Eğitim geçerliliği işyeri sınıfına uygun', veri.egitimler.every((e) => {
+  const uymayanEgitim = veri.egitimler.filter((e) => {
     const isyeri = veri.isyerleri.filter((i) => i.id === e.isyeriId)[0];
-    return isyeri && e.gecerlilik === ISG.egitimGecerlilik(e.tur, isyeri.tehlikeSinifi, e.tarih);
-  }));
+    return !isyeri || e.gecerlilik !== ISG.egitimGecerlilik(e.tur, isyeri.tehlikeSinifi, e.tarih);
+  });
+  kontrol('Eğitim geçerliliği işyeri sınıfına uygun', uymayanEgitim.length === 0,
+    uymayanEgitim.slice(0, 3).map((e) => e.id + '/' + e.tur + '/' + e.isyeriId + ': ' +
+      e.gecerlilik + ' ≠ ' + ISG.egitimGecerlilik(e.tur,
+        (veri.isyerleri.filter((i) => i.id === e.isyeriId)[0] || {}).tehlikeSinifi, e.tarih)).join(' · ') +
+    (uymayanEgitim.length > 3 ? ' · +' + (uymayanEgitim.length - 3) : ''));
   kontrol('Plan faaliyetleri üretildi', veri.planlar.length === veri.isyerleri.length * 7, String(veri.planlar.length));
   kontrol('Mevzuat 20 başlık', veri.mevzuat.length === 20, String(veri.mevzuat.length));
   kontrol('Risk ekipleri her işyerinde', veri.isyerleri.every((i) => veri.riskEkipleri.some((k) => k.isyeriId === i.id)));
@@ -2285,12 +2290,31 @@ function bekle(ms) {
   kontrol('Sonraki bölümler için demo veri geri yüklendi',
     ISG.depo.al().isyerleri.length === 6, String(ISG.depo.al().isyerleri.length));
 
-  console.log('\n19) Yayın paketi (GitHub Pages)');
+  console.log('\n19) Yayın kökü (GitHub Pages + Cloudflare Pages)');
   const pubKok = kok;
   const varMi = (goreli) => fs.existsSync(path.join(pubKok, goreli));
   kontrol('.nojekyll var', varMi('.nojekyll'));
   kontrol('404.html var', varMi('404.html'));
-  kontrol('robots.txt yayında değil', !varMi('robots.txt'));
+  /* R21: yayın arama motorlarına kapalıdır. `robots.txt` kökte yayınlanır ve
+     tüm botları kapatır; `_headers` Cloudflare Pages'in okuduğu güvenlik
+     başlıklarını taşır (GitHub Pages bu dosyayı yok sayar). */
+  kontrol('robots.txt var', varMi('robots.txt'));
+  if (varMi('robots.txt')) {
+    const robots = fs.readFileSync(path.join(pubKok, 'robots.txt'), 'utf8');
+    kontrol('robots.txt tüm botları kapatır',
+      /^\s*User-agent:\s*\*\s*$/im.test(robots) && /^\s*Disallow:\s*\/\s*$/im.test(robots));
+  }
+  kontrol('_headers var', varMi('_headers'));
+  if (varMi('_headers')) {
+    const basliklar = fs.readFileSync(path.join(pubKok, '_headers'), 'utf8');
+    const zorunluBasliklar = ['X-Content-Type-Options', 'X-Frame-Options', 'Referrer-Policy',
+      'Permissions-Policy', 'Content-Security-Policy', 'X-Robots-Tag'];
+    kontrol('_headers temel güvenlik başlıklarını verir',
+      zorunluBasliklar.every((b) => new RegExp('^\\s*' + b + ':', 'im').test(basliklar)),
+      zorunluBasliklar.filter((b) => !new RegExp('^\\s*' + b + ':', 'im').test(basliklar)).join(', '));
+    kontrol('_headers script-src gevşetilmemiş',
+      !/script-src[^;\r\n]*(?:'unsafe-inline'|\*)/i.test(basliklar));
+  }
   kontrol('favicon.svg var', varMi('assets/img/favicon.svg'));
   kontrol('apple-touch-icon.png var', varMi('assets/img/apple-touch-icon.png'));
 
@@ -2338,7 +2362,11 @@ function bekle(ms) {
     return /(?:src|href)="\/(?!\/)/.test(icerik);
   });
   kontrol('Yayın dosyalarında kök mutlak yol yok', mutlakYol.length === 0, mutlakYol.join(', '));
-  kontrol('Yayında dış CDN bağımlılığı yok', yayinDosyalari.every((d) => {
+  // Not: bu kontrol yalnız HTML/JS içindeki SABİT src/href adreslerini arar.
+  // Çalışma anında betikle enjekte edilen dış adresler (ör. saglik-calisma-kitabi.js
+  // içindeki XLSX_CDN = cdn.jsdelivr.net) bu desenle YAKALANMAZ. O tek bağımlılık
+  // README "Tek dış bağımlılık" notunda ve R21/R22 raporlarında (B-17) kayıtlıdır.
+  kontrol('Yayında sabit (src/href) dış CDN bağımlılığı yok', yayinDosyalari.every((d) => {
     const icerik = fs.readFileSync(path.join(pubKok, d), 'utf8');
     return !/(?:src|href)="https?:\/\/(?!mevzuat\.gov\.tr)/.test(icerik);
   }));
@@ -2412,6 +2440,16 @@ function bekle(ms) {
   await bekle(180);
   kontrol('Oturum kapatıldı', !ISG.yetki.oturum());
 
+  /* P0-A (2.30.0): varsayilan onay modeli artik `isyeri`. Bu bolum, kullanici
+     tarafindan onaylanan modelin KONTROLLU geri donus yolunu sinar: ayar
+     acikca `rol` yazildiginda eski davranis (butun uzman yazimlari onaya)
+     aynen doner. Varsayilan modelin davranisi 26. bolumde ayrica sinanir. */
+  const modelRol = ISG.depo.al();
+  modelRol.ayarlar.onayModeli = 'rol';
+  ISG.depo.kaydet();
+  kontrol('Geri donus icin rol modeli acildi', ISG.yetki.onayModeli() === 'rol', ISG.yetki.onayModeli());
+
+
   await girisAcVeYap('buse.senol@ornek.com', '1234');
   kontrol('Yetkili oturumu açıldı', !!ISG.yetki.oturum() && ISG.yetki.oturum().rol === 'yetkili');
   kontrol('Yetkili iki işyeri kapsamında', ISG.yetki.gorunum().isyerleri.length === 2, String(ISG.yetki.gorunum().isyerleri.length));
@@ -2471,6 +2509,15 @@ function bekle(ms) {
   kontrol('Talep onaylandı olarak kapandı', (ISG.depo.talepBul(bizimTalep.id) || {}).durum === 'onaylandi');
   kontrol('Bekleyen talep azaldı', ISG.yetki.bekleyenSayisi() === tabanBekleyen, String(ISG.yetki.bekleyenSayisi()));
   kontrol('Denetim izi kaydedildi', ISG.yetki.denetimListe().length > 0, String(ISG.yetki.denetimListe().length));
+  /* P0-A: 20. bolum belgelenmis GERI DONUS yolunu sinadi; varsayilan model
+     (`isyeri`) geri yuklenir. */
+  const modelGeri = ISG.depo.al();
+  modelGeri.ayarlar.onayModeli = '';
+  ISG.depo.kaydet();
+  kontrol('Onay modeli varsayilana (isyeri) dondu', ISG.yetki.onayModeli() === 'isyeri',
+    ISG.yetki.onayModeli());
+
+
 
   console.log('\n21) Bulut eşitleme akışı');
   if (ISG.bulut.hazirMi()) { ISG.bulut.kapat(); }
@@ -2479,20 +2526,61 @@ function bekle(ms) {
 
   /* Supabase yerine sahte uç nokta: istekler kaydedilir, yanıt taklit edilir.
      `fetchKur` ile herhangi bir testin mock'u bozması sonrası geri yüklenebilir. */
-  const istekler = { adet: 0, yontem: '', adres: '', govde: null };
+  const istekler = { adet: 0, yontem: '', adres: '', govde: null, postSayisi: 0, sonPost: null };
   let uzakSatir = null;
+  /* Sahte PostgREST: gerçek uç nokta gibi davranır.
+     - `select=guncelleme` → yalnızca damga (ucuz yoklama)
+     - `select=oda&limit=1` → sayım başlığı (P0-2 boşluk kanıtı)
+     - GET → tam satır, POST → 201 + temsil (return=representation)
+     - PATCH → `guncelleme=eq.<damga>` koşullu yazma; damga tutmazsa 409
+     Başlık taklit edilmezse bulut "boş" kabul edilmez ve hiçbir yazma olmaz. */
   const fetchKur = () => {
     window.fetch = (adres, secenek) => {
       const yontem = (secenek && secenek.method) || 'GET';
+      const adresMetni = String(adres);
+      const sorgu = new URL(adresMetni).searchParams;
       istekler.adet += 1;
       istekler.yontem = yontem;
-      istekler.adres = String(adres);
-      if (yontem === 'POST') {
-        istekler.govde = JSON.parse(secenek.body);
-        return Promise.resolve({ ok: true, status: 201, text: () => Promise.resolve('') });
+      istekler.adres = adresMetni;
+      const yanit = (govde, basliklar, kod) => Promise.resolve({
+        ok: (kod || 200) < 400,
+        status: kod || 200,
+        headers: {
+          get: (ad) => {
+            const anahtar = String(ad).toLowerCase();
+            return (basliklar && basliklar[anahtar]) || null;
+          }
+        },
+        text: () => Promise.resolve(JSON.stringify(govde))
+      });
+      const catisma = () => Promise.resolve({
+        ok: false, status: 409, headers: { get: () => null }, text: () => Promise.resolve('{}')
+      });
+
+      if (yontem === 'POST' || yontem === 'PATCH') {
+        const govde = JSON.parse(secenek.body);
+        istekler.govde = yontem === 'POST' ? govde : [{ veri: govde.veri, guncelleme: govde.guncelleme }];
+        if (yontem === 'POST') {
+          istekler.postSayisi += 1;
+          istekler.sonPost = govde[0];
+          if (uzakSatir) { return catisma(); }
+          uzakSatir = { oda: govde[0].oda, veri: govde[0].veri, guncelleme: govde[0].guncelleme };
+          return yanit([{ oda: uzakSatir.oda, veri: uzakSatir.veri, guncelleme: uzakSatir.guncelleme }],
+            null, 201);
+        }
+        const beklenen = String(sorgu.get('guncelleme') || '').replace(/^eq\./, '');
+        if (!uzakSatir || uzakSatir.guncelleme !== beklenen) { return catisma(); }
+        uzakSatir = { oda: uzakSatir.oda, veri: govde.veri, guncelleme: govde.guncelleme };
+        return yanit([{ oda: uzakSatir.oda, veri: uzakSatir.veri, guncelleme: uzakSatir.guncelleme }]);
       }
-      const govde = JSON.stringify(uzakSatir ? [uzakSatir] : []);
-      return Promise.resolve({ ok: true, status: 200, text: () => Promise.resolve(govde) });
+      if (String(sorgu.get('select') || '') === 'guncelleme') {
+        return yanit(uzakSatir ? [{ guncelleme: uzakSatir.guncelleme }] : []);
+      }
+      if (sorgu.get('limit') === '1') {
+        return yanit(uzakSatir ? [{ oda: uzakSatir.oda }] : [],
+          { 'content-range': uzakSatir ? '0-0/1' : '*/0' });
+      }
+      return yanit(uzakSatir ? [uzakSatir] : []);
     };
   };
   fetchKur();
@@ -2523,9 +2611,11 @@ function bekle(ms) {
   const bulutAyar = JSON.parse(window.localStorage.getItem('isgtakip.bulut') || 'null');
   kontrol('Bulut ayarı kaydedildi', !!bulutAyar && bulutAyar.oda === 'isg-merkez' &&
     bulutAyar.url === 'https://ornek.supabase.co' && bulutAyar.aralik === 20, JSON.stringify(bulutAyar));
-  kontrol('İlk eşitlemede veri buluta yazıldı', istekler.yontem === 'POST' &&
-    istekler.govde[0].oda === 'isg-merkez' && Array.isArray(istekler.govde[0].veri.personel) &&
-    /\/rest\/v1\/isg_veri$/.test(istekler.adres), istekler.yontem + ' ' + istekler.adres);
+  kontrol('İlk eşitlemede veri buluta yazıldı', istekler.postSayisi === 1 &&
+    !!istekler.sonPost && istekler.sonPost.oda === 'isg-merkez' &&
+    Array.isArray(istekler.sonPost.veri.personel) &&
+    /\/rest\/v1\/isg_veri$/.test(istekler.adres),
+    istekler.yontem + ' ' + istekler.adres + ' · POST: ' + istekler.postSayisi);
   kontrol('Durum satırı bulut kaydını gösterir', /Bulut kayıt açık/.test(metin('#bulutDurumSatir')), metin('#bulutDurumSatir'));
   kontrol('Bağlantı sonrası diyalog kapandı', bulutDiyalog.open === false);
   kontrol('Kayıt durumu alt çubukta bulut bilgisini gösterir', /Bulut kayıt açık/.test(metin('#kayitDurumu')),
@@ -2542,6 +2632,7 @@ function bekle(ms) {
   const cihazVeri = ISG.depo.al();
   const uzakKisi = Object.assign({}, cihazVeri.personel[0], { id: 'bulut-test-1', adSoyad: 'Bulut Test Kişi' });
   uzakSatir = {
+    oda: 'isg-merkez',
     veri: Object.assign({}, cihazVeri, { personel: cihazVeri.personel.concat([uzakKisi]) }),
     guncelleme: '2099-01-01T00:00:00.000Z'
   };
@@ -2655,6 +2746,7 @@ function bekle(ms) {
     aralik: 20
   };
   istekler.adet = 0; istekler.yontem = ''; istekler.govde = null; uzakSatir = null;
+  istekler.postSayisi = 0; istekler.sonPost = null;
   /* "Ağ yok" testi fetch'i bozmuştu: kayıt yapan mock geri yüklenir. */
   fetchKur();
   ISG.bulut.kimlikUygula();
@@ -2664,12 +2756,26 @@ function bekle(ms) {
     window.localStorage.getItem('isgtakip.bulut') === null);
   ISG.bulut.baslat();
   await bekle(500);
-  kontrol('Kimlikle açılışta otomatik eşitleme yapılır',
-    istekler.yontem === 'POST' && istekler.govde[0].oda === 'site-varsayilan' &&
-    /kimlik\.supabase\.co\/rest\/v1\/isg_veri$/.test(istekler.adres),
-    istekler.yontem + ' ' + istekler.adres);
+  kontrol('Kimlikle açılışta otomatik tur veri YAZMAZ (ilk yükleme onayı bekler)',
+    istekler.postSayisi === 0 && istekler.yontem === 'GET' &&
+    /ilk yükleme onayı bekliyor/.test(metin('#bulutDurumSatir')),
+    istekler.yontem + ' ' + istekler.adres + ' · POST: ' + istekler.postSayisi +
+    ' · ' + metin('#bulutDurumSatir'));
   kontrol('Durum satırı site varsayılanı olduğunu gösterir',
     /site varsayılanı/.test(metin('#bulutDurumSatir')), metin('#bulutDurumSatir'));
+  kontrol('Boşluk kanıtı sayım başlığıyla istendi',
+    /select=oda&limit=1/.test(istekler.adres), istekler.adres);
+
+  /* P0-2: sessiz tur yazmadı; kullanıcı arayüzden açıkça onayladığında ilk
+     yükleme yapılır ve onay tüketilir (ikinci kez sorulur). */
+  kontrol('Arayüzden ilk yükleme onayı verilebilir', ISG.bulut.ilkYuklemeOnayi() === true);
+  await ISG.bulut.senkronla(true);
+  await bekle(300);
+  kontrol('Onaydan sonra ilk yükleme buluta yazıldı',
+    istekler.postSayisi === 1 && !!istekler.sonPost && istekler.sonPost.oda === 'site-varsayilan',
+    'POST: ' + istekler.postSayisi + ' · ' + istekler.adres);
+  kontrol('Onay tek kullanımlıktır (yazmadan sonra tükenir)',
+    ISG.bulut.onayGecerliMi() === false);
 
   doc.querySelector('[data-islem="bulut-ayar"]').click();
   await bekle(140);
@@ -2817,6 +2923,14 @@ function bekle(ms) {
   const hedefKisi = ISG.depo.al().personel.filter((p) => p.isyeriId === 'iy1')[0];
   kontrol('Test için iy1 personeli bulundu', !!hedefKisi);
   await cikisYap();
+  /* 24. bolum onay kuyrugu/talep mekanizmasini sinar: belgelenmis geri donus
+     modeli (`rol`) acikca yazilir. Varsayilan isyeri modeli 26. bolumde
+     ayrica sinanir. */
+  const model24 = ISG.depo.al();
+  model24.ayarlar.onayModeli = 'rol';
+  ISG.depo.kaydet();
+
+
   await girisAcVeYap('buse.senol@ornek.com', '1234');
   const guncellemeSonucu = ISG.depo.personelKaydet(Object.assign({}, hedefKisi, { meslek: 'Yetkili meslek' }));
   kontrol('Yetkili güncellemesi talebe dönüşür', !!(guncellemeSonucu && guncellemeSonucu.bekliyor));
@@ -2899,6 +3013,15 @@ function bekle(ms) {
   kontrol('Karar veren ve tarih kayda işlendi',
     !!(ISG.depo.talepBul(silmeTalebi.id) || {}).kararVerenId &&
     !!(ISG.depo.talepBul(silmeTalebi.id) || {}).kararTarihi);
+
+  /* 24. bolum onay kuyrugu mekanizmasini sinadi (rol modeli). Varsayilan
+     isyeri modeli geri yuklenir. */
+  const model24Sonra = ISG.depo.al();
+  model24Sonra.ayarlar.onayModeli = '';
+  ISG.depo.kaydet();
+  kontrol('24 sonrasi onay modeli varsayilana (isyeri) dondu', ISG.yetki.onayModeli() === 'isyeri',
+    ISG.yetki.onayModeli());
+
 
   console.log('\n25) Çalışma planı: yıl/ay seçimi ve kısmi güncelleme');
   await sayfaAc('#plan');
@@ -3232,15 +3355,41 @@ function bekle(ms) {
   kontrol('Uzman sınıfı (A) kullanıcıya yazıldı', panelKullaniciKaydi.uzmanSinifi === 'A',
     String(panelKullaniciKaydi.uzmanSinifi));
 
+  /* P0-A: onay akışını sınamak için işyerine eşiği KARŞILAMAYAN ikinci bir uzman
+     (C) atanır. Aynı işyerinde A sınıfı uzman onay yetkilisidir; C sınıfı uzmanın
+     yazımı varsayılan `isyeri` modelinde onaya gider. Tek uzmanlı işyerinde
+     yetkili uzmanın doğrudan yazması 26. bölümde sınanır. */
+  const panelUzmanC = ISG.depo.kullaniciKaydet({
+    id: '', adSoyad: 'Panel Uzmanı C', eposta: 'panel.uzman.c@deneme.local', sifre: '1234',
+    rol: 'yetkili', uzmanSinifi: 'C', kurumId: panelKurum ? panelKurum.id : '',
+    isyerleri: [panelIsyeri.id], tumIsyerleri: false, aktif: true
+  });
+  kontrol('Onay akışı için ikinci uzman (C) oluşturuldu', !!panelUzmanC && !!panelUzmanC.id);
+  /* P0-A Görev 2: görevlendirme artık onay hesabının TEK karar noktasıdır.
+     Panelden açılan hesap işyeri ERİŞİMİ kazanır ama otomatik GÖREVLENDİRİLMEZ
+     (erişim ≠ görevlendirme). Onay akışını sınamak için iki uzman işyeri
+     kartından açıkça görevlendirilir. */
+  const panelSiteKaydi = ISG.depo.al().isyerleri.filter((i) => i.id === panelIsyeri.id)[0];
+  ISG.depo.isyeriKaydet(Object.assign({}, panelSiteKaydi, {
+    uzmanGorevlendirmeleri: [
+      { kullaniciId: panelKullanici.id, aktif: true },
+      { kullaniciId: panelUzmanC.id, aktif: true }
+    ]
+  }));
+  kontrol('İşyerinin onay yetkilisi A sınıfı uzman',
+    ISG.yetki.isyeriUzmanlari(panelIsyeri.id).length === 2 &&
+    ISG.yetki.onayDurumu(panelIsyeri.id).onaylayanIdler.indexOf(String(panelKullanici.id)) >= 0,
+    ISG.yetki.onayDurumu(panelIsyeri.id).onaylayanIdler.join(','));
+
   /* Talep → onay akışı gerçek arayüzden: uzman yazar, sistem yöneticisi karar verir. */
   ISG.yetki.oturumKapat();
-  await girisYap('panel.uzman@deneme.local', '1234');
+  await girisYap('panel.uzman.c@deneme.local', '1234');
   kontrol('Panel uzmanı oturumu açıldı',
     !!ISG.yetki.oturum() && ISG.yetki.oturum().rol === 'yetkili');
   const panelTalep = ISG.depo.personelKaydet({
     id: '', isyeriId: panelIsyeri.id, adSoyad: 'Panel Onay Testi', sicil: 'P1', durum: 'aktif'
   });
-  kontrol('Uzman değişikliği talebe dönüştü', !!(panelTalep && panelTalep.talep));
+  kontrol('Eşiği karşılamayan uzman yazımı talebe dönüştü', !!(panelTalep && panelTalep.talep));
   kontrol('Talep doğrudan yazılmadı',
     !ISG.depo.al().personel.some((p) => p.adSoyad === 'Panel Onay Testi'));
   ISG.yetki.oturumKapat();
@@ -3263,7 +3412,7 @@ function bekle(ms) {
     ISG.depo.al().personel.some((p) => p.adSoyad === 'Panel Onay Testi'), String(onaylananTalep.durum));
 
   ISG.yetki.oturumKapat();
-  await girisYap('panel.uzman@deneme.local', '1234');
+  await girisYap('panel.uzman.c@deneme.local', '1234');
   const ikinciTalep = ISG.depo.personelKaydet({
     id: '', isyeriId: panelIsyeri.id, adSoyad: 'Panel Ret Testi', sicil: 'P2', durum: 'aktif'
   });
@@ -3374,6 +3523,14 @@ function bekle(ms) {
   kontrol('İşyeri onay modeli açıldı', ISG.yetki.onayModeli() === 'isyeri', ISG.yetki.onayModeli());
   kontrol('Tehlikeli işyeri eşiği A/B', ISG.yetki.onayEsigi('tehlikeli').join('/') === 'A/B');
   kontrol('Çok tehlikeli eşiği yalnız A', ISG.yetki.onayEsigi('cokTehlikeli').join('/') === 'A');
+  /* P0-A Görev 2: "tek uzmanlı işyeri" senaryosu artık AÇIK görevlendirme ile
+     kurulur; veri erişimi tek başına onay hesabına girmez (kapsam yedeği yok). */
+  const iy1Baslangic = ISG.depo.al().isyerleri.filter((i) => i.id === 'iy1')[0];
+  const iy1IlkAtamalar = JSON.parse(JSON.stringify(iy1Baslangic.uzmanGorevlendirmeleri || []));
+  const buseHesap = ISG.depo.al().kullanicilar.filter((k) => k.eposta === 'buse.senol@ornek.com')[0];
+  ISG.depo.isyeriKaydet(Object.assign({}, iy1Baslangic, {
+    uzmanGorevlendirmeleri: [{ kullaniciId: buseHesap.id, aktif: true }]
+  }));
   kontrol('Tek uzmanlı işyeri tekUzman modunda', ISG.yetki.onayDurumu('iy1').mod === 'tekUzman',
     ISG.yetki.onayDurumu('iy1').mod);
   kontrol('Uzmansız işyeri uzman-yok modunda', ISG.yetki.onayDurumu('iy3').mod === 'uzman-yok',
@@ -3402,7 +3559,14 @@ function bekle(ms) {
     id: '', adSoyad: 'C Sınıfı Uzman', eposta: 'cuzman@deneme.test', sifre: '1234',
     rol: 'yetkili', uzmanSinifi: 'C', kurumId: ilkKurumId, isyerleri: ['iy1'], aktif: true
   });
-  ISG.depo.isyeriKaydet(Object.assign({}, iy1Kayit, { tehlikeSinifi: 'cokTehlikeli' }));
+  ISG.depo.isyeriKaydet(Object.assign({}, iy1Kayit, {
+    tehlikeSinifi: 'cokTehlikeli',
+    /* P0-A Görev 2: ikinci uzman da AÇIKÇA görevlendirilir; erişim yeterli değil. */
+    uzmanGorevlendirmeleri: [
+      { kullaniciId: buseHesap.id, aktif: true },
+      { kullaniciId: cUzman.id, aktif: true }
+    ]
+  }));
   const cokUzman = ISG.yetki.onayDurumu('iy1');
   kontrol('İki uzmanlı işyerinde sınıf eşiği aranır', cokUzman.mod === 'eksik', cokUzman.mod);
   kontrol('Eşiği karşılamayan uzman onaylayan sayılmaz', cokUzman.onaylayanIdler.length === 0,
@@ -3424,7 +3588,7 @@ function bekle(ms) {
   kontrol('Rol modeli geri yüklendi', ISG.yetki.onayModeli() === 'rol', ISG.yetki.onayModeli());
   ISG.depo.kullaniciSil(cUzman.id);
   ISG.depo.isyeriKaydet(Object.assign({}, ISG.depo.al().isyerleri.filter((i) => i.id === 'iy1')[0],
-    { tehlikeSinifi: ilkTehlike }));
+    { tehlikeSinifi: ilkTehlike, uzmanGorevlendirmeleri: iy1IlkAtamalar }));
   const eksikKayit = ISG.depo.al().personel.filter((p) => p.adSoyad === 'Eksik Yetki Testi')[0];
   if (!eksikKayit) {
     const bekleyen = ISG.depo.al().talepler.filter((t) => t.yetkiDurumu === 'eksik');
@@ -3721,6 +3885,83 @@ function bekle(ms) {
   kontrol('Acil test işyerleri temizlendi',
     ISG.depo.al().isyerleri.every((i) => i.id !== acilTest1.id && i.id !== acilTest2.id) &&
     ISG.depo.al().acilPlanlar.every((k) => k.isyeriId !== acilTest1.id && k.isyeriId !== acilTest2.id));
+
+  /* ---- 28) Sağlık verisi buluta YAZILAMAZ (GÖREV 15 / P0-2, R19 T-16) ----
+     Statik denetim: CLI'da buluta yazma yolu bulunmamalı, `--bulut --yaz`
+     kombinasyonu reddedilmeli, bulut OKUMA yolu ve yerel yazma yolu durmalı.
+     R19 planındaki T-16 bu dosyada aranıyordu; test burada karşılanıyor. */
+  console.log('\n28) Sağlık verisi buluta yazılamaz (CLI P0-2 / R19 T-16)');
+  /* K4 (GÖREV 18) — metin denetiminin kaçırılma yolları kapatıldı:
+       · HTTP method literali TEK ve ÇİFT tırnak (ve şablon) kapsar;
+         `method: "PATCH"` eskiden kaçıyordu.
+       · Değişkene atanmış method da yakalanır: `const yontem = 'PATCH'`
+         biçimindeki literal dosyada bulunamaz. `bulutIste` çağrılarına
+         `method` seçeneği geçirilmediği ayrıca sınanır.
+       · README kontrolü sabit karakter penceresine bağlı DEĞİL: kod
+         bloklarında hiçbir komut `--bulut` + `--yaz` birlikte kullanmaz,
+         metinde geçen her ifade REDİT paragrafındadır (paragraf bütünü). */
+  const saglikAktarKod = fs.readFileSync(path.join(kok, 'tools/saglik-aktar.js'), 'utf8');
+  /* Yorumları temizle: bir yorum cümlesi kod kuralını yanlışlıkla geçirmez
+     (`//` yalnız boşlukla başlıyorsa yorum sayılır, `https://` bozulmaz). */
+  const kodYorumsuz = (metin) => String(metin)
+    .replace(/\/\*[\s\S]*?\*\//g, ' ')
+    .split(/\r?\n/)
+    .map((satir) => satir.replace(/(^|\s)\/\/.*$/, '$1'))
+    .join('\n');
+  const aktifKod = kodYorumsuz(saglikAktarKod);
+  kontrol('T-16: --bulut --yaz kombinasyonu REDDEDİLİYOR',
+    /if \(bulutIstek && yazIstek\) \{/.test(aktifKod) &&
+    /buluta yazılamaz \(--bulut ile --yaz/.test(aktifKod),
+    'reddi dalı bulunamadı');
+  /* Tek tırnak, çift tırnak ve şablon dizesi; büyük/küçük harf duyarsız. */
+  const yazmaMetodu = aktifKod.match(/['"`](PATCH|POST|PUT|DELETE)['"`]/i);
+  kontrol('T-16: CLI buluta yazma (PATCH) isteği göndermiyor',
+    !yazmaMetodu &&
+    !/BULUTA YAZILDI/.test(aktifKod),
+    yazmaMetodu ? 'yazma metodu literal bulundu: ' + yazmaMetodu[0] : 'yazma yolu bulundu');
+  /* Değişkene atanmış method: bulut isteği çağrıları `method` seçeneği
+     geçirmiyor; tek `method:` kullanımı GET varsayılanıdır. */
+  kontrol('T-16: bulut istek çağrılarına yazma metodu geçirilmiyor',
+    !/bulutIste\([^)]*\bmethod\s*:/.test(aktifKod) &&
+    (aktifKod.match(/method\s*:/g) || []).length === 1,
+    String((aktifKod.match(/method\s*:/g) || []).length));
+  kontrol('T-16: bulut OKUMA yolu duruyor (analiz bozulmadı)',
+    /function bulutSatirOku\(/.test(aktifKod) &&
+    /select=veri,guncelleme/.test(aktifKod));
+  kontrol('T-16: yerel yazma yolu (--yerel) duruyor',
+    /YEREL DOSYAYA YAZILDI/.test(aktifKod) &&
+    /yazIstek && !bulutIstek && !yerelDosya/.test(aktifKod));
+  const readmeKod = fs.readFileSync(path.join(kok, 'README.md'), 'utf8');
+  /* (a) Kod blokları: sağlık aktarımı bloklarında hiçbir komut `--bulut` ile
+     `--yaz` bayraklarını birleştirmez. (Blok kapsamı okunur, sabit karakter
+     penceresi yok. `personel-aktar.js` buluta yazabildiği için o bloklar
+     kapsam dışıdır; kural yalnız `saglik-aktar` komutuna aittir.) */
+  const kodBloklari = readmeKod.split(/^\s*```[^\n]*$/m).filter((blok, sira) => sira % 2 === 1);
+  const saglikBloklari = kodBloklari.filter((blok) => /saglik-aktar/.test(blok));
+  const bayraklariBirlestiren = (blok) => blok.split(/\r?\n/).filter(
+    (satir) => /--bulut\b/.test(satir) && /--yaz\b/.test(satir));
+  const yasakKomutlar = saglikBloklari
+    .map((blok) => bayraklariBirlestiren(blok))
+    .reduce((hepsi, liste) => hepsi.concat(liste), []);
+  kontrol('T-16: README sağlık aktarımı kod bloklarında --bulut --yaz komutu YOK',
+    saglikBloklari.length > 0 && yasakKomutlar.length === 0,
+    yasakKomutlar.length ? yasakKomutlar[0].trim().slice(0, 80)
+      : (saglikBloklari.length ? 'temiz' : 'sağlık aktarımı kod bloğu bulunamadı'));
+  /* (b) Metin: ifade YALNIZ reddi anlatan paragrafta geçebilir. Kod blokları
+     aynı bölme kuralıyla ayıklanır (tek karakter penceresi yok). */
+  const metinParcalari = readmeKod.split(/^\s*```[^\n]*$/m)
+    .filter((parca, sira) => sira % 2 === 0)
+    .join('\n\n')
+    .split(/\r?\n\s*\r?\n/);
+  const bulutYazGecenleri = metinParcalari.filter(
+    (parca) => /--bulut\s+--yaz|--yaz\s+--bulut/.test(parca));
+  const reddiOlmayan = bulutYazGecenleri.filter(
+    (parca) => !/reddedil|kullanılamaz|yazmaz/i.test(parca));
+  kontrol('T-16: README metninde --bulut --yaz yalnız REDDEDİLDİĞİ bağlamda',
+    bulutYazGecenleri.length > 0 && reddiOlmayan.length === 0,
+    bulutYazGecenleri.length
+      ? (reddiOlmayan[0] || 'temiz').replace(/\s+/g, ' ').slice(0, 90)
+      : 'ifade bulunamadı');
 
   console.log('\nSonuç: ' + gecen + ' geçti, ' + hata + ' başarısız');
   dom.window.close();

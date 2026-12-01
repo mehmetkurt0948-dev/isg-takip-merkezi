@@ -680,7 +680,8 @@
               '<span>' + kacis(durum.isyeriAd || durum.isyeriId || '') +
                 '<small class="muted"> · eşik: ' + kacis(esikMetni) +
                 ' · uzman: ' + B.sayi(durum.uzmanSayisi) + '</small></span>' +
-              '<b>' + B.rozet(durum.mod === 'eksik' ? 'Sınıf uygun değil' : 'Uzman atanmamış', 'uyari') + '</b>' +
+              '<b>' + B.rozet(durum.mod === 'eksik' ? 'Sınıf uygun değil'
+                : (durum.atamaModu === 'yok' ? 'Görevlendirme yok' : 'Uzman atanmamış'), 'uyari') + '</b>' +
             '</div>';
           }).join('') + '</div></section>'
       : '';
@@ -737,6 +738,29 @@
     'uzman-yok': 'Uzman atanmamış'
   };
   var ONAY_MOD_ROZET = { tekUzman: 'bilgi', onayli: 'iyi', eksik: 'uyari', 'uzman-yok': 'tehlike' };
+  /* K2 (GÖREV 18): `mod` doğrudan YAZMA yeteneğini anlatır; onay merciinin
+     varlığını değil. Sabit onay yetkilisi geçersizse mod 'onayli'/'tekUzman'
+     kalır ama onaylayan listesi boştur. Bu durumda "yetkili var" demek
+     yanıltıcıdır: etiket ve rozet onay yetkilisinin bulunmadığını söyler.
+     Mod → etiket dönüşümü tek yerde tutulur, üç görünüm aynı kuralı okur. */
+  function onaylayanVarMi(durum) {
+    if (!durum) { return false; }
+    if (Array.isArray(durum.onaylayanIdler)) { return durum.onaylayanIdler.length > 0; }
+    if (Array.isArray(durum.onaylayanlar)) { return durum.onaylayanlar.length > 0; }
+    return false;
+  }
+  function onayModEtiketi(durum) {
+    if (!durum) { return ''; }
+    var yazmaAcik = durum.mod === 'onayli' || durum.mod === 'tekUzman';
+    if (yazmaAcik && !onaylayanVarMi(durum)) { return 'Doğrudan yazma açık · onay yetkilisi yok'; }
+    return ONAY_MOD_ADI[durum.mod] || durum.mod;
+  }
+  function onayModRozeti(durum) {
+    if (!durum) { return 'notr'; }
+    var yazmaAcik = durum.mod === 'onayli' || durum.mod === 'tekUzman';
+    if (yazmaAcik && !onaylayanVarMi(durum)) { return 'uyari'; }
+    return ONAY_MOD_ROZET[durum.mod] || 'notr';
+  }
   var TALEP_DURUM_ADI = { bekliyor: 'Bekliyor', onaylandi: 'Onaylandı', reddedildi: 'Reddedildi' };
 
   /* ---------- Sistem yönetimi (Sistem Yöneticisi) ---------- */
@@ -891,7 +915,7 @@
         '<td>' + kacis(sinif ? sinif.ad : (isyeri.tehlikeSinifi || '—')) + '</td>' +
         '<td class="sayi-sutun">' + B.sayi(isyeri.calisanSayisi || 0) + '</td>' +
         '<td class="sayi-sutun">' + B.sayi(personelSayisi) + '</td>' +
-        '<td>' + B.rozet(ONAY_MOD_ADI[durum.mod] || durum.mod, ONAY_MOD_ROZET[durum.mod] || 'notr') + '</td>' +
+        '<td>' + B.rozet(onayModEtiketi(durum), onayModRozeti(durum)) + '</td>' +
         '<td class="sag"><div class="dosya-eylem">' +
           '<button type="button" data-islem="sistem-isyeri-detay" data-id="' + kacis(isyeri.id) + '">Ayrıntı</button>' +
           '<button type="button" data-islem="isyeri-duzenle" data-id="' + kacis(isyeri.id) + '">Düzenle</button>' +
@@ -942,12 +966,17 @@
         return ISG.isyeriAdi(hesap, id) || (id + ' (kapsam dışı)');
       });
       var onayladigi = isyerleri.filter(function (isyeri) {
-        return ISG.yetki.onayDurumu(isyeri.id).onaylayanIdler.indexOf(detayKullanici.id) >= 0;
+        return ISG.yetki.onayDurumu(isyeri.id).onaylayanIdler.indexOf(String(detayKullanici.id)) >= 0;
       }).map(function (isyeri) { return isyeri.ad || isyeri.id; });
       var esikDisi = isyerleri.filter(function (isyeri) {
         if (dTanim.id !== 'yetkili' || erisimIdleri.indexOf(isyeri.id) < 0) { return false; }
         var durum = ISG.yetki.onayDurumu(isyeri.id);
-        return durum.esik.length > 0 && durum.onaylayanIdler.indexOf(detayKullanici.id) < 0;
+        var sinifKodu = typeof ISG.uzmanSinifiKodu === 'function'
+          ? ISG.uzmanSinifiKodu(detayKullanici.uzmanSinifi) : (detayKullanici.uzmanSinifi || '');
+        /* Eşik, ONAY listesiyle değil uzmanın SINIFIYLA karşılaştırılır: sabit
+           onay yetkilisi başka bir hesaba atandığında sınıfı yeten uzman
+           "sınıf eşiğini karşılamıyor" diye yanlış etiketlenmemeli. */
+        return durum.esik.length > 0 && durum.esik.indexOf(sinifKodu) < 0;
       }).map(function (isyeri) { return isyeri.ad || isyeri.id; });
       var sonIslemler = (typeof ISG.yetki.denetimListe === 'function' ? ISG.yetki.denetimListe() : [])
         .filter(function (kayit) { return kayit.kullaniciId === detayKullanici.id; })
@@ -1011,7 +1040,7 @@
         '<div class="kart-ic">' +
           '<div class="rol-satir"><span>Kurum</span><b>' + kacis(iKurum ? iKurum.ad : 'Kuruma bağlı değil') + '</b></div>' +
           '<div class="rol-satir"><span>Onay durumu</span><b>' +
-            B.rozet(ONAY_MOD_ADI[iDurum.mod] || iDurum.mod, ONAY_MOD_ROZET[iDurum.mod] || 'notr') + '</b></div>' +
+            B.rozet(onayModEtiketi(iDurum), onayModRozeti(iDurum)) + '</b></div>' +
           '<div class="rol-satir"><span>İşyeri uzmanları</span><b>' +
             kacis(uzmanMetni.length ? uzmanMetni.join(', ') : 'Atanmış uzman yok') + '</b></div>' +
           '<div class="rol-satir"><span>Atanmış hesaplar</span><b>' +
@@ -1108,7 +1137,7 @@
       return '<tr>' +
         '<td><strong>' + kacis(tanim.ad) + '</strong></td>' +
         '<td>' + kacis(tanim.tumIsyerleri ? 'Tüm işyerleri' : (tanim.kurumKapsami ? 'Kendi kurumu' : 'Atandığı işyerleri')) + '</td>' +
-        '<td>' + kacis(tanim.yonetir ? 'Yönetir · doğrudan yazar' : (tanim.saltOkunur ? 'Salt okunur' : 'Değişiklik onaya gider')) + '</td>' +
+        '<td>' + kacis(tanim.yonetir ? 'Yönetir · doğrudan yazar' : (tanim.saltOkunur ? 'Salt okunur' : 'Sınıfı yetiyorsa doğrudan, değilse onaya')) + '</td>' +
         '<td>' + kacis(tanim.onaylar ? 'Karar verir' : 'Karar vermez') + '</td>' +
         '<td>' + kacis(tanim.sistem ? 'Sistem yönetimi' : (tanim.kurumKapsami ? 'Kurum panosu' : '—')) + '</td>' +
       '</tr>';
@@ -1291,7 +1320,7 @@
     var satirlar = isyerleri.map(function (isyeri) {
       var durum = ISG.yetki.onayDurumu(isyeri.id);
       var yetkiliAdlari = durum.onaylayanIdler.map(function (id) {
-        var kisi = kullanicilar.filter(function (k) { return k.id === id; })[0];
+        var kisi = kullanicilar.filter(function (k) { return String(k.id) === String(id); })[0];
         return kisi ? (kisi.adSoyad || '') : '';
       }).filter(function (ad) { return ad; });
       var sinifMetni = durum.esik.length
@@ -1302,7 +1331,7 @@
         '<td>' + kacis(isyeri.ad || '') + '</td>' +
         '<td>' + kacis(sinif ? sinif.ad : (isyeri.tehlikeSinifi || '—')) + '</td>' +
         '<td class="sayi-sutun">' + B.sayi(durum.uzmanSayisi) + '</td>' +
-        '<td>' + B.rozet(ONAY_MOD_ADI[durum.mod] || durum.mod, ONAY_MOD_ROZET[durum.mod] || 'notr') +
+        '<td>' + B.rozet(onayModEtiketi(durum), onayModRozeti(durum)) +
           '<small class="muted"> · eşik: ' + kacis(sinifMetni) + '</small></td>' +
         '<td>' + kacis(yetkiliAdlari.length ? yetkiliAdlari.join(', ') : '—') + '</td>' +
       '</tr>';
@@ -2123,7 +2152,7 @@
 
     var aciklama = onaylayabilir ?
       'Yetkili kullanıcıların gönderdiği değişiklik taleplerini inceleyin. Onaylanan talepler kayda hemen uygulanır.' :
-      'Gönderdiğiniz değişiklik taleplerinin durumu. Onay yönetici tarafından verilir.';
+      'Gönderdiğiniz değişiklik taleplerinin durumu. Onay, işyerinin onay yetkilisi tarafından verilir.';
 
     return P.sayfaBaslik('DEĞİŞİKLİK ONAYLARI', 'Onay kuyruğu', aciklama,
       '<button type="button" class="dugme ince" data-islem="yenile">' + B.ikon('i-refresh') + 'Yenile</button>') +
@@ -2133,7 +2162,7 @@
         (satirlar ? satirlar :
           '<div class="kart-ic">' + B.bosDurum('Bekleyen talep yok', onaylayabilir ?
             'Yetkili kullanıcılar değişiklik gönderdiğinde burada listelenir.' :
-            'Bir kaydı değiştirdiğinizde talep otomatik olarak yönetici onayına gönderilir.', 'i-check') + '</div>') +
+            'Değişikliğiniz doğrudan yazılamıyorsa talep olarak onay kuyruğuna gönderilir.', 'i-check') + '</div>') +
       '</section>';
   };
 })(window);

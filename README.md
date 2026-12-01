@@ -4,10 +4,18 @@
 > personel, dosya kontrolleri, çalışma planı, saha/DÖF, risk değerlendirmesi,
 > zorunlu ekipli acil durum planı, ekip davetleri, onay kuyruğu ve mevzuat
 > kapsamı.
-> **Statik** uygulama: build yok, CDN yok — tarayıcıda çalışır. Kayıtlar önce
+> **Statik** uygulama: build adımı yok — tarayıcıda çalışır. Kayıtlar önce
 > `localStorage`'a yazılır; **isteğe bağlı Supabase eşitlemesi** açılırsa aynı
 > kayıtlar birden çok cihazda **kayıt bazında birleştirilerek** paylaşılır
 > (bkz. [1.3](#13-cihazlar-arası-ortak-kayıt-supabase)).
+>
+> **Tek dış bağımlılık:** Sağlık Takibi çalışma kitabının beş sekmeli Excel
+> **içe aktarımı**, `xlsx@0.18.5` dosyasını çalışma anında
+> `https://cdn.jsdelivr.net` adresinden yükler
+> (`assets/js/saglik-calisma-kitabi.js`). Bu tek yol internet olmadan çalışmaz
+> ve yayın CSP'sinde `script-src` izniyle açıkça beyan edilmiştir (`_headers`).
+> Şablon indirme, Excel/CSV dışa aktarma ve diğer tüm ekranlar CDN'sizdir;
+> ayrıntı: [6.6](#66-sağlık-kayıtlarını-excelden-yüklemek-ve-dışa-aktarmak).
 
 Bu sürüm, ChatGPT Sites'te yayınlanan ve 401 ile erişime kapanan "İSG Takip
 Merkezi" fikrinin sıfırdan yazılmış, işyeri bazlı çoklu kapsam destekleyen
@@ -126,6 +134,71 @@ değiştirmez; anahtar silinirse eski davranışa dönülür.
 (`onayli` / `tekUzman` / `tekUzmanSinifEksik` / `eksik` / `uzman-yok`) ve eşik
 sınıflarını döndürür; `ISG.yetki.onayUyarilari()` işyeri kaydından üretilen
 uyarıları verir (kart, sayfa ve kaydetme bildirimi aynı kaynağı kullanır).
+
+**Dinamik ve merkezî yetki (2.30.0).** Uzman tanıma ve yazma yetkisi tek
+merkezden (`assets/js/yetki.js`) hesaplanır; kişiye özel istisna yoktur:
+
+- **Tek normalizasyon.** Rol `rolCoz` (Türkçe I/İ katlaması) ile, uzman sınıfı
+  `ISG.uzmanSinifiKodu` ile (`a`, `A sınıfı`, `A SINIFI` → `A`) çözülür.
+  `yetkili` **ve** `yonetici` rolleri ancak **geçerli A/B/C sınıfı** varsa uzman
+  sayılır; sınıfsız `yetkili` artık uzman değildir (fail-closed: ataması
+  "geçersiz atama" uyarısına dönüşür, yetki büyümez). OSGB Müdürü,
+  Görüntüleyici ve Sistem Yöneticisi uzman niteliği kazanmaz.
+- **Güncel atama tek kaynaktan.** `depo.gorevlendirmeBirlestir` aynı hesap için
+  yinelenen görevlendirme satırlarını (bulut birleşimi, içe aktarma, iki cihaz)
+  tek kayda indirir: **aktif kayıt pasif kaydı ezer**; iki aktif varsa son
+  atama geçerlidir. Böylece "ataması kaldırıldı, sonra yeniden yetkilendirildi"
+  durumunda eski pasif kayıt yeni aktif kaydı gölgelemez. Aynı fonksiyon yetki
+  motoru, `veriTamamla`, `kurumIciAtamalar` ve işyeri formu tarafından kullanılır.
+- **Doğrudan yazma yalnız fiilî onay yetkilisine.** Tehlike sınıfı eşiğini
+  karşılayan ve **o işyerinin güncel görevlendirmesinde** bulunan uzman kendi
+  değişikliğini doğrudan yazar. İşyerine görevlendirilmemiş (ama veri
+  kapsamında olan) uzman, "işyerinde tek uzman var" diye doğrudan yazamaz;
+  değişikliği onay kuyruğuna gider. Uygun sınıfta uzman yoksa talep
+  **"yetki eksik"** durumunda bekler (mevcut davranış korunur).
+- **Kurum sınırı iki katmanlı.** Açık işyeri ataması (`kullanici.isyerleri`)
+  da kurum sınırından geçer: başka OSGB'nin işyeri kimliği içe aktarma, bulut
+  birleşimi ya da kurum değişikliğiyle kayıtta kaldıysa erişim üretmez.
+  Görevlendirme veri erişimi **vermez** (A′ sözleşmesi); ataması olup işyerini
+  veri kapsamında görmeyen uzman için `onayDurumu` **`atama-kapsam`** uyarısı
+  üretir ve doğrudan yazma kapalıdır.
+- **Onay yetkisi kapsamla sınırlı.** Yönetici kendi onay yetkisini korur; ancak
+  veri kapsamı dışındaki talebe karar veremez (talebi zaten göremez).
+  Kendi talebini onaylama yasağı, kimlik türü (metin/sayı) ne olursa olsun
+  geçerlidir.
+- **Oturum tazeliği.** Yetki her soruda kullanıcı kaydından yeniden okunur;
+  sınıf/rol/atama değişikliği aynı oturumda anında etkilidir. Eski oturum,
+  önbellek ya da yerel kopya eski yetkiyi sürdürmez.
+
+**Görevlendirme zorunluluğu ve veri girişi (2.30.1 — P0-A Görev 2).**
+
+- **\"Kapsam yedeği\" kaldırıldı.** İşyeri kaydında **hiç görevlendirme yoksa**
+  onay hesabı artık boş kalır (`isyeriAtamaBilgisi().mod === 'yok'`). Eskiden
+  kullanıcının veri erişim kapsamından uzman türetiliyordu; bu, `A + yetkili +
+  görevlendirme yok → dogrudan` sapmasına ve hiç atama yapılmamış işyerlerinde
+  onay mekanizmasının fiilen devre dışı kalmasına yol açıyordu. Eksik veri
+  **fail-closed** davranır: yazma `eksik` moduna düşer (talep kuyruğa girer) ve
+  `onayDurumu` kritik **`uzman-yok`** uyarısı üretir. Sistem uydurma
+  görevlendirme **oluşturmaz**.
+- **Yönetici kısayolu kapsamdan sonra.** `yazmaModu` önce kapsamı denetler;
+  kapsam dışı işyerinde yönetici için bile `kapsam-disi` döner (eskiden yanıltıcı
+  `dogrudan` dönüyordu). Yöneticinin kapsamı içindeki yönetim yazma yetkisi
+  korunur; yönetici rolü uzmanlık sınıfı/görevlendirme koşullarını **atlatmaz**.
+- **Uzmanlık sınıfı kaydı.** Kullanıcı kartında A/B/C seçimi zorunludur; `yetkili`
+  rolü sınıf seçilmeden kaydedilemez (şifre modunda mevcut kayıt korunur).
+  Sınıf `ISG.uzmanSinifiKodu` ile tek koda indirilir, **tanınmayan değer hata
+  verir** (sessizce boşaltılmaz) ve kayıt sonrası **geri okunarak** doğrulanır.
+  Sınıf otomatik tahmin edilmez; yalnız hedef hesaba yazılır.
+- **Belge geri bildirimi gerçek sonuca bağlandı.** `ekYukle`, `belgeYukle`,
+  `belgeKaldir` yazma sarmalayıcısının dönüşünü okur: talep oluştuysa
+  \"Onaya gönderildi · talep no: …\" gösterilir, \"Belge yüklendi/kaldırıldı\"
+  **denmez**; `ekSil` dönüş değerini kaybetmez. Yetki reddi hata olarak bildirilir.
+- **Geçiş raporu.** `ISG.yetki.gorevlendirmeEksikleri()` görevlendirmesi olmayan
+  işyerlerini (salt okunur) listeler; Kullanıcılar ekranındaki \"Onay yetkilisi
+  eksik\" kartı bu işyerlerini **\"Görevlendirme yok\"** etiketiyle gösterir.
+  Tamamlama yolu: **İşyerleri → Düzenle → uzman işaretle → Kaydet** (görevlendirme)
+  ve **Kullanıcılar → Düzenle → uzman sınıfı (A/B/C)**. Görevlendirme veri
+  erişimi vermez; erişim ayrıca kullanıcı kartından verilir.
 
 Site **boş açılır** ve **varsayılan şifre yoktur (2.28.0).** İlk açılışta
 `ilkKurulum` akışı çalışır: kurulum ekranında yönetici e-postası ve en az
@@ -525,6 +598,7 @@ npm install
 npm test                     # 816 kontrol + belge testi (27 kontrol), başarısızda çıkış kodu 1
 npm run test:belge           # yalnızca belge eki testi (27 kontrol)
 npm run test:onay            # onay motoru + onay arayüzü (eşik, dağıtık yetkili, "yetkili eksik")
+npm run test:senaryo         # P7 senaryoları (S4/S6/S15/S16 + kapsam matrisi); ağ KAPALI
 npm run envanter             # SALT OKUNUR: işyeri başına uzman sınıfı / onay yetkilisi dökümü
 npm run surum:denetle        # varlık ?v= damgaları yerelle uyuşuyor mu
 ```
@@ -549,6 +623,29 @@ liste satırındaki belge sayısı, bekleyen belgenin kayıtla birlikte yazılma
 1 MB sınırı ve `dosyaSil` ile belge temizliğini doğrular; yetki katmanı
 bölümünde yönetici oturumu açıldığını ve giriş katmanının göründüğünü denetler.
 
+**P7 senaryo testi (`test/p7_senaryo_test.js`) — GÖREV 18 / K3.** Bu dosya
+`npm test` zincirine **eklendi** (ayrıca `npm run test:senaryo`). Değerlendirme:
+
+- **Ağ ve veritabanı yok.** Test, sahte PostgREST yanıtlarıyla ve `fetch`
+  kapatılarak çalışır; gömülü bulut kimliği her pencerede etkisizleştirilir.
+  Hiçbir dosyaya yazmaz, sunucu dinlemez, gerçek Supabase/PROD ortamına
+  bağlanmaz.
+- **Tekrar/çakışma yok.** Kapsamı S4 (hesap devralma), S6 (localStorage oturum
+  sahteleme), S15 (eşzamanlı yazma), S16 (bayat sürümle geri alma), P2/P3
+  kapsam matrisi ve test planı belge denetimidir; `tools/kontrol.js` ve diğer
+  test dosyaları bu senaryoları yeniden koşmaz.
+- **Bağımlılık yalnız depo içi dosyalar.** `index.html`, `assets/js/*`,
+  `supabase/migrations/2026110*_*.sql`, `package.json`, `test/P7-TEST-PLANI.md`
+  ve `test/GERCEK-PG-TEST-PLANI.md` okunur; hepsi sürüm kontrolündedir.
+- **Süre** ölçülen ~6 sn (tek seferde, deterministik).
+- **Neden önceden dışarıdaydı:** dosya yazıldığı aşamada `package.json`
+  değiştirilmemesi kararı verilmişti; güvenlik/ortam engeli değildi.
+- **Sınır:** dosya gerçek PostgreSQL doğrulaması YAPMAZ (statik + mock). Gerçek
+  DB doğrulaması ayrı bir Supabase test projesi ister; plan
+  `test/GERCEK-PG-TEST-PLANI.md`. Test bunu gizlemez; bilinen açıkları
+  `BILINEN ACIK` etiketiyle listeler.
+
+
 Simgeleri yeniden üretmek (favicon.svg değiştiğinde):
 
 ```powershell
@@ -559,8 +656,17 @@ npm run ikon                 # assets/img/*.png
 
 ```powershell
 npm test                     # yeşil olmalı
-npm run yayin                # yayin/ klasörünü üretir
+npm run yayin                # yayin/ yoksa paketi üretir
 ```
+
+`npm run yayin` **yalnızca yeni bir paket gerektiğinde** çalıştırılır ve
+zorunlu ön koşul `yayin/` klasörünün **bulunmamasıdır**. Klasör zaten varsa
+betik güvenlik nedeniyle hiçbir dosyaya dokunmadan hata vererek durur
+(çıkış kodu 1): mevcut klasörü **silmez**, içindeki dosyaların **üzerine
+yazmaz**. Yeni paket hazırlanması gerekiyorsa mevcut `yayin/` klasörünü önce
+kendiniz **bilinçli olarak** yeniden adlandırın veya proje dışına taşıyın,
+sonra komutu tekrar çalıştırın. Eski paket böylece olduğu gibi korunur;
+silinmesi önerilmez.
 
 `yayin/` içinde yalnızca yayına giden dosyalar bulunur:
 
@@ -667,8 +773,14 @@ node tools/kontrol-listesi.js toplu "C:\...\kontrol listeleri" `
 # 2) Damgaları yenile, testi koştur, yayın paketini hazırla
 npm run surum
 npm test
-npm run yayin
+npm run yayin                # yayin/ yoksa üretir (bkz. §6.1)
 ```
+
+`npm run yayin` yalnızca yeni bir paket gerektiğinde çalıştırılır; ön koşul
+`yayin/` klasörünün **bulunmamasıdır**. Klasör varsa betik güvenlik nedeniyle
+durur: mevcut paketi **silmez**, **üzerine yazmaz**. Yeni paket için klasörü
+önce **bilinçli olarak** yeniden adlandırın veya proje dışına taşıyın.
+Ayrıntılar için §6.1'e bakın.
 
 Dönüştürücü Word'de şunları okur: `BÖLÜM n …` başlıkları,
 `NO | BELGE / KAYIT | YASAL DAYANAK • PERİYOT | VAR | YOK | K/D | KONTROL TARİHİ`
@@ -897,13 +1009,43 @@ içinde yüklenir, yani şifreleme ve kayıt kuralları arayüzdekiyle aynıdır
 # 1) ANALİZ (varsayılan): hiçbir yere yazmaz, rapor üretir
 node tools/saglik-aktar.js "saglik.xlsx" --rapor=saglik-raporu.txt
 
-# 2) Buluttaki gerçek veri üzerinden analiz + örnek kayıt
+# 2) Buluttaki gerçek veri üzerinden analiz + örnek kayıt (SALT OKUMA)
 node tools/saglik-aktar.js saglik.xlsx --bulut --sinir=40
 
-# 3) YAZMA: yedeği alır, deltasını yazar
-node tools/saglik-aktar.js saglik.xlsx --bulut --yaz
-node tools/saglik-aktar.js saglik.xlsx --bulut --yaz --sifirla   # önceki aktarımı tazele
+# 3) YAZMA: yedeği alır, mükerrerleri filtreler, YEREL veri dosyasına yazar
+node tools/saglik-aktar.js saglik.xlsx --yerel=veri.json --yaz
+node tools/saglik-aktar.js saglik.xlsx --yerel=veri.json --yaz --sifirla   # önceki aktarımı tazele
 ```
+
+- **`--bulut --yaz` REDDEDİLİR (tek yol: yerel).** `--bulut` yalnız
+  okuma/analiz kaynağıdır; yazma hedefi yalnız `--yerel=<dosya.json>` olabilir.
+  Kombinasyon `--bulut --yaz` birlikte verilirse komut **hiçbir dosya okumadan ve
+  hiçbir ağ isteği kurmadan reddedilir** (çıkış kodu 1; `tools/saglik-aktar.js`
+  içindeki tek reddi dalı). Yerel dosyaya yazdıktan sonra yükleme, yetkili
+  kullanıcının uygulama içi akışıyla yapılır
+  (`test/R19-KISISEL-VERI-VE-GIZLILIK-DENETIMI.md`, T-16).
+
+- **`--yerel` bulut yazma yasağını GEÇERSİZ KILAMAZ.** `--yerel=veri.json`
+  yalnız yerel hedefi adlandırır; `--bulut --yerel=veri.json --yaz` da aynı
+  reddi dalında (`bulutIstek && yazIstek`) reddedilir. Bayrağın varlığı
+  yasağı yumuşatmaz; reddi dalı bütün bayrak birleşimlerinden ÖNCE çalışır.
+
+- **`--sifirla` da istisna değildir.** `--sifirla --bulut --yaz` reddedilir
+  (reddi dalı `--sifirla` ayrıştırılmadan önce çalışır). `--sifirla` yalnız
+  yerel yazma akışında anlamlıdır: `--yerel=veri.json --yaz --sifirla`. Ayrıca
+  `--yaz`, `--bulut` veya `--yerel=` verilmeden de reddedilir.
+
+- **Yerel okuma ve yerel yazma korunur.** Yoklama/analiz varsayılan kiptir
+  (hiçbir yere yazmaz); yazma yolu yedek alır, mükerrerleri (`personelId+tarih`)
+  filtreler ve `saglikTakip` yığınını yerel veri dosyasına yazar
+  (`YEREL DOSYAYA YAZILDI`, çıkış kodu 0). Bu davranış değişmedi.
+
+- **Bulut OKUMA yolunun ÇALIŞMA ANI (runtime) doğrulaması YAPILMADI.** `--bulut`
+  dalının gerçek Supabase projesine karşı çalıştığı bu depoda sınanmaz: testlerde
+  ağ kapalıdır ve T-16 yalnız **STATİK metin denetimidir** (`tools/kontrol.js`
+  §28: reddi dalı, yazma metodu literali, bulut okuma ve yerel yazma yollarının
+  varlığı). Gerçek bulut okuma doğrulaması ayrı bir Supabase test projesi ve
+  yetkili bir hesap gerektirir (`test/GERCEK-PG-TEST-PLANI.md`).
 
 - **Eşleştirme sırası** T.C. Kimlik No → Sicil No → Ad Soyad; eşleşmeyen kişi
   raporlanır ve **kişisiz sağlık kaydı açılmaz**.
@@ -1046,7 +1188,9 @@ git add index.html 404.html manifest.webmanifest .nojekyll README.md assets
 
 ### 7.2. Yol B — Git kurmadan tarayıcıdan
 
-1. `npm run yayin` çalıştırın → `yayin/` klasörü oluşur.
+1. `npm run yayin` çalıştırın → `yayin/` klasörü oluşur. Komut, klasör zaten
+   varsa güvenlik nedeniyle hiçbir dosyaya dokunmadan durur; bu durumda önce
+   eski paketi yeniden adlandırın veya proje dışına taşıyın (bkz. §6.1).
 2. GitHub'da **New repository** → `isg-takip-merkezi` → Public → Create.
 3. Depo sayfasında **Add file → Upload files**.
 4. `yayin/` klasörünün **içindeki** her şeyi (`index.html`, `404.html`,
@@ -1186,6 +1330,84 @@ Notlar:
    güncelleme bildirimi.
 
 ## 10. Bu sürümde neler değişti?
+
+### 2.30.1 — `mod` artık doğrudan yazma yeteneğini anlatıyor (K2)
+
+`assets/js/yetki.js` → `onayDurumu()` çıktısındaki `mod` alanı, işyerinde
+yazmanın **doğrudan mı yoksa onay yoluyla mı** yapıldığını anlatır; "onay
+yetkilisi atanmış" bilgisini DEĞİL. Bu ayrım 2.30.0'daki ASKİ 1 düzeltmesinin
+sonucudur ve bu sürümde sözleşme olarak yazıldı:
+
+- `mod` değeri `tekUzman` / `onayli` ise işyerinde eşiği karşılayan **yazan**
+  uzman vardır (`yazanIdler`); işyeri "onay yetkilisi eksik" sayılmaz,
+  `yetkiliEksikListe()` onu listelemez ve `yazmaModu()` `dogrudan` döner.
+- Sabit onay yetkilisi **geçersizse** (hesap yok, pasif, sınıf eşiği dışı,
+  görevlendirilmemiş ya da veri kapsamı dışı) `onaylayanlar` ve `onaylayanIdler`
+  **boş** kalır ve `uyarilar` içinde `onayYetkilisi-*` kaydı üretilir. Onay
+  mantığı bu boş listeyi temel alır: `izin('onayla', ...)`, `onayYetkisi()` ve
+  `onaylayiciMi()` karar yetkisi vermez; talep kuyruğa girer ama onaylanamaz —
+  yönetici seçimi yenilemelidir. **Onay mantığı ve `mod` birbirinden bağımsız
+  kalır**, ikisi de eskisi gibi çalışır.
+- **Arayüz bu iki bilgiyi karıştırmaz.** İşyerleri kartı ve sistem yönetimi
+  tablosu onaylayan listesi boşken "Onay hazır" / "Onay zorunlu · yetkili var"
+  yazmaz; "Doğrudan yazma açık · onay yetkilisi yok" rozetini uyarı rengiyle
+  gösterir (`assets/js/sayfalar.js`, `assets/js/sayfalar-rapor.js`).
+- **Regresyon.** `test/yetkirol_test.js` §19: geçersiz sabit onay yetkilisi +
+  eşiği karşılayan A sınıfı `yetkili` uzmanın doğrudan yazması; `mod`,
+  `onaylayanIdler`, uyarı kodu, `izin('onayla')`, `onaylayiciMi()`,
+  `yetkiliEksikListe()` ve işyeri rozeti aynı senaryoda birlikte doğrulanır.
+  ASKİ 1 davranışı `test/aski1_yetki_test.js` §3 ile korunuyor.
+
+### 2.30.0 — Dinamik ve merkezî yetkilendirme: tüm uzmanlar tek kurala bağlandı
+
+- **Tek merkez.** Uzman tanıma, görevlendirme çözümlemesi ve yazma yetkisi
+  yalnız `assets/js/yetki.js` + `assets/js/depo.js` içindeki tek hesaptan gelir;
+  ekranlar kendi yetki kuralını yazmaz. `uzmanNitelikli()`, `onayDurumu()`,
+  `isyeriUzmanGorunumu()`, `yazmaModu()`, `onayYetkisi()`, `izin()` ve tüm
+  gerçek yazma sarmalayıcıları aynı sonucu paylaşır.
+- **Rol ≠ uzmanlık.** `yetkili` ve `yonetici` rolleri ancak geçerli A/B/C
+  uzman sınıfıyla uzman sayılır. Sınıfsız `yetkili` uzman değildir; ataması
+  "geçersiz atama" uyarısına dönüşür (yetki büyümez). Yönetici rolü uzmanlık
+  ön koşulu değildir; OSGB Müdürü/Görüntüleyici uzman sayılmaz.
+- **Yeniden yetkilendirme.** `depo.gorevlendirmeBirlestir` yinelenen
+  görevlendirme satırlarını hesap başına tek kayda indirir ve **aktif kayıt
+  pasif kaydı ezer**. Eski pasif kayıt, yeniden atanan uzmanın yetkisini
+  gölgeleyemez; iki aktif kayıtta son atama geçerlidir. Aynı fonksiyon
+  `veriTamamla`, `kurumIciAtamalar`, işyeri formu ve yetki motorunda kullanılır.
+- **Doğrudan yazma sızıntısı kapatıldı.** "İşyerinde tek uzman var" kısayolu
+  kaldırıldı: doğrudan yazma yalnız o işyerinin fiilî onay yetkilisi listesine
+  açıktır. Atanmamış ama veri kapsamında olan uzman artık doğrudan yazamaz;
+  değişikliği onay kuyruğuna gider. "Yetki eksik" davranışı korunur.
+- **Kurum izolasyonu.** Açık işyeri ataması da kurum sınırından geçer; bayat
+  veya içe aktarılmış kurum dışı işyeri kimliği erişim/yazma üretmez. Ataması
+  olup işyerini veri kapsamında görmeyen uzman için `onayDurumu`
+  `atama-kapsam` uyarısı verir.
+- **Onay kapsamı ve kimlik türü.** Sınırlı yönetici kapsamı dışındaki talebe
+  karar veremez. Metin/sayı kimlik farkı (`String` normalizasyonu) onaylayan
+  listesi, kendi talebini onaylama engeli ve görünüm karşılaştırmalarında
+  giderildi.
+- **Test.** Yeni `test/dinamik_yetki_test.js` (109 kontrol): rol × sınıf
+  matrisi, atama durumları, yeniden yetkilendirme, tehlike sınıfı eşiği, gerçek
+  veri yazma, onay kuyruğu, kurum izolasyonu, oturum tazeliği ve korunan
+  davranışlar. `npm test` zincirine `test/dinamik_yetki_test.js` eklendi.
+- **Senkron sözleşmesi testi.** Yeni `test/t1t20_senkron_test.js` (48 kontrol):
+  T1–T20 kayıt bazlı eşitleme senaryoları `ISG.depo.birlestir(yerel, uzak)`
+  çıktısı üzerinden sabitlendi — ilk eşitleme, yeni cihaz, iki yönlü çevrimdışı
+  ekleme/düzenleme, damga eşitliği (bulut kazanır), silme mezar taşı ve
+  dirilme, mükerrer/kimliksiz kayıt, alan ve ayar birleşmesi, idempotent tur,
+  `MEZAR_OMRU_GUN = 120` budaması. Bilinen açıklar (bulut tarafı mükerrer kimlik,
+  kimliksiz yerel kaydın düşmesi, alan/ayar düzeyi birleşme olmaması, budama
+  sonrası silme bilgisinin kaybolması) `(açık)` etiketiyle test içinde sabitlendi.
+  Ayrıntı: `test/T1-T20-SENKRON-SOZLESME-RAPORU.md`.
+  `npm test` zincirine `test/t1t20_senkron_test.js` eklendi.
+- **Senkron döngüsü kapatıldı (S-02).** Bulutta satır görünüp `guncelleme`
+  damgası okunamıyorsa koşullu yazma kurulamıyordu; `cek → tamCek → gonder →
+  ilkYuklemeYap → boslukKaniti → cek` zinciri kendini besliyor, promise hiç
+  sonuçlanmıyor ve iki GET sınırsız tekrarlanıyordu. Artık bu durumda hiçbir
+  veri yazılmaz; tur `bozuk_kayit` sonucuyla biter (yerel veri korunur).
+  `test/senkrontest.js` içine S-02 (döngü) ve R-2 (çevrimdışı → `online`
+  olayıyla kendiliğinden devam) regresyon testleri eklendi. Ayrıntı:
+  `test/SENKRON-DONGU-ANALIZ-RAPORU.md`.
 
 ### 2.29.0 — B3 kritik güvenlik düzeltmesi: hesap devralma yolları kapatıldı
 

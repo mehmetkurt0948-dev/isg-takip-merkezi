@@ -1,9 +1,20 @@
 #!/bin/sh
-# İSG Takip Merkezi — commit sonrası otomatik yayın
-# Commit yerelde kaldığı sürece kullanıcı eski sürümü görür; bu kanca commit'i
-# hemen origin'e gönderir. pre-push kancası testleri çalıştırır; testler kırmızıysa
-# push olmaz ve commit yerelde kalır (uyarı basılır).
-# Kapatmak için: ISG_OTOMATIK_PUSH=0 git commit ...
+# İSG Takip Merkezi — commit sonrası otomatik yayın (R21 güncellemesi)
+# Çalışma dallarında: commit'i hemen origin'e gönderir; pre-push kancası
+# testleri çalıştırır. Testler kırmızıysa push olmaz ve commit yerelde kalır.
+#
+# R21 DEĞİŞİKLİĞİ — main dalı:
+#   Eskiden main'e atılan her commit otomatik olarak GitHub'a gidiyor ve
+#   yayına çıkıyordu (R20 §5.2, §7 Adım 10). Kaynağın yayına dönüşmesi artık
+#   bilinçli bir adım olmalıdır: commit atan kişi testleri/denetimi görmeden
+#   canlıyı değiştirmemeli. Bu yüzden main'de otomatik push KAPALIDIR.
+#   İstisna (eski davranış gerekirse): ISG_MAIN_OTOMATIK_PUSH=1 git commit ...
+#
+# Ayrıca push başarısız olursa kanca artık çıkış kodu 1 verir; böylece
+# "commit attım ama gitmedi" sessizce yutulmaz.
+#
+# Kapatmak için (tüm dallar): ISG_OTOMATIK_PUSH=0 git commit ...
+
 
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
@@ -18,6 +29,22 @@ if [ "$dal" = "HEAD" ]; then
   exit 0
 fi
 
+# R21: main dalında otomatik push yok — yayın bilinçli adım.
+if [ "$dal" = "main" ]; then
+  if [ "$ISG_MAIN_OTOMATIK_PUSH" = "1" ]; then
+    echo "post-commit: main dalı — ISG_MAIN_OTOMATIK_PUSH=1, otomatik push AÇIK."
+  else
+    echo "post-commit: main dalı — otomatik push kapalı (R21)."
+    echo "  Commit yerelde kaldı. Yayına çıkmak için:"
+    echo "    git push origin main"
+    echo "    npm run yayin && npm run yayin:denetle"
+    echo "    (yayin/ paketini Cloudflare Pages'e yükleyin)"
+    echo "    ISG_CANLI_ADRES=https://... npm run yayin:dogrula"
+    echo "  Eski davranış için: ISG_MAIN_OTOMATIK_PUSH=1 git commit ..."
+    exit 0
+  fi
+fi
+
 if ! git remote get-url origin >/dev/null 2>&1; then
   echo "post-commit: 'origin' uzak deposu yok, otomatik push atlandı."
   exit 0
@@ -28,7 +55,10 @@ if git push origin "HEAD:refs/heads/$dal"; then
   echo "post-commit: push tamam (origin/$dal)."
   echo "post-commit: canlı sürümü doğrulamak için  npm run yayin:dogrula"
 else
-  echo "post-commit: UYARI — push başarısız (ağ/kimlik/test). Elle deneyin: git push origin $dal" >&2
+  echo "post-commit: HATA — push başarısız (ağ/kimlik/test). Commit yerelde kaldı." >&2
+  echo "  Elle deneyin: git push origin $dal" >&2
+  echo "  Yayın doğrulaması ancak push başarılı olduktan sonra anlamlıdır." >&2
+  exit 1
 fi
 
 exit 0

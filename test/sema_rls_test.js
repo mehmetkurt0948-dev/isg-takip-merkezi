@@ -47,6 +47,7 @@ function adlar(metin, kalip) {
 const P2_YOL = 'supabase/migrations/20261111_b3_p2_sema_onarim.sql';
 const P3A_YOL = 'supabase/migrations/20261109_r4_v2_rol_parite.sql';
 const P3B_YOL = 'supabase/migrations/20261112_b3_p3_rls_tek_model.sql';
+const P3AD_YOL = 'supabase/migrations/20261113_b3_p3a_anon_yetki_kapatma.sql';
 const ARSIV_YOL = 'supabase/migrations/20261110_b3_anon_kapatma.sql';
 const V1_YOL = 'supabase/migrations/20261108_r4_auth_rls.sql';
 const BELGE_YOL = 'supabase/MIGRASYON-DURUM.md';
@@ -54,12 +55,17 @@ const BELGE_YOL = 'supabase/MIGRASYON-DURUM.md';
 const p2 = dosyaOku(P2_YOL);
 const p3a = dosyaOku(P3A_YOL);
 const p3b = dosyaOku(P3B_YOL);
+const p3ad = dosyaOku(P3AD_YOL);
 const arsiv = dosyaOku(ARSIV_YOL);
 const v1 = dosyaOku(V1_YOL);
 const belge = dosyaOku(BELGE_YOL);
 const p2k = yorumsuz(p2);
 const p3ak = yorumsuz(p3a);
 const p3bk = yorumsuz(p3b);
+const p3adk = yorumsuz(p3ad);
+
+/* P3-a düzeltmesinin hedeflediği dört fonksiyon (20261109 §3 ile aynı küme). */
+const ROL_FONKSIYONLARI = ['isg_rol_normalize', 'isg_rol_kanonik', 'isg_rol_yazar', 'isg_rol_taniyor'];
 
 const KANONIK = ['sistemYoneticisi', 'yonetici', 'osgbMuduru', 'yetkili', 'goruntuleyici'];
 
@@ -254,6 +260,57 @@ ok(/Model-1/.test(belge) && /Model-2/.test(belge),
   'H3: İki model ayrımı ve Model-2 tercihi belgelenmiş');
 ok(/Gerçek PostgreSQL doğrulaması yapılmadı/.test(belge),
   'H4: Doğrulanmamış maddeler açıkça işaretli');
+
+/* ===================== I) P3-a DÜZELTME — anon EXECUTE ==================== */
+console.log('--- I) P3-a anon EXECUTE kapatma ---');
+ok(/UYGULANMADI/.test(p3ad) && /HAZIRLIK/.test(p3ad),
+  'I1: Yeni betik "UYGULANMADI (HAZIRLIK)" durumunu taşıyor');
+
+const anonRevokeEksik = ROL_FONKSIYONLARI.filter(function (f) {
+  return !new RegExp('revoke all on function public\\.' + f + '\\(text\\)\\s+from anon\\s*;').test(p3adk);
+});
+ok(anonRevokeEksik.length === 0,
+  'I2: Dört fonksiyonda anon yetkisi revoke all ile kaldırılıyor',
+  anonRevokeEksik.length ? 'eksik: ' + anonRevokeEksik.join(',') : '4/4');
+
+const grantEksik = ROL_FONKSIYONLARI.filter(function (f) {
+  return !new RegExp('grant execute on function public\\.' + f +
+    '\\(text\\)\\s+to authenticated\\s*,\\s*service_role\\s*;').test(p3adk);
+});
+ok(grantEksik.length === 0,
+  'I3: authenticated + service_role yetkisi açıkça korunuyor',
+  grantEksik.length ? 'eksik: ' + grantEksik.join(',') : '4/4');
+
+ok(!/grant[\s\S]{0,120}\bto\s+(public|anon)\b/i.test(p3adk),
+  'I4: public/anon rolüne yetki VERİLMİYOR (yetki geri sızmıyor)');
+
+const dogrulamaBlok = /do \$\$([\s\S]*?)\$\$;/i.exec(p3adk);
+ok(!!dogrulamaBlok && /has_function_privilege\(\s*'anon'/i.test(dogrulamaBlok[1]) &&
+   /raise exception/i.test(dogrulamaBlok[1]),
+  'I5: Kapanın kanıtı aynı transaction içinde soruluyor (yetki kaldıysa exception)');
+
+const kontrolEdilen = dogrulamaBlok
+  ? ROL_FONKSIYONLARI.filter(function (f) {
+    return !new RegExp("'public\\." + f + "\\(text\\)'").test(dogrulamaBlok[1]);
+  })
+  : ROL_FONKSIYONLARI;
+ok(kontrolEdilen.length === 0,
+  'I6: Doğrulama dört fonksiyonun TAMAMINI kapsıyor',
+  kontrolEdilen.length ? 'eksik: ' + kontrolEdilen.join(',') : '4/4');
+
+const doYeri = p3adk.search(/do \$\$/i);
+ok(/begin\s*;/i.test(p3adk) && doYeri > -1 &&
+   p3adk.search(/begin\s*;/i) < doYeri &&
+   doYeri < p3adk.search(/commit\s*;/i),
+  'I7: Tek transaction: begin → do (kapı) → commit sırası korunuyor');
+
+ok(!/alter default privileges|drop function|create (or replace )?function|create policy|drop policy|alter table/i.test(p3adk),
+  'I8: Varsayılan yetki, fonksiyon gövdesi, tablo ve politikalara DOKUNULMUYOR');
+
+ok(/20261113/.test(belge) && /P3-a düzeltmesi/.test(belge),
+  'I9: Yeni betik MIGRASYON-DURUM.md dosya tablosunda ve uygulama sırasında kayıtlı');
+ok(/isg_veri_anon/.test(belge) && /tablo açığı/i.test(belge),
+  'I10: Kapatılmayan tablo/RLS açığı belgede açıkça risk olarak yazılı');
 
 console.log(basarisiz === 0
   ? 'TUM TESTLER GECTI'

@@ -9,8 +9,8 @@
                   Gerçek doğrulama planı: test/GERCEK-PG-TEST-PLANI.md
 
    Çalıştırma: node test/p7_senaryo_test.js
-   (Ana `npm test` zincirine bilerek EKLENMEDİ: package.json bu aşamada
-    değiştirilmiyor. Ekleme önerisi test/P7-TEST-PLANI.md §7'dedir.)
+   (GÖREV 18 / K3: `npm test` zincirine EKLENDİ — dosya ağ erişimi yapmaz,
+    yalnız jsdom + sahte PostgREST kullanır; ölçülen süre ~6 sn.)
 
    GÜVENLİK: ağ DAİMA kapalıdır (fetch sahte sunucuya bağlanır), gömülü canlı
    Supabase kimliği (bulut-kimlik.js) her pencerede ETKİSİZLEŞTİRİLİR,
@@ -475,12 +475,23 @@ async function bolumC() {
   ok(paylasilan.satir.guncelleme !== t1,
     'C4: sunucu sürümü ikinci yazmayla ilerledi (T1 → T2)', paylasilan.satir.guncelleme);
 
-  /* C5 — istemci sözleşmesi STATİK olarak doğrulanır. */
+  /* C5 — istemci sözleşmesi STATİK olarak doğrulanır.
+     GÖREV 15 (P2-3 kayma düzeltmesi): sözleşme 2.30.x'te GÜÇLENDİ. `gonder()`
+     artık her yazmada koşullu PATCH (`guncelleme=eq.`) kullanır; 409'a özel dal
+     İÇERMEZ. 409 yalnız İLK YÜKLEME akışında (benzersiz oda çakışması) ele
+     alınır. Bayat yazma "0 satır" tespiti + çek-birleştir ile yakalanır. Eski
+     iki iddia (kodda hiç 409 geçmemesi / `if (gorulen)` dalı) bu sözleşmeyi
+     yanlış tarif ediyordu; iddialar gevşetilmedi, doğru ve daha katı hâle
+     getirildi. */
   const bulutKod = jsYorumsuz(dosyaOku('assets/js/bulut.js'));
-  ok(/&guncelleme=eq\./.test(bulutKod),
-    'C5: istemci conditional PATCH gönderiyor (compare-and-swap)');
-  ok(!/409/.test(bulutKod),
-    'C5: istemci 409 kodunu ÖZEL ele almıyor — mevcut sözleşme "0 satır" tespiti');
+  const gonderKod = bulutKod.split('function gonder(')[1] || '';
+  ok(gonderKod.length > 0, 'C5: gonder() fonksiyonu bulundu');
+  ok(/&guncelleme=eq\./.test(gonderKod),
+    'C5: gonder() koşullu PATCH gönderiyor (compare-and-swap)');
+  ok(!/409/.test(gonderKod),
+    'C5: gonder() içinde 409 özel dalı YOK — bayat yazma "0 satır" tespitiyle yakalanır');
+  ok(/durum\s*===\s*409/.test(bulutKod),
+    'C5: 409 yalnız İLK YÜKLEME akışında (benzersiz oda çakışması) ele alınıyor');
   sinir('S15: "ikinci işlem HTTP 409 döner" beklentisi mevcut sözleşmede KARŞILANMIYOR; ' +
     'koruma 0-satır tespiti + birleştirme ile sağlanıyor. 409/ETag sözleşmesi öneri olarak P4/P5.');
 
@@ -551,12 +562,15 @@ async function bolumD() {
     'D3: bayat yazma ÇAKIŞMA olarak tespit edildi',
     String(C.ISG.bulut.istatistik().cakisma));
 
-  /* D4 — STATİK: sürüm bilinirken UPSERT (koşulsuz POST) kullanılmıyor. */
-  const bulutKod = jsYorumsuz(dosyaOku('assets/js/bulut.js'));
-  ok(/if \(gorulen\) \{/.test(bulutKod),
-    'D4: koşullu yazma dalı sürüm bilindiğinde devreye giriyor');
-  ok(/Satir henuz yok ya da damgasi bilinmiyor/.test(dosyaOku('assets/js/bulut.js')),
-    'D4: koşulsuz POST yalnız "sürüm bilinmiyor" hâli için belgelenmiş');
+  /* D4 — STATİK: sürüm bilinirken UPSERT (koşulsuz POST) kullanılmıyor.
+     GÖREV 15 (P2-3 kayma düzeltmesi): kod artık "sürüm biliniyorsa koşullu yaz"
+     dalı DEĞİL, damga yoksa ilk yükleme akışına devreden tek yol kullanıyor.
+     İddialar bu güçlendirilmiş sözleşmeye göre yazıldı (gevşetme yok). */
+  const gonderKod = jsYorumsuz(dosyaOku('assets/js/bulut.js')).split('function gonder(')[1] || '';
+  ok(/var gorulen = durum\.sonUzakZaman;/.test(gonderKod),
+    'D4: koşullu yazmanın referansı (gorulen) doğrudan satır damgasından alınıyor');
+  ok(/if \(!durum\.sonUzakZaman\) \{ return ilkYuklemeYap\(/.test(gonderKod),
+    'D4: damga bilinmiyorken KOŞULSUZ upsert YOK — yazma ilk yükleme akışına devredilir');
 
   /* D5 — BİLİNEN AÇIK: veritabanı düzeyinde ETag/sürüm koşulu YOK.
      RLS yalnız oda/kurum/aktiflik denetler; istemci koşulu atlarsa bayat

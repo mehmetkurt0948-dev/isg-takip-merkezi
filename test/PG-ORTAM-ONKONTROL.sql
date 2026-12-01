@@ -54,17 +54,25 @@ select n.nspname                     as sema,
 -- ======================= BÖLÜM 3) NESNE VARLIĞI ============================
 -- mevcut = false ise ilgili migration'ın ön koşulu HENÜZ karşılanmamıştır.
 --   public.isg_veri     : 20261112'nin zorunlu ön koşulu (politika bölümü
---                         bu tabloya dokunur). PLAN §2.4 elle kurulmasını ister.
+--                         bu tabloya dokunur). PLAN-R4-SUPABASE.md'de §2.4
+--                         YOK — bu atıf GEÇERSİZdir. isg_veri DDL'i repoda yok;
+--                         "elle kurulum" kararı hiçbir belgede yazılı değil →
+--                         kullanıcı kararı bekliyor (T-6).
 --   public.isg_oda      : 20261111 kurar.
 --   public.isg_uyelik   : 20261108 veya 20261111 kurar.
 --   auth.users          : Supabase'de her zaman vardır; yoksa yanlış ortam.
 --   isg_oda_sahip / _uyelik : Model-1 kalıntısı (20261110 uygulanmışsa var).
+--
+-- NOT (T-6): PLAN-R4-SUPABASE.md'de §2.4 YOK — atıf GEÇERSİZdir.
+--   Aşağıdaki SELECT'teki string sabiti kullanıcı onayıyla değiştirildi:
+--   'YOK (elle kurulum — belge kararı bekliyor)'. Bu yalnız envanter
+--   açıklamasını düzeltir; kurulum KANITLANMADI (DDL repoda yok → belirsiz).
 select v.ad                                as nesne,
        to_regclass(v.ad)                   as regclass,
        (to_regclass(v.ad) is not null)     as mevcut,
        v.beklenen                          as beklenen
   from (values
-          ('public.isg_veri',    'YOK (PLAN §2.4 ile elle kurulacak)'),
+          ('public.isg_veri',    'YOK (elle kurulum — belge kararı bekliyor)'),
           ('public.isg_oda',     'YOK'),
           ('public.isg_uyelik',  'YOK'),
           ('auth.users',         'VAR'),
@@ -74,7 +82,9 @@ select v.ad                                as nesne,
  order by v.ad;
 
 -- ======================= BÖLÜM 4) KOLONLAR =================================
--- Beklenen (migration SONRASI, 20261111 §1–§3):
+-- Beklenen (migration SONRASI, 20261111_b3_p2_sema_onarim.sql
+--   1) ODA SİCİLİ (Model-2), 2) ÜYELİK TABLOSU (Model-2),
+--   3) SÜTUN ONARIMI (G1)):
 --   isg_veri   : oda text, veri jsonb, guncelleme timestamptz
 --   isg_oda    : oda text, kurum_id text, olusturma timestamptz, kurum_degisim timestamptz
 --   isg_uyelik : oda text, kullanici_id uuid, eposta text, rol text, kurum_id text,
@@ -122,7 +132,8 @@ select con.conrelid::regclass              as tablo,
  order by con.conrelid::regclass::text, con.contype, con.conname;
 
 -- ======================= BÖLÜM 6) İNDEKSLER ================================
--- Beklenen (20261111 §5): isg_uyelik_kullanici_idx (kullanici_id),
+-- Beklenen (kaynak: 20261111_b3_p2_sema_onarim.sql 5) İNDEKSLER):
+--                         isg_uyelik_kullanici_idx (kullanici_id),
 --                         isg_uyelik_oda_aktif_idx (oda, aktif)
 select i.schemaname   as sema,
        i.tablename    as tablo,
@@ -194,6 +205,7 @@ select pr.proname                                  as fonksiyon,
  order by pr.proname;
 
 -- ======================= BÖLÜM 10) TABLO İZİNLERİ ==========================
+-- Kaynak (T-6): 20261112_b3_p3_rls_tek_model.sql 5) TABLO İZİNLERİ.
 -- Beklenen (migration sonrası):
 --   isg_veri   : authenticated → SELECT, INSERT, UPDATE (silme izni YOK)
 --                service_role  → tümü
@@ -256,7 +268,8 @@ select count(*)                                                 as auth_kullanic
 --  group by rol, aktif
 --  order by rol, aktif;
 --
--- 12.4 Kanonik olmayan roller (20261111 §8.1 envanteri)
+-- 12.4 Kanonik olmayan roller (kaynak: 20261111_b3_p2_sema_onarim.sql
+--      8) ESKİ ROL ENVANTERİ → 8.1 "Kanonik olmayan roller (tablo + frekans)")
 -- select rol, count(*) as adet
 --   from public.isg_uyelik
 --  where rol not in ('sistemYoneticisi', 'yonetici', 'osgbMuduru',
@@ -270,7 +283,9 @@ select count(*)                                                 as auth_kullanic
 --  group by oda
 --  order by oda;
 --
--- 12.6 Kurum uyuşmazlığı (erişim ALMAYAN satırlar — 20261111 §8.4)
+-- 12.6 Kurum uyuşmazlığı (erişim ALMAYAN satırlar; kaynak:
+--      20261111_b3_p2_sema_onarim.sql 8) ESKİ ROL ENVANTERİ →
+--      8.4 "Kurum eşleşmesi denetimi (uyuşmayan satırlar erişim ALMAZ)")
 -- select m.oda, m.kullanici_id, m.rol, m.kurum_id, o.kurum_id as oda_kurum
 --   from public.isg_uyelik m
 --   left join public.isg_oda o on o.oda = m.oda
@@ -281,9 +296,14 @@ select count(*)                                                 as auth_kullanic
 -- Çıktıyı yorumlarken bakılacak eşleşmeler:
 --
 --   BÖLÜM 3  auth.users mevcut değil     → YANLIŞ ORTAM, dur.
---   BÖLÜM 3  isg_veri yok                → PLAN §2.4 uygulanmamış;
+--   BÖLÜM 3  isg_veri yok                → PLAN-R4-SUPABASE.md'de §2.4 YOK
+--                                          (atıf GEÇERSİZ). isg_veri DDL'i repoda
+--                                          yok; "elle kurulum" kararı yazılı
+--                                          değil → kullanıcı kararı bekliyor.
 --                                          20261112 politika bölümü hata verir.
---   BÖLÜM 4  isg_uyelik.kullanici_id yok → 20261111 §0 açık hata verir (P2 durur).
+--   BÖLÜM 4  isg_uyelik.kullanici_id yok → 20261111_b3_p2_sema_onarim.sql
+--                                          0) ÖN KOŞULLAR koşulu sağlanmazsa
+--                                          açık hata verir (P2 durur).
 --   BÖLÜM 4  kurum_id/aktif yok          → G1 senaryosu (20261111 onarır).
 --   BÖLÜM 5  dogrulanmis = false         → NOT VALID; PG8.4 beklentisiyle uyumlu.
 --   BÖLÜM 5  f kısıtı (auth.users) yok   → FK bağımlılığı kurulmamış; PG8.1
@@ -292,9 +312,13 @@ select count(*)                                                 as auth_kullanic
 --   BÖLÜM 8  isg_veri_anon yok           → PG9 "anon AÇIK" senaryosu
 --                                          kurulamaz; önce o politika gerekir.
 --   BÖLÜM 8  eski `for all` politikası var → PG3 FAIL; daraltma GÜVENİLİR DEĞİL.
---   BÖLÜM 10 authenticated'da silme izni → 20261112 §5 uygulanmamış; PG7 FAIL.
+--   BÖLÜM 10 authenticated'da silme izni → 20261112_b3_p3_rls_tek_model.sql
+--                                          5) TABLO İZİNLERİ uygulanmamış;
+--                                          PG7 FAIL.
 --   BÖLÜM 11 auth_kullanici_sayisi = 0   → sentetik Auth kullanıcıları
---                                          oluşturulmamış (PLAN §3).
+--                                          oluşturulmamış (PLAN-R4-SUPABASE.md
+--                                          §3 "Aşamalar" / "Aşama 0 — Envanter
+--                                          ve bayraklama (yalnız okuma)").
 --
 -- BU BETİK HİÇBİR ŞEYİ DEĞİŞTİRMEZ: yalnız okur. Çıktısı bir sonraki
 -- kontrollü adıma (migration uygulaması) giriş kapısıdır.

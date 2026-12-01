@@ -265,12 +265,35 @@ function yoneticiKur(e) {
   /* --- 13) Bulut gövdesinde düz metin parola yok --- */
   const bulutPencere = pencereKur({ bulutKapali: true });
   const gonderiler = [];
+  /* P0-2: sayım isteği `content-range` ile yanıtlanır (boşluk kanıtı); yazma
+     yanıtları gerçek uç gibi satırı döndürür. */
   bulutPencere.pencere.fetch = function (url, ayar) {
     const govde = ayar && ayar.body ? JSON.parse(ayar.body) : null;
-    gonderiler.push({ url: String(url), yontem: (ayar && ayar.method) || 'GET', govde: govde });
-    return Promise.resolve({ ok: true, status: 201, text: () => Promise.resolve('[]') });
+    const yontem = (ayar && ayar.method) || 'GET';
+    const adres = new URL(String(url));
+    gonderiler.push({ url: String(url), yontem: yontem, govde: govde });
+    if (yontem === 'GET' && adres.searchParams.get('limit') === '1') {
+      return Promise.resolve({
+        ok: true, status: 200, headers: { get: () => '*/0' }, text: () => Promise.resolve('[]')
+      });
+    }
+    if (yontem === 'POST') {
+      const satir = govde && govde[0] ? govde[0] : {};
+      const temsil = [{ oda: satir.oda || '', veri: satir.veri || {}, guncelleme: satir.guncelleme || '' }];
+      return Promise.resolve({
+        ok: true, status: 201, headers: { get: () => null },
+        text: () => Promise.resolve(JSON.stringify(temsil))
+      });
+    }
+    return Promise.resolve({
+      ok: true, status: 200, headers: { get: () => null }, text: () => Promise.resolve('[]')
+    });
   };
   const bDepo = bulutPencere.depo;
+  /* H.8-B (R-1): oturum yokken buluta YAZILMAZ. Bu senaryo yazma yolunu
+     ölçtüğü için açık bir yönetici oturumu kurar; oturumsuz engelin kendisi
+     senkrontest.js "R-1" bölümünde ayrıca sınanır. */
+  bulutPencere.yetki.oturumAc(bDepo.al().kullanicilar[0]);
   bDepo.al().kullanicilar[0].sifre = 'paylasima-gitmemeli-1';
   bDepo.al().saglikTakip = [{ id: 's1', tani: 'gizli' }];
   bDepo.kaydet();
@@ -278,6 +301,7 @@ function yoneticiKur(e) {
     url: 'https://ornek.supabase.co', anahtar: 'anon-test', oda: 'oda-test',
     otomatik: false, aralik: 30
   });
+  ok(bulutPencere.ISG.bulut.ilkYuklemeOnayi() === true, '13) ilk yükleme onayı verildi');
   const gonderildi = await bulutPencere.ISG.bulut.gonder(true);
   ok(gonderildi === true, '13) gönderim tamamlandı');
   const yazan = gonderiler.filter((istek) => istek.yontem === 'POST' || istek.yontem === 'PATCH');

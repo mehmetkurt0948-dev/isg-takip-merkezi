@@ -1,0 +1,5 @@
+# İSG Takip Merkezi — arama motorlarına kapalı (R21)
+# Site Access arkasında olsa da önizleme adresleri ve önbellekler için açıkça
+# indeksleme reddedilir.
+User-agent: *
+Disallow: /

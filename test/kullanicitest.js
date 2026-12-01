@@ -143,6 +143,10 @@ alan('eposta').value = 'Test.Kullanicisi@Site.Local';
 alan('gorev').value = 'İş güvenliği uzmanı';
 alan('rol').value = 'yetkili';
 alan('sifre').value = 'Test1234';
+/* P0-A (3.1) — test kayması düzeltmesi (GÖREV 15): `yetkili` rolü uzman
+   sınıfı olmadan kaydedilemez. Form akışı sınıfı zorunlu kılar; test de
+   gerçek akışı izler (iddia gevşetilmedi, aksine sınıfın YAZILDIĞI doğrulanır). */
+alan('uzmanSinifi').value = 'A';
 isaretle('isyeri-A', true);
 isaretle('isyeri-B', true);
 kaydet();
@@ -150,6 +154,21 @@ kaydet();
 const eposta = 'test.kullanicisi@site.local';
 const kayit = kullaniciBul(eposta);
 ok(!!kayit, 'Kimlik bilgileri kaydedildi (buyuk/kucuk harf normalize edildi)');
+ok(!!kayit && kayit.uzmanSinifi === 'A', 'P0-A: secilen uzman sinifi (A) kayda yazildi',
+  kayit ? String(kayit.uzmanSinifi) : 'kayit yok');
+/* P0-A (3.1) NEGATİF: sınıfsız `yetkili` kaydı reddedilir ve neden gösterilir. */
+tikla('kullanici-yeni');
+alan('adSoyad').value = 'Sinifsiz Uzman';
+alan('eposta').value = 'sinifsiz.uzman@site.local';
+alan('rol').value = 'yetkili';
+alan('sifre').value = 'Test1234';
+alan('uzmanSinifi').value = '';
+isaretle('isyeri-A', true);
+kaydet();
+ok(!kullaniciBul('sinifsiz.uzman@site.local'), 'P0-A: sinifsiz yetkili kaydi REDDEDILDI');
+ok(/uzman sınıfı \(A\/B\/C\)/i.test(uyariMetni()), 'P0-A: red nedeni kullaniciya gosterildi', uyariMetni());
+const kapatDugme = belge.querySelector('#kullaniciDiyalog [data-kapat]');
+if (kapatDugme) { kapatDugme.click(); }
 ok(!!kayit && kayit.gorev === 'İş güvenliği uzmanı' && kayit.rol === 'yetkili',
   'Gorev ve rol kaydi dogru');
 ok(!!kayit && !!kayit.olusturma && !kayit.sonGiris, 'Kayit tarihi set, sonGiris yok');

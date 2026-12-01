@@ -184,13 +184,24 @@
   function onayDurumSatiri(isyeri) {
     if (!Y.onayDurumu || !Y.izin('isyeriKaydet')) { return ''; }
     var durum = Y.onayDurumu(isyeri.id);
-    var sinif = durum.mod === 'onayli' || durum.mod === 'tekUzman' ? 'basari'
-      : (durum.mod === 'tekUzmanSinifEksik' || durum.mod === 'eksik' ? 'uyari' : 'tehlike');
     var onaylayanlar = (durum.onaylayanlar || []).map(function (uzman) {
       return uzman.adSoyad || uzman.eposta || uzman.id;
     });
+    /* K2 (GÖREV 18): `mod` DOĞRUDAN YAZMA yeteneğini anlatır, "onay yetkilisi
+       var" bilgisini DEĞİL. Sabit onay yetkilisi geçersizse mod 'onayli' (ya da
+       'tekUzman') kalır çünkü eşiği karşılayan uzman yazabiliyor; ancak
+       `onaylayanlar` boştur ve talebi onaylayacak hesap yoktur. Bu durumda
+       "Onay hazır" yazmak yanıltıcıdır: rozet, onay yetkilisinin bulunmadığını
+       ve yazmanın doğrudan olduğunu söyler, rengi uyarıya döner. */
+    var onaylayanYok = onaylayanlar.length === 0;
+    var yazmaAcik = durum.mod === 'onayli' || durum.mod === 'tekUzman';
+    var etiket = (onaylayanYok && yazmaAcik)
+      ? 'Doğrudan yazma açık · onay yetkilisi yok'
+      : (ONAY_MOD_ADI[durum.mod] || durum.mod);
+    var sinif = yazmaAcik ? (onaylayanYok ? 'uyari' : 'basari')
+      : (durum.mod === 'tekUzmanSinifEksik' || durum.mod === 'eksik' ? 'uyari' : 'tehlike');
     return '<div class="isyeri-satir"><span>Onay yetkilisi</span><b>' +
-        (onaylayanlar.length ? kacis(onaylayanlar.join(', ')) : B.rozet(ONAY_MOD_ADI[durum.mod] || durum.mod, sinif)) +
+        (onaylayanlar.length ? kacis(onaylayanlar.join(', ')) : B.rozet(etiket, sinif)) +
       '</b></div>' +
       (durum.uzmanSayisi ? '<div class="isyeri-satir"><span>Görevli uzman</span><b>' +
         B.sayi(durum.uzmanSayisi) + ' uzman · eşik ' + kacis((durum.esik || []).join('/') || '—') + '</b></div>' : '');

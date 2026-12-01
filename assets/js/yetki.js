@@ -274,8 +274,17 @@
       }).map(function (isyeri) { return isyeri.id; });
     }
     /* Silinmiş işyerine kalan atama erişim üretmez: kapsam yalnız var olan
-       işyerlerinden oluşur. */
-    return (o.isyerleri || []).filter(function (id) { return isyeriVar(id); });
+       işyerlerinden oluşur.
+       2.30.0 (kurum izolasyonu): açık işyeri ataması da KURUM sınırından geçer.
+       Eski sürüm yalnız "işyeri var mı" diye bakıyordu; içe aktarılan, buluttan
+       birleşen ya da kurum değişikliğinden arta kalan bir `isyerleri` kaydı
+       başka OSGB'nin işyerine okuma/yazma açabiliyordu. İki taraftan biri
+       kurumsuzsa (tek kurumlu kurulum, eski kayıt) engellenmez. */
+    return (o.isyerleri || []).filter(function (id) {
+      var isyeri = isyeriBul(id);
+      if (!isyeri) { return false; }
+      return kurumUyusur(o, isyeri);
+    });
   }
 
   function kapsam() { return kapsamHesapla(oturum()); }
@@ -631,6 +640,10 @@
     riskEkipUyeEkle: 1, riskEkipUyeSil: 1, acilEkipEkle: 1, acilEkipSil: 1
   };
 
+  /* `belgeler` bilinçli olarak listede: ek silme (`ekSil` → `belgeSil`)
+     yalnız belge kimliğiyle çağrılır; işyeri, belge kaydından çözülür. Bu
+     olmadan kapsam denetimi yapılamıyor, yetkili hesap ek silemiyor ve
+     yönetici kapsam dışı belgeyi silebiliyordu (P0-A/E). */
   var KAYIT_LISTELERI = ['personel', 'egitimler', 'riskler', 'olaylar', 'dosyalar', 'belgeler', 'planlar', 'tespitler'];
 
   function kayitBul(id) {
@@ -678,9 +691,9 @@
   };
 
   function isyeriVar(isyeriId) {
-    if (!isyeriId) { return false; }
+    if (isyeriId === null || isyeriId === undefined || isyeriId === '') { return false; }
     return (D.al().isyerleri || []).some(function (isyeri) {
-      return isyeri && isyeri.id === isyeriId;
+      return isyeri && kullaniciIdEsit(isyeri.id, isyeriId);
     });
   }
 
@@ -721,17 +734,39 @@
 
   /* ---------- Onay yetkisi motoru ----------
      İki katman vardır:
-       1) `ayarlar.onayModeli !== 'isyeri'` (bugünkü varsayılan): yönetici
-          doğrudan yazar, diğer yazarların değişikliği talebe dönüşür.
-       2) `ayarlar.onayModeli === 'isyeri'`: işyeri bazlı model — tek aktif uzman
-          doğrudan yazar; çok uzmanlı işyerinde tehlike sınıfına uygun sınıftaki
-          uzman onay yetkilisidir; uygun uzman yoksa talep "yetkili eksik" bekler.
-     Model ayrı bir anahtarla açıldığı için canlı veri tek hamlede davranış
-     değiştirmez; anahtar silinirse eski davranışa dönülür. */
+       1) `ayarlar.onayModeli === 'isyeri'` (VARSAYILAN): işyeri bazlı model —
+          tek aktif uzman doğrudan yazar; çok uzmanlı işyerinde tehlike sınıfına
+          uygun sınıftaki uzman(lar) doğrudan yazar ve onay yetkilisidir; uygun
+          uzman yoksa talep "yetkili eksik" durumunda bekler.
+       2) `ayarlar.onayModeli === 'rol'` (bilinçli GERİ DÖNÜŞ): yönetici doğrudan
+          yazar, diğer yazarların değişikliği talebe dönüşür.
+
+     DOĞRUDAN YAZMA ile ONAY KARARI AYRI LİSTELERDİR (ASKI 1 düzeltmesi):
+       · `yazanlar`    → tehlike sınıfı eşiğini karşılayan görevlendirilmiş
+         uzmanlar; kendi işyerlerinde doğrudan yazar. `onayYetkilisiId` bu
+         listeyi DARALTMAZ.
+       · `onaylayanlar` → kuyruktaki taleplere karar veren hesap(lar). Sabit onay
+         yetkilisi seçilmişse yalnız odur; seçim geçersizse liste boş kalır.
+     Eski davranışta iki liste tek listeydi: işyerine başka bir uzman onay
+     yetkilisi olarak sabitlenince, yeterliliği bulunan A sınıfı `yetkili` uzman
+     yetkisi elinden alınmış gibi gereksiz yere onay kuyruğuna düşüyordu.
+
+     P0-A: eskiden varsayılan `rol` modeliydi; bu yüzden gerekli uzmanlık
+     sınıfına sahip tek uzman bile onay kuyruğuna düşüyordu. Artık işyeri
+     modeli varsayılandır ve `rol` değeri AÇIKÇA yazılarak eski davranışa
+     dönülür (geri dönüş yolu korunur). Eksik ya da tanınmayan ayar değeri
+     işyeri modeline düşer: eksik veri "bütün uzmanlar onaya" davranışına yol
+     AÇMAZ. Model yalnız onay/yazma yolunu belirler; veri erişim kapsamını
+     değiştirmez. */
+
+  var VARSAYILAN_ONAY_MODELI = 'isyeri';
+  var ONAY_MODELLERI = { isyeri: 1, rol: 1 };
 
   function onayModeli() {
     var ayarlar = (D.al() || {}).ayarlar || {};
-    return ayarlar.onayModeli === 'isyeri' ? 'isyeri' : 'rol';
+    var deger = String(ayarlar.onayModeli || '').trim();
+    if (ONAY_MODELLERI[deger]) { return deger; }
+    return VARSAYILAN_ONAY_MODELI;
   }
 
   function onayEsigi(tehlikeSinifi) {
@@ -741,6 +776,48 @@
     return (tablo[kod] || []).slice();
   }
 
+  /* Kullanıcı kimliği karşılaştırması TEK biçimde: yedekten/buluttan gelen
+     sayısal kimlikler ile istemcide üretilen metin kimlikler aynı hesabı
+     göstermelidir. Aksi hâlde aynı uzman "görevlendirilmiş" görünürken
+     "kullanıcı yok" sayılıyordu. */
+  function kullaniciIdEsit(a, b) {
+    return String(a === null || a === undefined ? '' : a) ===
+      String(b === null || b === undefined ? '' : b);
+  }
+
+  function kullaniciBulEsnek(id) {
+    var hedef = String(id === null || id === undefined ? '' : id);
+    if (!hedef) { return null; }
+    var liste = (D.al().kullanicilar || []);
+    for (var i = 0; i < liste.length; i += 1) {
+      if (liste[i] && kullaniciIdEsit(liste[i].id, hedef)) { return liste[i]; }
+    }
+    return null;
+  }
+
+  /* Uzmanlık NİTELİĞİ rolünden AYRILIR (P0-A/B, 2.30.0 dinamik yetki).
+     Tek normalizasyon: `rolCoz` (Türkçe I ailesi katlanır) + `uzmanSinifiKodu`
+     (`a`, `A sınıfı`, `A SINIFI` → `A`; tanınmayan değer → `''`).
+       · rolü `yetkili` olan hesap, GEÇERLİ uzman sınıfı (A/B/C) varsa uzmandır,
+       · rolü `yonetici` olan hesap, uzman sınıfı doluysa AYRICA uzman sayılır,
+       · diğer roller (OSGB Müdürü, Sistem Yöneticisi, Görüntüleyici) uzman
+         niteliği KAZANMAZ; OSGB Müdürü salt okunur kalır.
+     2.30.0: sınıfı boş `yetkili` artık uzman sayılmaz. Eskiden yalnız rol adına
+     bakılıyordu; sınıfı girilmemiş hesap "uzman" görünüp hiçbir tehlike
+     sınıfında onay yetkilisi olamıyor, ataması sessizce etkisiz kalıyordu.
+     Fail-closed: eksik veri yetki BÜYÜTMEZ; atama "geçersiz atama" uyarısına
+     dönüşür ve yönetici sınıfı tamamlar.
+     Bu fonksiyon yalnız uzman/onay listesi hesabını besler; veri erişim
+     kapsamını GENİŞLETMEZ (kapsam tek karar noktasından gelir). Görevlendirme
+     de ayrıca aranır: uzman niteliği tek başına bir işyerinin onay hesabına
+     girmez. */
+  function uzmanNitelikli(kullanici) {
+    if (!kullanici || kullanici.aktif === false) { return false; }
+    var rol = rolTanimi(kullanici.rol);
+    if (rol.id !== 'yetkili' && rol.id !== 'yonetici') { return false; }
+    return !!uzmanSinifKodu(kullanici);
+  }
+
   /* Kullanıcının veri erişim kapsamından türetilen uzman listesi (eski davranış).
      A′ modelinde işyeri kaydında AÇIK görevlendirme varsa bu liste kullanılmaz;
      aşağıdaki `isyeriAtamaBilgisi` tek karar noktasıdır. */
@@ -748,28 +825,49 @@
     if (!isyeriId) { return []; }
     var gorulen = {};
     return (D.al().kullanicilar || []).filter(function (kullanici) {
-      if (!kullanici || kullanici.aktif === false) { return false; }
-      if (rolCoz(kullanici.rol) !== 'yetkili') { return false; }
+      if (!uzmanNitelikli(kullanici)) { return false; }
       var atanmis = kullanici.tumIsyerleri === true ||
-        (kullanici.isyerleri || []).indexOf(isyeriId) >= 0;
-      if (!atanmis || gorulen[kullanici.id]) { return false; }
-      gorulen[kullanici.id] = true;
+        (kullanici.isyerleri || []).some(function (id) { return kullaniciIdEsit(id, isyeriId); });
+      var anahtar = String(kullanici.id);
+      if (!atanmis || gorulen[anahtar]) { return false; }
+      gorulen[anahtar] = true;
       return true;
     });
   }
 
   function isyeriBul(isyeriId) {
-    return (D.al().isyerleri || []).filter(function (kayit) { return kayit.id === isyeriId; })[0] || null;
+    if (isyeriId === null || isyeriId === undefined || isyeriId === '') { return null; }
+    return (D.al().isyerleri || []).filter(function (kayit) {
+      return kayit && kullaniciIdEsit(kayit.id, isyeriId);
+    })[0] || null;
   }
 
+  /* İşyerinin GÜNCEL görevlendirme listesi. 2.30.0: tekilleştirme/normalizasyon
+     depo katmanının tek kaynağından (`gorevlendirmeBirlestir`) alınır; böylece
+     [pasif eski, aktif yeni] çiftinde aktif kayıt kazanır ve yetki motoru ile
+     depo aynı "geçerli atama" cevabını verir. */
   function atamaListesi(isyeri) {
-    var liste = (isyeri && Array.isArray(isyeri.uzmanGorevlendirmeleri))
+    var ham = (isyeri && Array.isArray(isyeri.uzmanGorevlendirmeleri))
       ? isyeri.uzmanGorevlendirmeleri : [];
-    return liste.filter(function (atama) { return atama && atama.kullaniciId; });
+    var temiz = (D && typeof D.gorevlendirmeBirlestir === 'function')
+      ? D.gorevlendirmeBirlestir(ham) : ham;
+    return temiz.filter(function (atama) { return atama && atama.kullaniciId; });
   }
 
   /* Kurum sınırı: iki taraftan biri kurumsuzsa engellenmez (tek kurumlu
-     kurulumlar ve eski kayıtlar çalışmaya devam eder). */
+     kurulumlar ve eski kayıtlar çalışmaya devam eder).
+     GÖREV 15 / P1-3 KARARI (kanıta dayalı RET): bu toleransın fail-closed
+     yapılması denendi ve İKİ ayrı test paketinde belgelenmiş davranışı bozdu:
+       · test/yetkikapsam.js  → açıkça atanmış yönetici erişimini kaybetti
+         ("işyeri atanmış yönetici yalnız atandığı işyerini görür"),
+       · aynı paket        → tek uzmanlı işyerinde doğrudan yazma onay
+         kuyruğuna düştü ("tek uzmanlı işyerinde yetkili uzman doğrudan yazar").
+     Kök neden: `kurumId` alanı eski hesaplarda boştur (depo onu yalnız TEK
+     kurumlu kurulumda doldurur); toleransı kaldırmak gerçek kullanıcıyı
+     kilitler. Bu yol yalnız AÇIK işyeri atamasından geçtiği için sızıntı
+     değil, veri kalitesi boşluğudur. Bu yüzden davranış DEĞİŞTİRİLMEDİ;
+     öneri: çok kurumlu kurulumlarda eksik `kurumId` için yönetici uyarısı
+     (P2) ve toplu kurum bağı tamamlama — kullanıcı onayı gerektirir. */
   function kurumUyusur(kullanici, isyeri) {
     var kullaniciKurum = String((kullanici && kullanici.kurumId) || '');
     var isyeriKurum = String((isyeri && isyeri.kurumId) || '');
@@ -780,33 +878,48 @@
   /* A′ görevlendirme çözümlemesi — işyeri bazlı onay hesabının TEK kaynağı.
      `mod`:
        'atama'  → işyeri kaydında açık görevlendirme var (A′ yolu)
-       'kapsam' → görevlendirme yok; eski davranış (kullanıcı kapsamı) geçerli
+       'yok'    → işyerinde HİÇ görevlendirme yok; onay hesabı da yoktur
+                  (2.30.1: eski "kapsam yedeği" kaldırıldı — görevlendirme
+                  yerine veri erişimi geçmez)
      Geçersiz atamalar sessizce yutulmaz: `gecersiz` listesine düşer ve
      `onayDurumu` bunları uyarıya çevirir. Uygulama rolü ve veri erişimi
-     DEĞİŞMEZ; görevlendirme yalnız onay hesabını etkiler. */
+     DEĞİŞMEZ; görevlendirme yalnız onay hesabını etkiler.
+     2.30.0: liste artık hesap başına TEK kayda indirgenmiş gelir
+     (`atamaListesi` → depo `gorevlendirmeBirlestir`), bu yüzden burada
+     "ilk kayıt kazanır" tekilleştirmesi YOKTUR. Hesap kimliği metin/sayı
+     farkı gözetilmeden (`kullaniciBulEsnek`) çözülür. */
   function isyeriAtamaBilgisi(isyeriId) {
     var isyeri = isyeriBul(isyeriId);
     var atamalar = atamaListesi(isyeri);
+    /* 2.30.1 / P0-A Görev 2: GÖREVLENDİRME YOKSA UZMAN DA YOKTUR.
+       Eski davranış (mod 'kapsam') işyerine hiç görevlendirme yapılmamışsa
+       uzmanı kullanıcının VERİ ERİŞİM KAPSAMINDAN türetiyordu. Sonuç:
+       "A sınıfı + yetkili + görevlendirme yok → dogrudan" sapması. Bu, iki
+       ayrı güvenlik koşulunu (işyeri erişimi ≠ aktif görevlendirme) birbirine
+       karıştırıyordu ve hiç görevlendirme yapılmamış işyerlerinde onay
+       mekanizmasını fiilen devre dışı bırakıyordu.
+       Artık A′ sözleşmesi tek karar noktasıdır: onay hesabı YALNIZ işyeri
+       kaydındaki açık görevlendirmeden gelir. Eksik veri fail-closed davranır
+       (yetki BÜYÜTMEZ): yazma 'eksik' moduna düşer, talep kuyruğa girer ve
+       `onayDurumu` kritik 'uzman-yok' uyarısı üretir. Uydurma görevlendirme
+       oluşturulmaz; yönetici işyeri kartından gerçek atamayı yapar. */
     if (!atamalar.length) {
       return {
-        mod: 'kapsam', isyeriId: isyeriId, isyeri: isyeri, atamalar: [],
-        uzmanlar: kapsamUzmanlari(isyeriId), pasif: 0, gecersiz: []
+        mod: 'yok', isyeriId: isyeriId, isyeri: isyeri, atamalar: [],
+        uzmanlar: [], pasif: 0, gecersiz: []
       };
     }
-    var gorulen = {};
     var uzmanlar = [];
     var gecersiz = [];
     var pasif = 0;
     atamalar.forEach(function (atama) {
       var kullaniciId = String(atama.kullaniciId);
-      if (gorulen[kullaniciId]) { return; }
-      gorulen[kullaniciId] = true;
       /* Bilinçli pasife alma (ayrılan uzman) uyarı üretmez. */
       if (atama.aktif === false) { pasif += 1; return; }
-      var kullanici = D.kullaniciBul(kullaniciId);
+      var kullanici = kullaniciBulEsnek(kullaniciId);
       if (!kullanici) { gecersiz.push({ kullaniciId: kullaniciId, neden: 'kullanici-yok' }); return; }
       if (kullanici.aktif === false) { gecersiz.push({ kullaniciId: kullaniciId, neden: 'hesap-pasif' }); return; }
-      if (rolCoz(kullanici.rol) !== 'yetkili') {
+      if (!uzmanNitelikli(kullanici)) {
         gecersiz.push({ kullaniciId: kullaniciId, neden: 'rol-uygun-degil' });
         return;
       }
@@ -829,6 +942,36 @@
     return isyeriAtamaBilgisi(isyeriId).uzmanlar;
   }
 
+  /* P0-A/D: Risk değerlendirmesi ve acil durum planı ekranlarında gösterilen
+     uzman bilgisi AYRI BİR KALICI KAYIT DEĞİLDİR. İşyeri kartındaki güncel
+     uzman görevlendirmelerinden her okumada türetilir; böylece iki kayıt
+     arasında sessiz fark oluşmaz ve eski kayıtlar (ekip, tarih, belge, denetim)
+     olduğu gibi korunur. Dönen liste yalnız gösterim içindir; yazma yolu
+     değişmez. */
+  function isyeriUzmanGorunumu(isyeriId) {
+    if (!isyeriId) { return []; }
+    var atama = isyeriAtamaBilgisi(isyeriId);
+    var durum = onayDurumu(isyeriId);
+    return atama.uzmanlar.map(function (uzman) {
+      var gorevlendirme = null;
+      atama.atamalar.forEach(function (kayit) {
+        if (!gorevlendirme && String(kayit.kullaniciId) === String(uzman.id)) { gorevlendirme = kayit; }
+      });
+      var sinif = uzmanSinifKodu(uzman);
+      return {
+        kullaniciId: String(uzman.id),
+        adSoyad: uzman.adSoyad || uzman.eposta || String(uzman.id),
+        uzmanSinifi: sinif,
+        uzmanSinifiAdi: typeof ISG.uzmanSinifiAdi === 'function'
+          ? ISG.uzmanSinifiAdi(sinif) : (sinif || ''),
+        gorevSinifi: (gorevlendirme && gorevlendirme.gorevSinifi) || '',
+        baslangic: (gorevlendirme && gorevlendirme.baslangic) || '',
+        kaynak: atama.mod,
+        onayYetkilisi: durum.onaylayanIdler.indexOf(String(uzman.id)) >= 0
+      };
+    });
+  }
+
   function uzmanSinifKodu(uzman) {
     return typeof ISG.uzmanSinifiKodu === 'function'
       ? ISG.uzmanSinifiKodu(uzman && uzman.uzmanSinifi) : ((uzman && uzman.uzmanSinifi) || '');
@@ -843,7 +986,7 @@
   var GECERSIZ_UYARI = {
     'kullanici-yok': 'görevlendirilen hesap bulunamadı',
     'hesap-pasif': 'hesap pasif durumda',
-    'rol-uygun-degil': 'hesabın rolü İSG uzmanı/yetkili değil',
+    'rol-uygun-degil': 'hesabın rolü İSG uzmanı değil (yönetici rolü tek başına uzmanlık vermez; uzman sınıfı da boş)',
     'kurum-farkli': 'hesap farklı bir kurumda kayıtlı'
   };
 
@@ -855,7 +998,10 @@
        'eksik'               → birden çok uzman; hiçbiri eşiği karşılamıyor
        'uzman-yok'           → işyerine görevlendirilmiş aktif uzman yok
      `onaylayanlar` fiilen onay verebilen hesaplardır; `onayYetkilisiId` doluysa
-     yalnız o hesap onaylar (ve aynı koşulları sağlamak zorundadır). */
+     yalnız o hesap onaylar (ve aynı koşulları sağlamak zorundadır).
+     `yazanlar` ise sınıf eşiğini karşılayan görevlendirilmiş uzmanlardır ve
+     doğrudan yazma hakkını taşır; sabit onay yetkilisi seçimi bu listeyi
+     DEĞİŞTİRMEZ (yalnız onay mercii daralır). */
   function onayDurumu(isyeriId) {
     var atama = isyeriAtamaBilgisi(isyeriId);
     var isyeri = atama.isyeri;
@@ -869,7 +1015,7 @@
     var uyarilar = [];
 
     atama.gecersiz.forEach(function (kayit) {
-      var hesap = D.kullaniciBul(kayit.kullaniciId);
+      var hesap = kullaniciBulEsnek(kayit.kullaniciId);
       var kim = hesap ? (hesap.adSoyad || hesap.eposta || kayit.kullaniciId) : kayit.kullaniciId;
       uyarilar.push(uyari('atama-gecersiz', 'uyari',
         'Görevlendirme geçersiz: ' + kim + ' — ' +
@@ -879,8 +1025,8 @@
 
     if (!uzmanlar.length) {
       uyarilar.push(uyari('uzman-yok', 'kritik',
-        'Bu işyerine görevlendirilmiş aktif uzman yok; kayıtlar onay kuyruğuna giremez. ' +
-        'İşyeri kartından uzman görevlendirmesi yapın.'));
+        'Bu işyerine görevlendirilmiş aktif uzman yok; değişiklikler onay talebi ' +
+        'olarak bekler, doğrudan yazılamaz. İşyeri kartından uzman görevlendirmesi yapın.'));
     } else if (!uygun.length) {
       uyarilar.push(uyari('sinif-eksik', 'kritik',
         'Görevlendirilmiş uzmanların hiçbiri bu tehlike sınıfı için gereken ' +
@@ -888,10 +1034,36 @@
         { esik: esik }));
     }
 
+    /* 2.30.0 (dinamik yetki): görevlendirme veri erişimi VERMEZ (A′ sözleşmesi).
+       Ataması olup işyerini veri kapsamında görmeyen uzman "onay yetkilisi"
+       görünse bile talebi göremez ve doğrudan yazamaz. Sessiz çelişki yerine
+       TEK uyarı kaynağından açık uyarı üretilir; yönetici kullanıcı kartından
+       işyeri erişimini verir. Uyarı hiçbir koşulda erişim GENİŞLETMEZ. */
+    if (isyeriId) {
+      uzmanlar.forEach(function (uzman) {
+        var erisim = kapsamHesapla(uzman, rolTanimi(uzman.rol));
+        var kapsamda = erisim.some(function (id) { return kullaniciIdEsit(id, isyeriId); });
+        if (kapsamda) { return; }
+        uyarilar.push(uyari('atama-kapsam', 'uyari',
+          (uzman.adSoyad || uzman.eposta || uzman.id) + ' bu işyerine görevlendirilmiş ancak ' +
+          'işyeri veri erişim kapsamında değil; talebi göremez, doğrudan yazamaz. ' +
+          'Kullanıcı kartından işyeri erişimini verin.',
+          { kullaniciId: String(uzman.id) }));
+      });
+    }
+
+    /* Doğrudan yazanlar (ASKI 1 düzeltmesi): sınıf eşiğini karşılayan,
+       görevlendirilmiş, aynı kurumdaki uzmanlar. Bu liste sabit onay yetkilisi
+       seçiminden BAĞIMSIZDIR: `onayYetkilisiId` yalnız kuyruktaki taleplere
+       kimin karar vereceğini belirler; yeterliliği bulunan uzmanın kendi
+       işyerine doğrudan yazma hakkını elinden almaz. Veri erişimi ayrıca
+       `yazmaModu` ve yazma sarmalayıcısında sınanır (atama ≠ erişim). */
+    var yazanlar = uygun.slice();
+
     /* Atanmış onay yetkilisi varsa tek onay mercii odur; koşullar aynı kalır. */
     var onaylayanlar = uygun;
     var yetkiliId = String((isyeri && isyeri.onayYetkilisiId) || '');
-    var yetkili = yetkiliId ? D.kullaniciBul(yetkiliId) : null;
+    var yetkili = yetkiliId ? kullaniciBulEsnek(yetkiliId) : null;
     if (yetkiliId) {
       var yetkiliGecerli = true;
       if (!yetkili) {
@@ -914,14 +1086,16 @@
               : 'uzman sınıfı belirtilmemiş') + '.',
             { kullaniciId: yetkiliId, esik: esik }));
         }
-        if (uzmanlar.filter(function (uzman) { return uzman.id === yetkiliId; }).length === 0) {
+        var atanmis = uzmanlar.some(function (uzman) { return kullaniciIdEsit(uzman.id, yetkiliId); });
+        if (!atanmis) {
           yetkiliGecerli = false;
           uyarilar.push(uyari('onayYetkilisi-atanmamis', 'uyari',
             (yetkili.adSoyad || yetkili.eposta) + ' bu işyerine görevlendirilmemiş; ' +
             'atanmış onay yetkilisi yetkisi yok sayıldı.', { kullaniciId: yetkiliId }));
         }
-        if (yetkili.aktif !== false && yetkili.tumIsyerleri !== true &&
-          (yetkili.isyerleri || []).indexOf(String(isyeriId)) < 0) {
+        var yetkiliKapsamda = kapsamHesapla(yetkili, rolTanimi(yetkili.rol))
+          .some(function (id) { return kullaniciIdEsit(id, isyeriId); });
+        if (yetkili.aktif !== false && !yetkiliKapsamda) {
           yetkiliGecerli = false;
           uyarilar.push(uyari('onayYetkilisi-kapsam', 'uyari',
             (yetkili.adSoyad || yetkili.eposta) + ' bu işyerini veri erişim kapsamında görmüyor; ' +
@@ -933,8 +1107,11 @@
 
     var mod = 'uzman-yok';
     if (uzmanlar.length) {
-      if (uzmanlar.length === 1) { mod = onaylayanlar.length ? 'tekUzman' : 'tekUzmanSinifEksik'; }
-      else { mod = onaylayanlar.length ? 'onayli' : 'eksik'; }
+      /* Mod, DOĞRUDAN YAZMA yeteneğini anlatır; onay mercii seçimi ayrı
+         raporlanır. Sabit onay yetkilisi geçersiz olsa bile sınıf eşiğini
+         karşılayan uzman yazabildiği için işyeri "eksik" sayılmaz. */
+      if (uzmanlar.length === 1) { mod = yazanlar.length ? 'tekUzman' : 'tekUzmanSinifEksik'; }
+      else { mod = yazanlar.length ? 'onayli' : 'eksik'; }
     }
     return {
       mod: mod,
@@ -951,7 +1128,13 @@
       onayYetkilisiId: yetkiliId,
       onayYetkilisi: yetkili,
       onaylayanlar: onaylayanlar,
-      onaylayanIdler: onaylayanlar.map(function (uzman) { return uzman.id; }),
+      /* Doğrudan yazma listesi (onay listesinden bağımsız): sınıf eşiğini
+         karşılayan görevlendirilmiş uzmanlar. */
+      yazanlar: yazanlar,
+      yazanIdler: yazanlar.map(function (uzman) { return String(uzman.id); }),
+      /* 2.30.0: kimlikler TEK biçimde metin döner; oturum kimliği sayı gelse
+         bile `indexOf` karşılaştırması sessizce başarısız olmaz. */
+      onaylayanIdler: onaylayanlar.map(function (uzman) { return String(uzman.id); }),
       uyarilar: uyarilar
     };
   }
@@ -994,22 +1177,30 @@
          kurtarma) ya da sistem geneli yetkili. Ayrıntı: iceAktarDenetle. */
       if (eylem === 'iceAktar') { return yKapsam.isyerleri.length === 0; }
       if ((eylem === 'isyeriKaydet' || eylem === 'isyeriSil') && isyeriId) {
-        return yKapsam.isyerleri.indexOf(isyeriId) >= 0;
+        return yKapsam.isyerleri.some(function (id) { return kullaniciIdEsit(id, isyeriId); });
       }
       return true;
     }
     if (eylem === 'onayla' || eylem === 'talepKarar') {
       if (rol.saltOkunur || rol.id === 'goruntuleyici') { return false; }
-      if (rol.onaylar) { return true; }
+      /* 2.30.0: yönetici onay yetkisi de veri kapsamıyla sınırlıdır. Sınırlı
+         yönetici, kapsamı dışındaki (başka OSGB/işyeri) talebe karar veremez;
+         talebi zaten göremez. Sistem geneli yetkili sınırsız kalır. */
+      if (rol.onaylar) {
+        if (!isyeriId) { return true; }
+        return kapsam().some(function (id) { return kullaniciIdEsit(id, isyeriId); });
+      }
       if (!isyeriId) { return onaylayiciMi(); }
       var durum = onayDurumu(isyeriId);
-      return durum.mod === 'onayli' && durum.onaylayanIdler.indexOf(o.kullaniciId) >= 0;
+      /* Onay kararı, işyerinin fiilî onay yetkilisi listesiyle sınırlıdır
+         (tek uzmanlı işyeri dahil). Boş liste → karar yetkisi yok. */
+      return durum.onaylayanIdler.indexOf(String(o.kullaniciId)) >= 0;
     }
     if (eylem === 'denetim') { return true; }
     if (eylem === 'ekle' || eylem === 'duzenle' || eylem === 'sil') {
       if (rol.saltOkunur || rol.id === 'goruntuleyici') { return false; }
       if (tumunuGorur(o, rol)) { return true; }
-      if (isyeriId) { return kapsam().indexOf(isyeriId) > -1; }
+      if (isyeriId) { return kapsam().some(function (id) { return kullaniciIdEsit(id, isyeriId); }); }
       return kapsam().length > 0;
     }
     return true;
@@ -1025,31 +1216,57 @@
     var o = oturum();
     if (!o) { return 'red'; }
     var rol = rolTanimi(o.rol);
-    if (rol.yonetir) { return 'dogrudan'; }
+    /* 2.30.1 / P0-A Görev 2: SIRA ÖNEMLİ — kapsam kontrolü rol kısayolundan
+       ÖNCE gelir. Eskiden `rol.yonetir` ilk satırdaydı ve kapsamı dışındaki
+       bir işyeri için bile 'dogrudan' dönüyordu: arayüz "doğrudan kaydedilecek"
+       diyor, gerçek yazma ise kapsam denetiminde reddediliyordu (yanıltıcı
+       sonuç). Yöneticinin yönetim yetkisi korunur (kapsamı içinde doğrudan
+       yazar); uzmanlık sınıfı/görevlendirme ise onay hesabını besleyen AYRI
+       koşullardır ve yönetici rolü bunları atlatmaz. */
     if (rol.saltOkunur || rol.id === 'goruntuleyici') { return 'red'; }
-    if (isyeriId && kapsam().indexOf(isyeriId) < 0) { return 'kapsam-disi'; }
+    if (isyeriId && !kapsam().some(function (id) { return kullaniciIdEsit(id, isyeriId); })) { return 'kapsam-disi'; }
+    /* Yönetim yetkisi (rolün parçası, KAPSAMLA sınırlı): kapsamı içindeki
+       işyerinde yönetici doğrudan yazar. Kapsam dışında yukarıdaki kontrol
+       'kapsam-disi' döndürür; kısayol artık yanıltıcı 'dogrudan' üretemez. */
+    if (rol.yonetir) { return 'dogrudan'; }
     var durum = onayDurumu(isyeriId);
-    /* Rol modeli açıkken (bugünkü varsayılan) bütün yazımlar talebe dönüşür. */
+    /* Bilinçli geri dönüş: `rol` modelinde bütün yazımlar talebe dönüşür. */
     if (onayModeli() !== 'isyeri') { return 'talep'; }
-    if (durum.mod === 'tekUzman') { return 'dogrudan'; }
-    if (durum.mod === 'onayli') { return 'talep'; }
+    /* P0-A + ASKI 1: tehlike sınıfı eşiğini karşılayan görevlendirilmiş uzman
+       KENDİ yetkisi kapsamındaki değişikliği doğrudan yapar. Doğrudan yazma
+       listesi (`yazanIdler`) onay yetkilisi listesinden AYRIDIR: sabit onay
+       yetkilisi seçimi yalnız "talebe kim karar verir" sorusunu daraltır,
+       yeterliliği bulunan uzmanın doğrudan yazmasını engellemez. Görevlendirme,
+       kurum ve sınıf koşulları aynen aranır (2.30.0'daki "tek uzman" kısayolu
+       geri getirilmedi); veri erişimi yukarıdaki kapsam kontrolünde sınanır. */
+    if (durum.yazanIdler.indexOf(String(o.kullaniciId)) >= 0) { return 'dogrudan'; }
+    /* İşyerinde yetkili bir uzman var: talep onay kuyruğuna girer. */
+    if (durum.onaylayanlar.length) { return 'talep'; }
+    /* Yetkili uzman yok: mevcut "yetkili eksik" davranışı korunur. */
     return 'eksik';
   }
 
   /* Oturum sahibi bu talebe karar verebilir mi?
      Yönetici mevcut yetkisini korur. Onaylayıcı uzman ise yalnız kendi
      işyerinin, tehlike sınıfına uygun sınıftaki onay yetkilisidir; kendi
-     talebini ve kapsamı dışındaki talebi onaylayamaz. */
+     talebini ve kapsamı dışındaki talebi onaylayamaz. Tek uzmanlı işyerinde de
+     (işyerinde başka bir yazarın talebi varsa) o uzman karar verebilir; aksi
+     hâlde talep hiçbir zaman onaylanamaz hâlde kuyrukta kalırdı. */
   function onayYetkisi(talep) {
     var o = oturum();
     if (!o || !talep) { return false; }
     var rol = rolTanimi(o.rol);
     if (rol.saltOkunur || rol.id === 'goruntuleyici') { return false; }
-    if (talep.kullaniciId && talep.kullaniciId === o.kullaniciId) { return false; }
-    if (rol.onaylar) { return true; }
+    if (talep.kullaniciId && kullaniciIdEsit(talep.kullaniciId, o.kullaniciId)) { return false; }
+    /* 2.30.0: yönetici onayı veri kapsamıyla sınırlıdır. Kapsam dışı talebe
+       karar verilemez (talep zaten görünmez); sistem geneli yetkili sınırsız. */
+    if (rol.onaylar) {
+      if (!talep.isyeriId) { return true; }
+      return kapsam().some(function (id) { return kullaniciIdEsit(id, talep.isyeriId); });
+    }
     var durum = onayDurumu(talep.isyeriId);
-    if (durum.mod !== 'onayli') { return false; }
-    return durum.onaylayanIdler.indexOf(o.kullaniciId) >= 0;
+    if (!durum.onaylayanIdler.length) { return false; }
+    return durum.onaylayanIdler.indexOf(String(o.kullaniciId)) >= 0;
   }
 
   /* Kullanıcı en az bir işyerinde onay yetkilisi mi? (menü/rozet görünürlüğü) */
@@ -1061,7 +1278,7 @@
     if (rol.saltOkunur || rol.id === 'goruntuleyici') { return false; }
     return kapsam().some(function (isyeriId) {
       var durum = onayDurumu(isyeriId);
-      return durum.mod === 'onayli' && durum.onaylayanIdler.indexOf(o.kullaniciId) >= 0;
+      return durum.mod === 'onayli' && durum.onaylayanIdler.indexOf(String(o.kullaniciId)) >= 0;
     });
   }
 
@@ -1261,6 +1478,35 @@
     });
   }
 
+  /* P0-A Görev 2 / 3.3: GÖREVLENDİRMESİ OLMAYAN İŞYERLERİ (salt okunur rapor).
+     Geçiş planının girdisi: veri DEĞİŞTİRMEZ, uydurma görevlendirme üretmez.
+     Yönetici paneli ve kabul denetimi bu listeyi okur; her satır "hangi işyeri,
+     hangi eşik, neden eksik" sorusunu yanıtlar. Kapsam süzgeci korunur: sınırlı
+     yönetici yalnız kendi işyerlerini görür. */
+  function gorevlendirmeEksikleri() {
+    var o = oturum();
+    if (!o) { return []; }
+    var rol = rolTanimi(o.rol);
+    if (!rol.yonetir && !rol.kurumKapsami) { return []; }
+    var idler = kapsam();
+    return (D.al().isyerleri || []).filter(function (isyeri) {
+      return isyeri && idler.indexOf(isyeri.id) >= 0;
+    }).filter(function (isyeri) {
+      return !atamaListesi(isyeri).some(function (atama) { return atama.aktif !== false; });
+    }).map(function (isyeri) {
+      var durum = onayDurumu(isyeri.id);
+      return {
+        isyeriId: isyeri.id,
+        isyeriAd: isyeri.ad || isyeri.kisaAd || '',
+        kurumId: isyeri.kurumId || '',
+        tehlikeSinifi: isyeri.tehlikeSinifi || '',
+        esik: durum.esik,
+        mod: durum.mod,
+        uzmanSayisi: durum.uzmanSayisi
+      };
+    });
+  }
+
   /* Yarım kalan karar kilidi kuyruğu sonsuza dek tutamasın: sekme kapanır ya da
      cihaz donarsa "uygulaniyor"da kalan talep ne onaylanabilir ne reddedilebilir;
      5 dakikadan eski kilit kendiliğinden çözülmüş sayılır. */
@@ -1296,8 +1542,15 @@
         return onayYetkisi(talep);
       });
     }
-    if (hepsi) { return liste.slice(); }
-    return liste.filter(function (talep) { return talep.durum === 'bekliyor'; });
+    /* 2.30.0: yönetici kuyruğu da veri kapsamıyla sınırlıdır. Sınırlı yönetici
+       başka OSGB/işyerinin talebini listede görmez (onay yetkisi de yoktur);
+       sistem geneli yetkili tüm kuyruğu görür. */
+    var kararKapsami = kapsam();
+    var gorunur = tumunuGorur(o, rol) ? liste : liste.filter(function (talep) {
+      return kararKapsami.some(function (id) { return kullaniciIdEsit(id, talep.isyeriId); });
+    });
+    if (hepsi) { return gorunur.slice(); }
+    return gorunur.filter(function (talep) { return talep.durum === 'bekliyor'; });
   }
 
   function bekleyenSayisi() {
@@ -1376,7 +1629,7 @@
     if (!talep) { throw new Error('Talep bulunamadı.'); }
     /* Kullanıcı kendi talebini onaylayamaz (yönetici olsa bile). Kontrol,
        onay yetkisi süzgecinden önce yapılır ki hata mesajı nedeni açıkça söylesin. */
-    if (talep.kullaniciId && talep.kullaniciId === o.kullaniciId) {
+    if (talep.kullaniciId && kullaniciIdEsit(talep.kullaniciId, o.kullaniciId)) {
       throw new Error('Kendi oluşturduğunuz talebi onaylayamazsınız; başka bir onay yetkilisi karar vermeli.');
     }
     if (!onayYetkisi(talep)) { throw new Error('Talepleri onaylama yetkiniz yok.'); }
@@ -1413,7 +1666,7 @@
     if (!talep) { throw new Error('Talep bulunamadı.'); }
     /* Kendi talebini geri çekmek serbesttir; başkasının talebini reddetmek
        onay yetkisi ister. */
-    var kendiTalebi = !!talep.kullaniciId && talep.kullaniciId === o.kullaniciId;
+    var kendiTalebi = !!talep.kullaniciId && kullaniciIdEsit(talep.kullaniciId, o.kullaniciId);
     if (!kendiTalebi && !onayYetkisi(talep)) { throw new Error('Talepleri reddetme yetkiniz yok.'); }
     if (talep.durum !== 'bekliyor') { throw new Error('Bu talep zaten karara bağlanmış.'); }
     var sonuc = D.talepKarar(id, 'reddedildi', o.adSoyad, not, o.kullaniciId);
@@ -1913,7 +2166,8 @@
       }
       if (rol.id === 'yetkili') {
         if (!hedefIsyeri) { throw new Error('İşyeri belirlenemedi.'); }
-        if (o.isyerleri.indexOf(hedefIsyeri) < 0) { throw new Error('Bu işyeri yetki kapsamınızda değil.'); }
+        var kapsamdaMi = (o.isyerleri || []).some(function (id) { return kullaniciIdEsit(id, hedefIsyeri); });
+        if (!kapsamdaMi) { throw new Error('Bu işyeri yetki kapsamınızda değil.'); }
       }
       if (hedefIsyeri && !tumunuGorur(o, rol) && kapsam().indexOf(hedefIsyeri) < 0) {
         saglikDenetim('Kapsam dışı sağlık kaydı işlemi reddedildi (' + ad + ')', hedefIsyeri);
@@ -1966,6 +2220,10 @@
     onayUyarilari: onayUyarilari,
     isyeriAtamaBilgisi: isyeriAtamaBilgisi,
     isyeriUzmanlari: isyeriUzmanlari,
+    /* P0-A/B: uzmanlık niteliği rolünden ayrı sorulur (yönetici + uzman sınıfı). */
+    uzmanNitelikli: uzmanNitelikli,
+    /* P0-A/D: risk ve acil durum ekranlarındaki uzman bilgisi türetilir. */
+    isyeriUzmanGorunumu: isyeriUzmanGorunumu,
     kapsamUzmanlari: kapsamUzmanlari,
     atamaListesi: atamaListesi,
     sistemGeneli: sistemGeneli,
@@ -1973,6 +2231,8 @@
     onaylayiciMi: onaylayiciMi,
     yazmaModu: yazmaModu,
     yetkiliEksikListe: yetkiliEksikListe,
+    /* P0-A Görev 2: görevlendirmesi olmayan işyerlerinin salt okunur listesi. */
+    gorevlendirmeEksikleri: gorevlendirmeEksikleri,
     talepler: talepler,
     bekleyenSayisi: bekleyenSayisi,
     talepOnayla: talepOnayla,

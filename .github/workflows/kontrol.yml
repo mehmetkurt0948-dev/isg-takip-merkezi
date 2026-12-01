@@ -1,9 +1,26 @@
 name: test-ve-yayin
 
+# R21: "testler yeşilse paket, paket yeşilse yayın" kapısı.
+# - Her push/PR'de testler + sürüm damgası denetimi çalışır.
+# - Testler yeşilse yayın paketi üretilir ve artefakt olarak saklanır.
+#   Böylece yayına çıkan içerik, testten geçen içerikle aynı dosyalardır.
+# - Canlı doğrulama yalnızca main push'unda ve ISG_CANLI_ADRES deposu
+#   değişkeni tanımlıysa çalışır (Access arkasındaki adres CI'dan açılamaz;
+#   bu yüzden adres yoksa adım sessizce atlanır, iş kırmızıya dönmez).
+
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-ve-yayin-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -21,8 +38,8 @@ jobs:
       - name: Duman testleri ve belge testleri
         run: npm test
 
-  canli:
-    name: Canlı yayın doğrulaması
+  yayin-paketi:
+    name: Yayın paketi (denetimli)
     needs: test
     runs-on: ubuntu-latest
     steps:
@@ -30,5 +47,47 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - name: GitHub Pages yeni sürümü servis ediyor mu?
-        run: node tools/yayin-dogrula.js --bekle 300
+          cache: npm
+      - run: npm ci
+      - name: Paketi üret (README/tools/test/supabase pakete girmez)
+        run: node tools/yayin-hazirla.js --hedef "$RUNNER_TEMP/yayin"
+      - name: Paketi bağımsız olarak yeniden denetle
+        run: node tools/yayin-denetle.js "$RUNNER_TEMP/yayin"
+      - name: Paketi artefakt olarak sakla
+        uses: actions/upload-artifact@v4
+        with:
+          name: yayin-paketi
+          path: ${{ runner.temp }}/yayin
+          retention-days: 14
+          if-no-files-found: error
+          # .nojekyll gizli dosyadır; v4 varsayılanı gizli dosyaları atlar.
+          include-hidden-files: true
+
+  canli:
+    name: Canlı yayın doğrulaması
+    needs: yayin-paketi
+    if: github.event_name != 'pull_request' && vars.ISG_CANLI_ADRES != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Yayın yerelle aynı mı?
+        env:
+          ISG_CANLI_ADRES: ${{ vars.ISG_CANLI_ADRES }}
+        run: |
+          # Access arkasındaki adres CI'dan doğrulanamaz: çıkış kodu 3
+          # "kimlik doğrulama engeli" demektir, sürüm uyuşmazlığı değil.
+          # Bu yüzden 3 uyarıya dönüşür; 1 (bayat yayın) ve 2 (adres/ağ)
+          # hâlâ işi kırmızıya çevirir.
+          set +e
+          node tools/yayin-dogrula.js --bekle 300
+          kod=$?
+          set -e
+          if [ "$kod" -eq 3 ]; then
+            echo "::warning::Canlı doğrulama atlandı: adres Cloudflare Access ile korunuyor (çıkış 3)."
+            exit 0
+          fi
+          exit "$kod"
+

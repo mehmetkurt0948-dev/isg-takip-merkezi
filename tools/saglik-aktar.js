@@ -6,9 +6,13 @@
      node tools/saglik-aktar.js "saglik.xlsx" --rapor=rapor.txt
        -> yalnızca ANALİZ raporu (yazma yok).
      node tools/saglik-aktar.js saglik.xlsx --bulut
-       -> buluttaki gerçek veri üzerinden analiz + örnek kayıt.
-     node tools/saglik-aktar.js saglik.xlsx --bulut --yaz
-       -> sağlık kayıtlarını buluta yazar (yedek + delta koruması).
+       -> buluttaki gerçek veri üzerinden analiz + örnek kayıt (YAZMA YOK).
+     node tools/saglik-aktar.js saglik.xlsx --yerel=veri.json --yaz
+       -> sağlık kayıtlarını YEREL veri dosyasına yazar (yedek + mükerrer filtresi).
+
+   P0-2 (GÖREV 15): bu araç sağlık verisini BULUTA YAZMAZ. `--bulut` yalnızca
+   okuma/analiz kaynağıdır; `--bulut --yaz` birlikte verilirse komut reddedilir.
+   Yazma hedefi tek yoldur: yerel veri dosyası (`--yerel=<dosya.json>`).
 
    Eşleştirme: T.C. Kimlik No → Sicil No → Ad Soyad. Eşleşmeyen kişi rapor
    edilir; sağlık kaydı kişisiz oluşturulmaz. Kişinin kendi işyeri kullanılır
@@ -52,7 +56,8 @@ function bitir(kod) {
 const hedefDosya = argumanlar.filter((a) => a.indexOf('--') !== 0)[0];
 if (!hedefDosya) {
   console.log('Kullanım: node tools/saglik-aktar.js <sağlık.xlsx> [--isyeri=<id|ad>] ' +
-    '[--bulut] [--yaz] [--sifirla] [--yerel=veri.json] [--sinir=40] [--yedek=yedek-saglik] [--rapor=rapor.txt]');
+    '[--bulut] [--yerel=veri.json] [--yaz] [--sifirla] [--sinir=40] [--yedek=yedek-saglik] [--rapor=rapor.txt]' +
+    '\nNot: --bulut SALT OKUMADIR; --bulut --yaz birlikte reddedilir (P0-2).');
   process.exit(1);
 }
 const isyeriIstek = String(bayrak('isyeri') || '').trim();
@@ -64,6 +69,15 @@ const sifirlaIstek = bayrak('sifirla') === true;
 const yerelDosya = bayrak('yerel');
 const sinir = Number(bayrak('sinir')) || 40;
 const yedekKlasor = String(bayrak('yedek') || 'yedek-saglik');
+/* P0-2 (GÖREV 15): SAĞLIK VERİSİ BULUTA YAZILAMAZ.
+   Sağlık kayıtları hassas veridir; bulut yalnızca okuma/analiz kaynağıdır.
+   Yazma hedefi tek yoldur: yerel veri dosyası. Kombinasyon burada, hiçbir
+   dosya okunmadan ve hiçbir ağ isteği kurulmadan reddedilir. */
+if (bulutIstek && yazIstek) {
+  yaz('REDDEDİLDİ: sağlık kayıtları buluta yazılamaz (--bulut ile --yaz birlikte kullanılamaz).');
+  yaz('Bulut yalnızca OKUMA/analiz içindir. Yazma için: --yerel=<dosya.json> --yaz');
+  bitir(1);
+}
 if (yazIstek && !bulutIstek && !yerelDosya) {
   yaz('--yaz en az bir veri kaynağı ister (--bulut veya --yerel=).');
   bitir(1);
@@ -448,8 +462,7 @@ function veriKaynagiYukle() {
     bitir(0);
   }
 
-  /* ---- Yazma: baseline + delta + yedek (personel-aktar kalıbı) ---- */
-  const baselineImza = JSON.stringify(kaynak.baseline.veri);
+  /* ---- Yazma: yerel hedef + yedek (personel-aktar kalıbı) ---- */
   const denetim = {
     id: ISG.yeniId('dnmv'), tur: 'yazma', islem: 'saglikTopluEkle',
     ozet: 'Sağlık takip Excel aktarımı · ' + yeniKayitlar.length + ' kayıt · ' + path.basename(tamYol),
@@ -457,59 +470,20 @@ function veriKaynagiYukle() {
     isyeriId: hedefIsyeri ? hedefIsyeri.id : '', kullaniciAd: 'Aktarım aracı (CLI)', kullaniciId: ''
   };
   if (sifirlaIstek) { denetim.ozet += ' · sifirlanan ' + oncekiAktarim.length + ' eski aktarim kaydi'; }
-  if (bulutIstek) {
-    yedekle(kaynak.baseline);
-    return bulutSatirOku().then((taze) => {
-      if (!taze) { throw new Error('Bulut satırı bulunamadı; yazma iptal.'); }
-      let gonderilecek;
-      if (JSON.stringify(taze.veri) !== baselineImza) {
-        yaz('');
-        yaz('  EŞZAMANLI DEĞİŞİKLİK: taze yığına yalnızca yeni kayıt deltası uygulanıyor.');
-        const t = JSON.parse(JSON.stringify(taze.veri));
-        t.saglikTakip = t.saglikTakip || [];
-        if (sifirlaIstek) {
-          const silinen = t.saglikTakip.filter(aktarimKaydi).length;
-          t.saglikTakip = t.saglikTakip.filter((k) => !aktarimKaydi(k));
-          yaz('  Delta ile silinen : ' + silinen + ' eski aktarim kaydi');
-        }
-        const varAnahtar = {};
-        t.saglikTakip.forEach((k) => {
-          if (k && k.personelId && k.tarih) { varAnahtar[k.personelId + '|' + k.tarih] = true; }
-        });
-        let ek = 0;
-        yeniKayitlar.forEach((k) => {
-          const a = k.personelId + '|' + k.tarih;
-          if (varAnahtar[a]) { return; }
-          varAnahtar[a] = true; t.saglikTakip.push(k); ek += 1;
-        });
-        if ((t.denetim || []).length < 150) { t.denetim.push(denetim); }
-        yaz('  Delta ile eklenen : ' + ek + ' / ' + yeniKayitlar.length);
-        gonderilecek = t;
-      } else {
-        veri.saglikTakip = (veri.saglikTakip || []).concat(yeniKayitlar);
-        if ((veri.denetim || []).length < 150) { veri.denetim.push(denetim); }
-        gonderilecek = veri;
-      }
-      return bulutIste('?oda=eq.' + encodeURIComponent(KIMLIK.oda), {
-        method: 'PATCH',
-        body: { veri: gonderilecek, guncelleme: new Date().toISOString() },
-        headers: { Prefer: 'return=representation' }
-      });
-    }).then(() => bulutSatirOku()).then((son) => {
-      const adet = son && son.veri ? ((son.veri.saglikTakip || []).length) : -1;
-      yaz('');
-      yaz('BULUTA YAZILDI    : toplam saglikTakip kaydı = ' + adet);
-      bitir(0);
-    });
-  }
+  /* P0-2 (GÖREV 15): BULUTA YAZMA YOLU KALDIRILDI.
+     Eski sürüm `--bulut --yaz` ile sağlık kayıtlarını (yedekli + deltalı) bulut
+     satırına yazıyordu. Bayrak denetimi bu kombinasyonu artık reddettiği için
+     dal ulaşılamazdı; ölü kod bırakmamak ve bayrak denetimi ileride gevşetilse
+     bile buluta yazma imkânı kalmaması için gövde kaldırıldı. Bulut OKUMA /
+     analiz yolu (`bulutSatirOku`) aynen duruyor. */
+
   /* Yerel JSON dosyasına yazma (--yerel=...). */
   veri.saglikTakip = (veri.saglikTakip || []).concat(yeniKayitlar);
   veri.denetim = veri.denetim || [];
   if (veri.denetim.length < 150) { veri.denetim.push(denetim); }
   const ciktiYol = path.resolve(process.cwd(), String(yerelDosya));
-  fs.mkdirSync(path.resolve(process.cwd(), yedekKlasor), { recursive: true });
-  fs.writeFileSync(path.join(process.cwd(), yedekKlasor, 'yerel-on-yedek-' + Date.now() + '.json'),
-    JSON.stringify(kaynak.baseline.veri, null, 2), 'utf8');
+  /* Yedeği her zaman önce al: yazma yarıda kalırsa baseline kaybolmaz. */
+  yedekle(kaynak.baseline);
   fs.writeFileSync(ciktiYol, JSON.stringify(veri, null, 2), 'utf8');
   yaz('');
   yaz('YEREL DOSYAYA YAZILDI: ' + ciktiYol + ' · saglikTakip=' + veri.saglikTakip.length);

@@ -85,20 +85,34 @@ function veriHazirla(pencere) {
 
 /* Aktif uzman sayılan kişiler: pasif hesap sayılmaz; rolü 'yetkili' (İSG uzmanı)
    ya da rol metni "uzman" içeren hesaplar uzman kabul edilir. Görüntüleyici ve
-   yönetici onay yetkilisi sayılmaz. */
-function uzmanMi(kullanici) {
+   yönetici onay yetkilisi sayılmaz.
+   P0-A Görev 2: yetki.js ile AYNI kural — geçerli A/B/C sınıfı olmayan hesap
+   uzman sayılmaz (fail-closed). Aksi hâlde rapor, sınıfı boş hesabı "uzman"
+   gösterip doğrudan yazma varmış gibi yanıltıcı sonuç üretirdi. */
+function sinifKodu(ISG, deger) {
+  if (typeof ISG.uzmanSinifiKodu === 'function') { return ISG.uzmanSinifiKodu(deger); }
+  const metin = String(deger === null || deger === undefined ? '' : deger).trim().toUpperCase();
+  return metin && 'ABC'.indexOf(metin.charAt(0)) >= 0 ? metin.charAt(0) : '';
+}
+
+function uzmanRolu(kullanici) {
   if (!kullanici || kullanici.aktif === false) { return false; }
   const rol = String(kullanici.rol || '').toLocaleLowerCase('tr-TR');
   return rol === 'yetkili' || rol.indexOf('uzman') >= 0;
 }
 
+function uzmanMi(ISG, kullanici) {
+  return uzmanRolu(kullanici) && !!sinifKodu(ISG, kullanici.uzmanSinifi);
+}
+
 function isyeriDurumu(ISG, isyeri, uzmanlar) {
   const kod = ISG.tehlikeSinifiKodu ? ISG.tehlikeSinifiKodu(isyeri.tehlikeSinifi) : '';
   const esik = (ISG.yetki && ISG.yetki.ONAY_ESIGI && ISG.yetki.ONAY_ESIGI[kod]) || VARSAYILAN_ESIK[kod] || [];
-  const siniflar = uzmanlar.map((u) => u.uzmanSinifi || '').filter(Boolean);
+  const siniflar = uzmanlar.map((u) => sinifKodu(ISG, u.uzmanSinifi)).filter(Boolean);
   const uygun = siniflar.filter((sinif) => esik.indexOf(sinif) >= 0);
   let durum = 'uzman-yok';
-  if (uzmanlar.length === 1) { durum = 'tekUzman'; }
+  /* P0-A Görev 2: tek uzman da sınıf eşiğini karşılamak zorunda (yetki.js). */
+  if (uzmanlar.length === 1) { durum = uygun.length ? 'tekUzman' : 'tekUzmanSinifEksik'; }
   else if (uzmanlar.length > 1) { durum = uygun.length ? 'onayli' : 'yetkiliEksik'; }
   return { kod: kod || '(tanımsız)', esik, uygun, durum };
 }
@@ -114,15 +128,19 @@ function isyeriDurumu(ISG, isyeri, uzmanlar) {
   const tam = D.al();
   const isyerleri = tam.isyerleri || [];
   const kullanicilar = tam.kullanicilar || [];
-  const uzmanlar = kullanicilar.filter(uzmanMi);
+  const uzmanlar = kullanicilar.filter((u) => uzmanMi(ISG, u));
+  const sinifsizUzmanHesabi = kullanicilar.filter((u) => uzmanRolu(u) && !sinifKodu(ISG, u.uzmanSinifi)).length;
 
   const satirlar = isyerleri.map((isyeri) => {
-    const atanan = uzmanlar.filter((u) => u.tumIsyerleri === true ||
-      (u.isyerleri || []).indexOf(isyeri.id) >= 0);
-    /* Mükerrer atama ayıklanır: aynı kişi tek uzman sayılır. */
-    const gorulen = {};
-    const liste = [];
-    atanan.forEach((u) => { if (!gorulen[u.id]) { gorulen[u.id] = 1; liste.push(u); } });
+    /* P0-A Görev 2: onay hesabı YALNIZ işyeri kaydındaki AKTİF görevlendirmeden
+       gelir. Kullanıcının veri erişimi (isyerleri/tumIsyerleri) uzman saymaz. */
+    const atamalar = (ISG.yetki && typeof ISG.yetki.atamaListesi === 'function')
+      ? ISG.yetki.atamaListesi(isyeri)
+      : (isyeri.uzmanGorevlendirmeleri || []);
+    const aktifAtamalar = atamalar.filter((a) => a && a.aktif !== false);
+    const liste = aktifAtamalar.map((a) => uzmanlar.filter(
+      (u) => String(u.id) === String(a.kullaniciId)
+    )[0]).filter(Boolean);
     const bilgi = isyeriDurumu(ISG, isyeri, liste);
     return {
       id: isyeri.id,
@@ -130,8 +148,9 @@ function isyeriDurumu(ISG, isyeri, uzmanlar) {
       tehlikeSinifi: isyeri.tehlikeSinifi || '',
       kod: bilgi.kod,
       uzmanSayisi: liste.length,
+      gorevlendirmeSayisi: aktifAtamalar.length,
       uzmanlar: liste.map((u) => (u.adSoyad || u.eposta || u.id) +
-        (u.uzmanSinifi ? ' [' + u.uzmanSinifi + ']' : ' [sınıf yok]')),
+        ' [' + (sinifKodu(ISG, u.uzmanSinifi) || 'sınıf yok') + ']'),
       durum: bilgi.durum,
       esik: bilgi.esik
     };
@@ -185,7 +204,8 @@ function isyeriDurumu(ISG, isyeri, uzmanlar) {
     isyeriSayisi: isyerleri.length,
     kullaniciSayisi: kullanicilar.length,
     aktifUzmanSayisi: uzmanlar.length,
-    uzmanSinifiBosKullanici: uzmanlar.filter((u) => !u.uzmanSinifi).length,
+    sinifsizUzmanHesabi: sinifsizUzmanHesabi,
+    gorevlendirmesizIsyeriSayisi: satirlar.filter((s) => s.gorevlendirmeSayisi === 0).length,
     tehlikeDagilimi: dagilim,
     onayDurumuDagilimi: durumSayisi,
     talepDurumu: talepDurum,
@@ -206,7 +226,8 @@ function isyeriDurumu(ISG, isyeri, uzmanlar) {
       (rapor.kurumKaydi ? '' : '  → göç gerekir (Faz 1)'));
     console.log('İşyeri / kullanıcı: ' + rapor.isyeriSayisi + ' / ' + rapor.kullaniciSayisi);
     console.log('Aktif uzman       : ' + rapor.aktifUzmanSayisi +
-      ' · uzman sınıfı girilmemiş: ' + rapor.uzmanSinifiBosKullanici);
+      ' · sınıfı girilmemiş uzman hesabı: ' + rapor.sinifsizUzmanHesabi);
+    console.log('Görevlendirme yok : ' + rapor.gorevlendirmesizIsyeriSayisi + ' işyeri');
     console.log('Tehlike dağılımı  : ' + JSON.stringify(dagilim));
     console.log('Onay durumu       : ' + JSON.stringify(durumSayisi));
     console.log('Talep durumu      : ' + JSON.stringify(talepDurum));
@@ -214,15 +235,26 @@ function isyeriDurumu(ISG, isyeri, uzmanlar) {
     satirlar.forEach((s) => {
       const isaret = s.durum === 'tekUzman' ? 'doğrudan yazma'
         : (s.durum === 'onayli' ? 'onaylı (' + s.esik.join('/') + ')'
-          : (s.durum === 'yetkiliEksik' ? 'ONAY YETKİLİSİ EKSİK' : 'uzman atanmamış'));
+          : (s.durum === 'yetkiliEksik' ? 'ONAY YETKİLİSİ EKSİK (sınıf yetersiz)'
+            : (s.durum === 'tekUzmanSinifEksik' ? 'SINIF EŞİĞİ EKSİK'
+              : 'GÖREVLENDİRME YOK (doğrudan yazma kapalı)')));
       console.log('- ' + s.ad + '  [' + s.kod + ']  uzman: ' + s.uzmanSayisi + '  → ' + isaret);
       if (s.uzmanlar.length) { console.log('    ' + s.uzmanlar.join(' · ')); }
     });
     console.log(cizgi);
-    console.log('Uyarı: "onayModeli=isyeri" açıldığında ' + (durumSayisi.tekUzman || 0) +
-      ' işyeri tek uzmanlı sayılıp doğrudan yazma kazanacak.');
-    console.log('Uyarı: ' + (durumSayisi.yetkiliEksik || 0) +
+    console.log('Bilgi: ' + (durumSayisi.tekUzman || 0) +
+      ' işyeri tek uzmanlı ve sınıf eşiği uygun → doğrudan yazma.');
+    console.log('Bilgi: ' + (durumSayisi.yetkiliEksik || 0) +
       ' işyerinde tehlike sınıfına uygun uzman sınıfı yok; talepler "yetki eksik" kalır.');
+    if (rapor.gorevlendirmesizIsyeriSayisi) {
+      console.log(cizgi);
+      console.log('Uyarı: ' + rapor.gorevlendirmesizIsyeriSayisi +
+        ' işyerinde AKTİF uzman görevlendirmesi yok. 2.30.1 kuralı:');
+      console.log('       görevlendirme yoksa doğrudan yazma YOKTUR; değişiklikler onay talebi');
+      console.log('       olarak bekler (veri erişimi görevlendirme yerine geçmez).');
+      console.log('       Tamamlama: İşyerleri → Düzenle → uzmanı işaretle → Kaydet.');
+      console.log('       Uzman sınıfı: Kullanıcılar → Düzenle → A/B/C (otomatik atama yok).');
+    }
     console.log(cizgi);
     console.log('KULLANICI ERİŞİMİ (2.26.0 · rol ≠ kapsam)');
     erisimSatirlari.forEach((u) => {

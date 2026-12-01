@@ -20,10 +20,20 @@
     return iso(d);
   }
 
+  /* Yıl ekleme kuralı tek kaynaktan gelir: `ISG.yilEkle` (varsayilan-veri.js)
+     29 Şubat'ı hedef yılda 28 Şubat'a çeker. Burada ayrı bir kopya tutulursa
+     fixture ile uygulama kuralı ayrışır (2024-02-29 + 3 yıl → 01.03 yerine
+     28.02 olmalı) ve "eğitim geçerliliği" testi tarihe göre kırılır. */
   function yilEkle(isoTarih, yil) {
-    var parca = String(isoTarih).split('-');
-    var d = new Date(Number(parca[0]) + yil, Number(parca[1]) - 1, Number(parca[2]), 12, 0, 0, 0);
-    return iso(d);
+    if (typeof ISG.yilEkle === 'function') { return ISG.yilEkle(isoTarih, yil); }
+    var parca = String(isoTarih || '').split('-');
+    var yilDeger = Number(parca[0]);
+    var ayDeger = Number(parca[1]);
+    var gunDeger = Number(parca[2]);
+    if (!yilDeger || !ayDeger || !gunDeger) { return ''; }
+    var hedefYil = yilDeger + (Number(yil) || 0);
+    var ayGunu = new Date(hedefYil, ayDeger, 0).getDate();
+    return iso(new Date(hedefYil, ayDeger - 1, Math.min(gunDeger, ayGunu), 12, 0, 0, 0));
   }
 
   /* Demo kümesinin kendi yönetici hesabı — ISG.YONETICI_HESAP ile aynıdır;

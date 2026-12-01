@@ -74,12 +74,29 @@ yazma, bayat sürüm). İki numaralandırma karıştırılmamalıdır.
 
 Ayrıntı ve kontrol adları: `node test/p7_senaryo_test.js` çıktısı.
 
+> **GÜNCEL DURUM (2026-11-25, Gece Görevi 3/3) — S15'te KİLİTLENME.**
+> Aşağıdaki tablo, `assets/js/bulut.js` üzerindeki son değişikliklerden ÖNCE
+> alınmış tarihsel sonuçları gösterir ve bugünkü kodla **YENİDEN
+> ÜRETİLEMEMEKTEDİR**. Güncel çalıştırmada betik
+> `--- C) S15: eşzamanlı yazma ---` başlığından sonra hiçbir satır yazmadan
+> kilitlenir: `bulut.js` içinde
+> `cek → tamCek → gonder → ilkYuklemeYap → boslukKaniti → cek` zinciri sonsuz
+> döngüye girer. Döngü tamamen çözülmüş (already-resolved) promise'lardan
+> oluştuğu için **mikro görev açlığı** oluşur: `setTimeout`/`setInterval`
+> hiç çalışmaz, CPU tek çekirdekte %100 kalır, `baglan()`/`cek()` promise'ları
+> asla sonuçlanmaz ve `GET ...?select=veri,guncelleme` ile
+> `GET ...?select=oda&limit=1` istekleri sürekli tekrarlanır.
+> Bu bir ÜRÜN kusurudur (test kusuru değil); kök neden, kanıt ve öneri:
+> `GECE-GOREVI-VERIMLILIK-RAPORU.md` §11 / **P0-1** (iş kaydı: GG3-01).
+> Bu nedenle **S15 ve S16 satırları "DOĞRULANMADI" sayılmalıdır**; S4/S6
+> sonuçları (A/B bölümleri) kilitlenmeden önce tamamlandığı için geçerlidir.
+
 | Senaryo | Tür | Beklenen | Durum |
 |---|---|---|---|
 | **S4** — u1 hesap devralma | BIRIM + STATİK | u1 üzerinden yetkisiz yönetici oturumu kurulamaz | **PASS** (A1–A9) |
 | **S6** — localStorage sahteleme | BIRIM + STATİK | istemci verisi gerçek kimlik doğrulama yerine geçmez | **PASS** (B1–B4, B6) + **BILINEN ACIK** (B5) |
-| **S15** — eşzamanlı yazma | MOCK + BIRIM | ikinci (bayat) yazma reddedilir, ilk kayıt ezilmez | **PASS** (C1–C4, C6) + **SINIR** (409 değil 0-satır sözleşmesi) |
-| **S16** — bayat sürümle geri alma | MOCK + BIRIM + STATİK | bayat sürüm reddedilir, yeni kayıt ezilmez | **PASS** (D1–D4) + **BILINEN ACIK** (D5) |
+| **S15** — eşzamanlı yazma | MOCK + BIRIM | ikinci (bayat) yazma reddedilir, ilk kayıt ezilmez | **DOĞRULANMADI** — çalıştırma S15'te kilitleniyor (bkz. yukarıdaki güncel durum notu); tarihsel kayıt: PASS (C1–C4, C6) + **SINIR** (409 değil 0-satır sözleşmesi) |
+| **S16** — bayat sürümle geri alma | MOCK + BIRIM + STATİK | bayat sürüm reddedilir, yeni kayıt ezilmez | **DOĞRULANMADI** — S15 kilitlenmesi nedeniyle bu bölüme hiç ulaşılamıyor; tarihsel kayıt: PASS (D1–D4) + **BILINEN ACIK** (D5) |
 
 ---
 
@@ -94,6 +111,21 @@ npm run test:parite          # test/rolparite_test.js     (BIRIM+MOCK+STATİK)
 npm run test:sema            # test/sema_rls_test.js      (STATİK)
 node test/p7_senaryo_test.js # S4/S6/S15/S16 + kapsam matrisi (BIRIM+MOCK+STATİK)
 ```
+
+> **UYARI (2026-11-25):** S15 kilitlenmesi giderilene kadar yukarıdaki son
+> komutu **zaman aşımı altında** çalıştırın; aksi hâlde terminal süresiz asılı
+> kalır ve CPU tek çekirdekte %100'de durur. Örnekler:
+>
+> ```powershell
+> # PowerShell (45 sn sonra zorla bitir)
+> $p = Start-Process node -ArgumentList 'test/p7_senaryo_test.js' -PassThru -NoNewWindow
+> Start-Sleep -Seconds 45; if (-not $p.HasExited) { $p.Kill() }
+> ```
+>
+> ```bash
+> # Git Bash / WSL / CI
+> timeout 60 node test/p7_senaryo_test.js; echo "cikis=$?"
+> ```
 
 Gerçek PostgreSQL doğrulaması YALNIZ ayrı test projesinde, `test/GERCEK-PG-TEST-PLANI.md`
 adımlarıyla elle yapılır. Bu dalda çalıştırılabilir bir PG betiği YOKTUR
@@ -130,6 +162,13 @@ P7 kapsamında `package.json` değiştirilmedi. Onay verilirse tek satır:
 ```
 
 ve `test` zincirinin sonuna ` && node test/p7_senaryo_test.js` eklenir.
+
+> **ÖN KOŞUL (2026-11-25) — EKLEMEYİN.** S15 kilitlenmesi (§4) giderilmeden bu
+> satır ana zincire **eklenmemelidir**. Kilitlenme mikro görev açlığı olduğu
+> için `npm test` hiç bitmez; GitHub Actions işi varsayılan zaman aşımına
+> (360 dk) kadar boş yere koşar ve `Testler ve sürüm damgası` adımı kırmızıya
+> döner. Sıra: önce `bulut.js` döngüsü kapatılır, sonra betik zaman aşımı
+> altında yeşil olduğu **kanıtlanır**, ancak ondan sonra zincire eklenir.
 
 ---
 

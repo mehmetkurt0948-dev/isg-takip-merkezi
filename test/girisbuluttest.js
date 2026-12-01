@@ -46,15 +46,19 @@ const BULUT_HESAP = {
   sifre: '2468', rol: 'yetkili', gorev: 'İSG uzmanı', isyerleri: [], aktif: true, sonGiris: ''
 };
 
-function yanitla(govde, durumKodu) {
+function yanitla(govde, durumKodu, basliklar) {
   return {
     ok: (durumKodu || 200) < 400,
     status: durumKodu || 200,
+    headers: { get: (ad) => (basliklar && basliklar[String(ad).toLowerCase()]) || null },
     text: () => Promise.resolve(JSON.stringify(govde))
   };
 }
 /* Sahte PostgREST: tek satırlı isg_veri tablosu + damga yoklaması + koşullu PATCH.
-   Gönderilen gövdeler `durum.gonderiler` içinde saklanır (B3 testi inceler). */
+   Gönderilen gövdeler `durum.gonderiler` içinde saklanır (B3 testi inceler).
+   P0-2: sayım isteği (`limit=1`) `content-range` başlığıyla yanıtlanır; başlık
+   olmadan bulut "boş" kabul edilmez. Yazma yanıtları gerçek uç gibi satırı
+   (return=representation) döndürür. */
 function sahteFetch(durum, sayac, url, secenekler) {
   const ayrica = new URL(url);
   const yontem = (secenekler && secenekler.method) || 'GET';
@@ -66,6 +70,12 @@ function sahteFetch(durum, sayac, url, secenekler) {
       sayac.damga += 1;
       return yanitla(durum.satir ? [{ guncelleme: durum.satir.guncelleme }] : []);
     }
+    if (sorgu.get('limit') === '1') {
+      /* Boşluk kanıtı: gövde yerine sayım başlığı. */
+      sayac.sayim = (sayac.sayim || 0) + 1;
+      return yanitla(durum.satir ? [{ oda: durum.satir.oda || 'test-oda' }] : [],
+        undefined, { 'content-range': durum.satir ? '0-0/1' : '*/0' });
+    }
     sayac.govde += 1;
     return yanitla(durum.satir
       ? [{ veri: durum.satir.veri, guncelleme: durum.satir.guncelleme }] : []);
@@ -75,7 +85,7 @@ function sahteFetch(durum, sayac, url, secenekler) {
     const satir = govde[0];
     durum.gonderiler.push(satir.veri);
     durum.satir = { oda: satir.oda, veri: satir.veri, guncelleme: satir.guncelleme };
-    return yanitla(null, 201);
+    return yanitla([{ oda: satir.oda, veri: satir.veri, guncelleme: satir.guncelleme }], 201);
   }
   if (yontem === 'PATCH') {
     sayac.patch += 1;
@@ -84,7 +94,7 @@ function sahteFetch(durum, sayac, url, secenekler) {
     if (!durum.satir || durum.satir.guncelleme !== beklenen) { return yanitla([]); }
     durum.satir.veri = govde.veri;
     durum.satir.guncelleme = govde.guncelleme;
-    return yanitla([{ guncelleme: govde.guncelleme }]);
+    return yanitla([{ oda: durum.satir.oda, veri: govde.veri, guncelleme: govde.guncelleme }]);
   }
   return yanitla({ message: 'desteklenmeyen yontem' }, 405);
 }
@@ -282,6 +292,9 @@ function govdedeParolaVar(durum) {
   f.coz();
   await uygulamayiBekle(f.pencere, f.ISG);
   await bekle(150);
+  /* H.8-B (R-1): oturumsuz buluta yazma kapalıdır. Bu senaryo gönderilen
+     gövdeyi ölçtüğü için açık bir yönetici oturumu kurar. */
+  f.ISG.yetki.oturumAc(f.ISG.depo.al().kullanicilar[0]);
   const fYon = f.ISG.depo.al().kullanicilar[0];
   fYon.sifre = 'gizli-parola-3';
   fYon.ilkKurulum = false;
@@ -292,8 +305,14 @@ function govdedeParolaVar(durum) {
     url: 'https://ornek.supabase.co', anahtar: 'anon-test', oda: 'test-oda',
     otomatik: false, aralik: 30
   });
+  /* P0-2: damgası bilinmeyen cihaz ancak boşluk kanıtı + açık onayla yazar.
+     Onay verilmezse gövde hiç oluşmaz (aşağıdaki B3 kontrolleri bunu görürdü). */
+  ok(f.ISG.bulut.ilkYuklemeOnayi() === true, 'P0-2: ilk yükleme onayı verildi');
   await f.ISG.bulut.gonder(true);
   await bekle(200);
+  ok(f.sayac.sayim >= 1, 'P0-2: boşluk kanıtı sayım başlığıyla alındı (sayım: ' + f.sayac.sayim + ')');
+  ok(f.ISG.bulut.cekimDurumu().cekim !== 'bos_dogrulanamadi',
+    'P0-2: sayım başlığı okunabildi (' + f.ISG.bulut.cekimDurumu().cekim + ')');
   ok(f.durum.gonderiler.length >= 1, 'gönderim yapıldı (gövde sayısı: ' + f.durum.gonderiler.length + ')');
   const sonGovde = f.durum.gonderiler[f.durum.gonderiler.length - 1] || {};
   ok(!govdedeParolaVar(f.durum), 'B3: buluta gönderilen gövdede düz metin parola YOK');

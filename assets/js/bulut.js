@@ -56,8 +56,41 @@
     yerelBekleyen: false,
     degisiklikNo: 0,
     sonCekme: '',
-    sonGonderme: ''
+    sonGonderme: '',
+    /* P0-2: son çekme turunun SONUCU ('' | 'veri_var' | 'bulut_bos' |
+       'bos_dogrulanamadi' | 'onay_bekliyor' | 'onay_verilmedi' | 'ilk_yukleme' |
+       'yazma_basarili' | 'yazma_belirsiz' | 'yetki_yok' | 'bozuk_yanit' |
+       'bozuk_kayit'). `cekimMesaj` kullanıcıya gösterilecek açıklamadır.
+       Bu alanlar bilinçli olarak localStorage'a YAZILMAZ: yeniden açılışta
+       eski bir "doğrulanamadı" uyarısı taze veri gibi görünmemelidir. */
+    cekim: '',
+    cekimMesaj: ''
   };
+
+  /* ---------- İlk yükleme onayı (P0-2) ----------
+     Onay yalnızca kullanıcının AÇIK eylemiyle (bağlan formu / onay diyaloğu)
+     verilir; oda ve yerel veri imzasına bağlanır. Veri değişirse ya da onay
+     eskiyse geçersizdir: sonradan yüklenen veri kullanıcının gördüğü veri
+     olmayabilir. */
+  var ILK_YUKLEME_ONAY_MS = 10 * 60 * 1000;
+  var ILK_YUKLEME_DIYALOG_ID = 'bulutIlkYuklemeDiyalog';
+  var ilkOnay = null;
+  var bekleyenOnay = null;
+  /* "Boşluk kanıtı" bu oturumda çelişti (sayım>0 ama gövde boş: RLS gizliyor).
+     Tekrar tekrar kanıt istemek sonsuz istek döngüsü üretirdi. */
+  var kanitBasarisiz = false;
+
+  /* F-3 KARARI: "bulut boş doğrulandı" kalıcı bir bayrak (eski
+     `durum.boslukDogrulandi`) KALDIRILDI; yerine yalnızca yukarıdaki geçici
+     `kanitBasarisiz` oturum işareti vardır.
+
+     Gerekçe: sayım da RLS'ten geçtiği için "yıldız/0" yanıtı odanın gerçekten boş
+     olduğunu kanıtlamaz (gizli satır olabilir). Kalıcı bir "boş" bayrağı,
+     sonradan başka bir cihazın yazdığı satırı görünmez kılıp damgasız yazmaya
+     izin vererek yanlış ezme riski üretirdi; ayrıca hiçbir kod yolu bu bayrağı
+     OKUMUYORDU (yalnızca yazılıyordu). Bu yüzden doğrulama her akışta taze
+     kanıt + tek kullanımlık onayla yeniden yapılır; yarışı birincil anahtar +
+     INSERT politikası (409) ve yetki denetimi (403) durdurur. */
 
   var aboneler = [];
   var uygulaniyor = false;
@@ -124,43 +157,156 @@
     return !!(durum.ayar && durum.ayar.url && durum.ayar.anahtar && durum.ayar.oda);
   }
 
-  /* ---------- Yazma yetkisi (U-15) -------------------------------------
+  /* ---------- Yazma yetkisi (U-15 / H.8-B) -----------------------------
      Salt okunur roller (Görüntüleyici, OSGB Müdürü) yerel kayıt yapabilir
      ama ORTAK KAYDA YAZAMAZ: sunucu tarafında RLS bu yazmaları reddeder
      (isg_uye_yazar → yalnız yönetici/sistem yöneticisi/yetkili). İstemci bunu
      ÖNCEDEN bilir; yasak PATCH/POST/DELETE isteği hiç oluşturulmaz ve art
      arda 403 döngüsü doğmaz. OKUMA (SELECT) etkilenmez: görüntüleme sürer.
 
+     R-1: OTURUM YOKSA DA YAZILMAZ. Giriş ekranında, oturum kapatıldıktan
+     sonra ya da oturum süresi dolduğunda ortak kayda yazan hiçbir istek
+     oluşmaz; okuma/yoklama sürer, yerel kayıt cihazda kalır. Böylece
+     tarayıcıda imzalı oturum olmadan buluta veri iten bir yol kalmaz.
+
      Sunucu yine de 401/403 döndürürse (ör. üyelik yazma yetkisi kaldırıldı)
      durum `sunucuReddi` içinde hatırlanır ve AYNI oturumda yeniden yazma
-     denenmez. Oturum kimliği/rolü değişince (başka kullanıcı girişi) kayıt
-     sıfırlanır; başarılı bir yazma da kaydı temizler. */
+     denenmez. 401 (kimlik doğrulanamadı) ile 403 (yetki yok) AYRI mesajlanır:
+     biri "yeniden giriş yapın", diğeri "bu hesap yazamaz" demektir.
+
+     Kayıt KAPSAMLIDIR: kimlik + rol + sunucu adresi + oda. Aynı kullanıcı
+     başka bir odaya/adrese geçtiğinde eski red yeni bağlama taşınmaz; aksi
+     hâlde bir odadaki 403 yüzünden sağlıklı bir oda da salt okunur görünürdü.
+     Oturum kimliği/rolü değişince (başka kullanıcı girişi) kayıt sıfırlanır;
+     başarılı bir yazma da kaydı temizler. */
   var sunucuReddi = { etkin: false, kimlik: '', mesaj: '', kod: 0 };
 
-  function oturumKimligi() {
+  function oturumAl() {
     var Y = ISG.yetki;
-    if (!Y || typeof Y.oturum !== 'function') { return ''; }
-    var o = null;
-    try { o = Y.oturum(); } catch (hata) { return ''; }
+    if (!Y || typeof Y.oturum !== 'function') { return null; }
+    try { return Y.oturum() || null; } catch (hata) { return null; }
+  }
+
+  /* Yazma izninin bağlı olduğu bağlam: kim yazıyor (ve hangi girişle), hangi
+     sunucuya, hangi odaya. Sunucu reddi bu anahtarla eşleştirilir. Giriş
+     damgası anahtarda olduğundan YENİDEN GİRİŞ yeni bir bağlam sayılır:
+     yetkisi sonradan verilen kullanıcı, sayfayı yenilemek zorunda kalmadan
+     yazabilir. */
+  function yazmaKapsami(oturum, ayar) {
+    var o = oturum || null;
     if (!o) { return ''; }
-    return String(o.kullaniciId || '') + '|' + String(o.rol || '');
+    var a = ayar || durum.ayar || {};
+    return String(o.kullaniciId || '') + '|' + String(o.rol || '') + '|' +
+      String(o.giris || '') + '|' + temizUrl(a.url) + '|' + temizOda(a.oda);
+  }
+
+  function oturumKimligi() { return yazmaKapsami(oturumAl(), durum.ayar); }
+
+  /* 401 ile 403 ayrı anlatılır: ilki oturumun doğrulanamadığını (yeniden
+     giriş), ikincisi hesabın yazma yetkisi olmadığını söyler. */
+  function sunucuReddiMesaji(kod) {
+    if (Number(kod) === 401) {
+      return 'Sunucu oturumu doğrulayamadı (HTTP 401). Yeniden giriş yapın; ' +
+        'değişiklikler yalnızca bu cihazda tutuluyor.';
+    }
+    return 'Sunucu bu hesabın ortak kayda yazmasına izin vermiyor (HTTP ' + kod + '). ' +
+      'Değişiklikler yalnızca bu cihazda tutuluyor.';
+  }
+
+  /* H.8-C: KULLANICIYA GİDEN HATA METNİ TEK KAPIDAN geçer.
+     Sunucudan gelen `message`, `hint`, `details` ve `code` alanları hiçbir
+     koşulda buradan geçmez: bu alanlar API anahtarı, JWT, Bearer token,
+     Supabase URL sorgu parametresi, kişisel veri ya da tablo/kolon ve RLS
+     politika ayrıntısı taşıyabilir. HTML kaçışı bunları GİZLEMEZ; regex ile
+     maskelemek de yeterli değildir (yeni alan adları sızar). Bu yüzden ham
+     açıklama HİÇ gösterilmez. Programatik teşhis için yalnız hata sınıfı
+     (`tur`) ve HTTP kodu (`durum`) korunur; metin sabittir:
+       401 -> yeniden giriş, 403 -> yazma yetkisi yok (AYRI metinler),
+       diğer HTTP -> genel ret metni, ağ -> bağlantı, zaman aşımı -> süre.
+
+     H.8-C1 FAIL-CLOSED: `tur` alanı olmayan ya da TANINMAYAN hata
+     nesnelerinde de ham `message` gösterilmez. Bu tür hatalar (ör. bir
+     çalışma zamanı/depo hatası, farklı bir istemci sürümünün fırlattığı
+     nesne) sunucu metni taşıyabilir; "yerel koddan gelmiştir" varsayımı
+     güvenlik kararı olamaz. Tek istisna açıkça işaretlenmiş yerel
+     hatalardır: `yerelHata()` ile üretilen `tur='yerel'` nesneleri ve
+     yalnızca YEREL_MESAJLAR listesindeki sabit metinler gösterilir. */
+  var YEREL_MESAJLAR = [
+    'Bulut kaydı tanınmadı (işyerleri/personel dizileri yok).',
+    'Bulutta eszamanli degisiklik var; tekrar deneyin.',
+    'Önce bulut ayarlarını girin.',
+    'Eşitleme sürüyor; birkaç saniye sonra yeniden deneyin.'
+  ];
+
+  /* Yerel (sunucudan GELMEYEN) sabit metinli hata. Metin bu dosyadaki bir
+     sabittir; `tur='yerel'` işareti olmadan hiçbir hata metni gösterilmez. */
+  function yerelHata(mesaj) {
+    var hata = new Error(mesaj);
+    hata.tur = 'yerel';
+    return hata;
+  }
+
+  function guvenliHataMesaji(hata) {
+    if (!hata) { return 'Bulut bağlantısı kurulamadı.'; }
+    var nesne = typeof hata === 'object';
+    var tur = nesne ? String(hata.tur || '') : '';
+    if (tur === 'http') {
+      var kod = Number(hata.durum || hata.kod || 0);
+      if (kod === 401 || kod === 403) { return sunucuReddiMesaji(kod); }
+      return 'Bulut isteği reddedildi (HTTP ' + (kod || '?') + '); hiçbir veri yazılmadı.';
+    }
+    if (tur === 'zaman_asimi') {
+      return 'Bulut isteği zaman aşımına uğradı.';
+    }
+    if (tur === 'ag') {
+      return 'Bulut sunucusuna ulaşılamadı. İnternet bağlantısını denetleyin.';
+    }
+    if (tur === 'destek_yok') {
+      return 'Tarayıcı bulut bağlantısını desteklemiyor.';
+    }
+    if (tur === 'yerel') {
+      var yerel = String(hata.message || '');
+      for (var i = 0; i < YEREL_MESAJLAR.length; i += 1) {
+        if (yerel === YEREL_MESAJLAR[i]) { return yerel; }
+      }
+      /* `tur='yerel'` olsa bile tanınmayan metin gösterilmez. */
+      return 'Bulut isteğinde beklenmeyen bir hata oluştu; hiçbir veri yazılmadı.';
+    }
+    /* Tanınmayan / eksik `tur`: ham `message` ASLA gösterilmez. Programatik
+       bilgi korunur: sayısal HTTP kodu varsa sınıflandırma metne yansır. */
+    var bilinmeyenKod = nesne ? Number(hata.durum || hata.kod || 0) : 0;
+    if (bilinmeyenKod === 401 || bilinmeyenKod === 403) {
+      return sunucuReddiMesaji(bilinmeyenKod);
+    }
+    if (bilinmeyenKod) {
+      return 'Bulut isteği reddedildi (HTTP ' + bilinmeyenKod + '); hiçbir veri yazılmadı.';
+    }
+    return 'Bulut isteğinde beklenmeyen bir hata oluştu; hiçbir veri yazılmadı.';
   }
 
   /* { izinli, kod, rol, mesaj } döner.
-     kod: '' (yazabilir) | 'salt-okunur' (rol gereği) | 'sunucu-reddi' (403/401) */
+     kod: '' (yazabilir) | 'oturum-yok' | 'salt-okunur' (rol gereği) |
+          'sunucu-reddi' (401/403) */
   function yazmaDurumu() {
     var Y = ISG.yetki;
-    var o = null;
-    if (Y && typeof Y.oturum === 'function') {
-      try { o = Y.oturum(); } catch (hata) { o = null; }
-    }
-    /* Oturum değiştiyse eski 403 kaydı bu oturuma taşınmaz. */
-    var kimlik = o ? (String(o.kullaniciId || '') + '|' + String(o.rol || '')) : '';
-    if (sunucuReddi.etkin && sunucuReddi.kimlik !== kimlik) {
+    var o = oturumAl();
+    /* Oturum/kapsam değiştiyse eski 401/403 kaydı bu bağlama taşınmaz. */
+    if (sunucuReddi.etkin && sunucuReddi.kimlik !== yazmaKapsami(o, durum.ayar)) {
       sunucuReddi = { etkin: false, kimlik: '', mesaj: '', kod: 0 };
     }
 
-    if (o && Y && typeof Y.rolTanimi === 'function') {
+    /* R-1: imzalı oturum yoksa ortak kayda yazılmaz (okuma etkilenmez). */
+    if (!o) {
+      return {
+        izinli: false,
+        kod: 'oturum-yok',
+        rol: '',
+        mesaj: 'Buluta yazmak için oturum açın: oturum yokken değişiklikler yalnızca ' +
+          'bu cihazda tutulur, ortak kayda yazılmaz.'
+      };
+    }
+
+    if (Y && typeof Y.rolTanimi === 'function') {
       var tanim = Y.rolTanimi(o.rol);
       if (tanim && tanim.saltOkunur) {
         return {
@@ -178,6 +324,35 @@
     }
 
     return { izinli: true, kod: '', rol: '', mesaj: '' };
+  }
+
+  /* F-2: YAZMA ÖN DENETİMİ — tek kapı.
+     Oturum yokken, salt okunur rolde ya da sunucu 401/403 döndürdükten sonra
+     hiçbir yazma isteği OLUŞTURULMAZ ve ilk yükleme onayı da SORULMAZ:
+     kullanıcıya yapılamayacak bir işlem onaylatılmaz. Yerel veri korunur
+     (silinmez): `yerelBekleyen` işaretlenir, `cekim` durumu "yetki_yok" olur.
+     Dönüş: true = yazma engellendi.
+
+     Neden `gonder()` denetimi yetmiyor? `onayCevapla()` onay diyaloğundan
+     sonra `ilkYuklemeYap()`ı DOĞRUDAN çağırır; kullanıcı diyaloğu görürken
+     oturum kapanmış ya da salt okunur hâle gelmiş olabilir. Aynı kapı
+     `ilkYuklemeYap()` ve `ilkYaz()` içinde de çağrılır, böylece POST'a giden
+     bütün yollar kapalıdır. */
+  function yazmaEngeli() {
+    var yetki = yazmaDurumu();
+    if (yetki.izinli) { return false; }
+    /* R-1: oturum yokluğu GEÇİCİDİR (kullanıcı birazdan giriş yapabilir).
+       Bekleyen değişiklik işareti bu yüzden SİLİNMEZ; silinseydi girişten
+       sonra yerel değişiklik sessizce buluta hiç gönderilmezdi. Rol/401/403
+       engeli ise oturum boyunca kalıcıdır: orada `kirli` temizlenir ki her
+       yoklama turu aynı isteği yeniden denemesin. */
+    if (yetki.kod !== 'oturum-yok') { durum.kirli = false; }
+    durum.yerelBekleyen = true;
+    kaydetDurum();
+    cekimAyarla('yetki_yok', yetki.mesaj ||
+      'Bu hesap ortak kayda yazamaz; değişiklikler yalnızca bu cihazda tutuluyor.');
+    asama('hazir');
+    return true;
   }
 
   /* ---------- Siteye gömülü kimlik (bulut-kimlik.js) ---------- */
@@ -253,10 +428,24 @@
       return { asama: 'senkron', metin: 'Bulut eşitleniyor…', ayrinti: ayar.oda, hata: false };
     }
 
-    /* U-15: salt okunur oturumda bulut YALNIZ okunur. Arayüz bunu açıkça
+    /* U-15 / R-1: yazma kapalıyken bulut YALNIZ okunur. Arayüz bunu açıkça
        yazar; "kaydedildi" izlenimi vermez, yerel kaydın cihazda kaldığını
-       söyler. */
+       söyler. Oturum yokluğu ayrı etiketlenir: kullanıcı giriş yapması
+       gerektiğini görebilsin. */
     var yetki = yazmaDurumu();
+    if (yetki.kod === 'oturum-yok') {
+      return {
+        asama: 'hazir',
+        metin: 'Bulut salt okunur · oturum yok',
+        ayrinti: 'Oda: ' + ayar.oda +
+          ' · oturum açılmadan ortak kayda yazılmaz' +
+          (durum.yerelBekleyen ? ' · gönderilmeyi bekleyen değişiklik var' : ''),
+        hata: false,
+        yazmaKapali: true,
+        yazmaKodu: yetki.kod,
+        kimlikten: !!durum.kimlikten
+      };
+    }
     if (!yetki.izinli) {
       return {
         asama: 'hazir',
@@ -274,6 +463,40 @@
       };
     }
 
+    /* P0-2: "Bulut kayıt açık" demek "veri güncel" demek değildir. İlk yükleme
+       onayı bekleniyorsa arayüz bunu açıkça yazar: kullanıcı yüklemenin
+       YAPILMADIĞINI görür, "kaydedildi" izlenimi doğmaz. */
+    if (durum.cekim === 'onay_bekliyor' || durum.cekim === 'onay_verilmedi') {
+      return {
+        asama: 'hazir',
+        metin: 'Bulut boş · ilk yükleme onayı bekliyor',
+        ayrinti: 'Oda: ' + ayar.oda +
+          (durum.kimlikten ? ' · site varsayılanı' : '') + ' · ' +
+          (durum.cekimMesaj || 'Bu cihazdaki veriler buluta yüklenmedi.'),
+        hata: false,
+        ilkYuklemeBekliyor: true,
+        cekim: durum.cekim,
+        kimlikten: !!durum.kimlikten
+      };
+    }
+
+    /* Bulutun durumu doğrulanamadı: hiçbir yazma yapılmadı, yerel veri duruyor.
+       Bu, "bağlantı hatası" değildir; sunucu yanıt verdi ama okunamadı/kanıt yok. */
+    if (durum.cekim === 'bos_dogrulanamadi' || durum.cekim === 'yetki_yok' ||
+        durum.cekim === 'bozuk_yanit' || durum.cekim === 'bozuk_kayit' ||
+        durum.cekim === 'yazma_belirsiz') {
+      return {
+        asama: 'hazir',
+        metin: 'Bulut durumu doğrulanamadı · yerel kayıt',
+        ayrinti: 'Oda: ' + ayar.oda +
+          (durum.kimlikten ? ' · site varsayılanı' : '') + ' · ' +
+          (durum.cekimMesaj || 'Bulut durumu doğrulanamadı; hiçbir veri yazılmadı.'),
+        hata: false,
+        cekim: durum.cekim,
+        kimlikten: !!durum.kimlikten
+      };
+    }
+
     var saat = zamanMetni(durum.sonGonderme || durum.sonCekme);
     return {
       asama: 'hazir',
@@ -282,6 +505,7 @@
         (durum.kimlikten ? ' · site varsayılanı' : '') +
         (durum.kirli || durum.yerelBekleyen ? ' · bekleyen değişiklik var' : ''),
       hata: false,
+      cekim: durum.cekim,
       kimlikten: !!durum.kimlikten
     };
   }
@@ -308,12 +532,42 @@
     return Math.min(MAKS_ATLAMA, Math.pow(2, Math.min(ardicHata, 8)) - 1);
   }
 
+  /* P0-2: çekme/yazma sonucu sınıflandırılmışsa korunur; geçici hata
+     etiketleri (boş doğrulanamadı, onay bekliyor, bozuk yanıt...) yeni
+     sağlıklı turda temizlenir. */
+  var GECICI_CEKIM = {
+    bulut_bos: true, bos_dogrulanamadi: true, onay_bekliyor: true,
+    onay_verilmedi: true, bozuk_yanit: true, bozuk_kayit: true,
+    ag_hatasi: true, zaman_asimi: true, http_hatasi: true, destek_yok: true
+  };
+
   function hataDurumu(hata, sessiz) {
     durum.asama = 'hata';
+    /* P0-2: hata türü kaydedilir. Hiçbir hata "bulut boş" anlamına gelmez;
+       yazma sonucu belirsizse (yazma_belirsiz) o etiket korunur. */
+    if (durum.cekim !== 'yazma_belirsiz') {
+      if (yetkiHatasiMi(hata)) {
+        durum.cekim = 'yetki_yok';
+        durum.cekimMesaj = 'Sunucu bu hesabın ortak kaydı okumasına/yazmasına izin vermiyor (HTTP ' +
+          hata.durum + '); hiçbir veri yazılmadı.';
+      } else if (hata && hata.tur === 'zaman_asimi') {
+        durum.cekim = 'zaman_asimi';
+        durum.cekimMesaj = 'Bulut isteği zaman aşımına uğradı; hiçbir veri yazılmadı.';
+      } else if (hata && hata.tur === 'ag') {
+        durum.cekim = 'ag_hatasi';
+        durum.cekimMesaj = 'Bulut sunucusuna ulaşılamadı; hiçbir veri yazılmadı.';
+      } else if (hata && hata.tur === 'destek_yok') {
+        durum.cekim = 'destek_yok';
+        durum.cekimMesaj = 'Tarayıcı bulut bağlantısını desteklemiyor; hiçbir veri yazılmadı.';
+      } else if (hata && hata.tur === 'http') {
+        durum.cekim = 'http_hatasi';
+        durum.cekimMesaj = 'Bulut isteği reddedildi (HTTP ' + hata.durum + '); hiçbir veri yazılmadı.';
+      }
+    }
     ardicHata = Math.min(8, ardicHata + 1);
     atlananTick = 0;
     ATLAMA_HEDEFI = atlamaHedefi();
-    durum.hata = (hata && hata.message) || 'Bulut bağlantısı kurulamadı.';
+    durum.hata = guvenliHataMesaji(hata);
     bildir();
     if (!sessiz && ISG.bicim && typeof ISG.bicim.bildir === 'function') {
       ISG.bicim.bildir(durum.hata, 'hata');
@@ -328,10 +582,20 @@
 
   /* ---------- HTTP ---------- */
 
+  /* Tek bir HTTP turu. SÖZLEŞME (P0-2):
+     - Başarılı yanıt (2xx): { tamam:true, kod, govde, metin, bos, basliklar, sayi() }
+       `govde`, metin JSON değilse null olur; bu bir HATA DEĞİLDİR. Böylece
+       çağıran "okundu ama geçersiz" ile "boş" arasında ayrım yapabilir.
+     - HTTP hatası: Error, .tur='http', .durum/.kod = HTTP kodu.
+     - Ağ hatası: Error, .tur='ag'. Zaman aşımı: Error, .tur='zaman_asimi'.
+     Hiçbir durumda boş/bozuk gövde sessizce "başarılı" sayılmaz: doğrulama
+     çağıranın işidir ve yanlış tarafa yazma yapılmaz. */
   function istek(yol, secenekler) {
     var secenek = secenekler || {};
     if (typeof global.fetch !== 'function') {
-      return Promise.reject(new Error('Tarayıcı bulut bağlantısını desteklemiyor.'));
+      var destek = new Error('Tarayıcı bulut bağlantısını desteklemiyor.');
+      destek.tur = 'destek_yok';
+      return Promise.reject(destek);
     }
 
     var basliklar = {
@@ -364,27 +628,103 @@
     return global.fetch(durum.ayar.url + '/rest/v1/' + TABLO + (yol || ''), istekSecenek).then(function (yanit) {
       global.clearTimeout(zamanlayici);
       return yanit.text().then(function (metin) {
-        var govde = null;
-        try { govde = metin ? JSON.parse(metin) : null; } catch (hata) { govde = null; }
-        if (yanit.ok) { return govde; }
-        var mesaj = 'Bulut isteği reddedildi (' + yanit.status + ').';
-        if (govde && (govde.message || govde.hint)) {
-          mesaj += ' ' + (govde.message || govde.hint);
+        var ham = typeof metin === 'string' ? metin : '';
+        var cozulen = null;
+        if (ham.trim()) {
+          try { cozulen = JSON.parse(ham); } catch (hata) { cozulen = null; }
         }
-        var ret = new Error(mesaj);
-        /* HTTP kodu çağırana taşınır: yazma reddi (401/403) ayrı ele alınır,
-           ağ hatası gibi sonsuz yeniden denenmez (U-15). */
-        ret.durum = yanit.status;
-        ret.kod = yanit.status;
-        throw ret;
+        if (!yanit.ok) {
+          /* H.8-C: sunucunun `message`/`hint`/`details`/`code` alanları
+             BURADA HİÇ OKUNMAZ. Bu alanlar API anahtarı, JWT, Bearer token,
+             Supabase URL sorgu parametresi, kişisel veri ya da tablo/kolon ve
+             RLS politika ayrıntısı taşıyabilir; `Error.message` üzerinden
+             kullanıcıya (bildirim, durum ayrıntısı) sızarlar. Kullanıcıya
+             giden metin sabittir; yalnız sınıf (`tur`) ve HTTP kodu (`durum`,
+             `kod`) programatik teşhis için korunur. Gövde yine çözülür ki
+             2xx yolu (`govde`) değişmesin. */
+          var ret = new Error('Bulut isteği reddedildi (HTTP ' + yanit.status + ').');
+          /* HTTP kodu çağırana taşınır: yazma reddi (401/403) ayrı ele alınır,
+             ağ hatası gibi sonsuz yeniden denenmez (U-15). */
+          ret.tur = 'http';
+          ret.durum = yanit.status;
+          ret.kod = yanit.status;
+          throw ret;
+        }
+        var baslikNesnesi = yanit.headers || null;
+        return {
+          tamam: true,
+          kod: yanit.status || 200,
+          govde: cozulen,
+          metin: ham,
+          bos: ham.trim() === '',
+          basliklar: baslikNesnesi,
+          sayi: function (ad) {
+            if (!baslikNesnesi || typeof baslikNesnesi.get !== 'function') { return ''; }
+            try { return String(baslikNesnesi.get(ad) || ''); } catch (hata) { return ''; }
+          }
+        };
+      }, function (hata) {
+        /* Yanıt geldi ama gövdesi okunamadı: içerik BİLİNMİYOR. */
+        var okunamadi = new Error('Bulut yanıtı okunamadı.');
+        okunamadi.tur = hata && hata.name === 'AbortError' ? 'zaman_asimi' : 'ag';
+        throw okunamadi;
       });
     }, function (hata) {
       global.clearTimeout(zamanlayici);
+      if (hata && hata.tur) { throw hata; }
       if (hata && hata.name === 'AbortError') {
-        throw new Error('Bulut isteği zaman aşımına uğradı.');
+        var asim = new Error('Bulut isteği zaman aşımına uğradı.');
+        asim.tur = 'zaman_asimi';
+        throw asim;
       }
-      throw new Error('Bulut sunucusuna ulaşılamadı. İnternet bağlantısını denetleyin.');
+      var ag = new Error('Bulut sunucusuna ulaşılamadı. İnternet bağlantısını denetleyin.');
+      ag.tur = 'ag';
+      throw ag;
     });
+  }
+
+  /* Yanıt gövdesinden kayıt dizisi: yalnızca gerçekten dizi ise döner.
+     2xx + dizi olmayan gövde (boş yanıt, HTML hata sayfası, {"message":...})
+     "bulut boş" DEĞİLDİR; çağıran bunu "okunamadı" saymalıdır. */
+  function govdeDizisi(sonuc) {
+    if (!sonuc || sonuc.tamam !== true) { return null; }
+    return Array.isArray(sonuc.govde) ? sonuc.govde : null;
+  }
+
+  /* PostgREST sayım başlığı: "0-0/1" → 1, yıldız/0 → 0, yıldız/yıldız → null.
+     DİKKAT (H.6-C/F-1): bu başlık RLS'ten ETKİLENİR. `count=exact` yalnızca
+     OTURUMUN GÖREBİLDİĞİ satırları sayar; yıldız/0 yanıtı "oda boş" demek
+     DEĞİLDİR, "bu hesap için görünür satır yok" demektir. Bu yüzden sayı
+     yalnızca ERKEN bir kontrol içindir; üyelik ya da yazma hakkı kanıtı
+     değildir. Gerçek koruma birincil anahtar (oda) + INSERT politikasıdır:
+     yarışı kaybeden yazma 409, yetkisiz yazma 403 alır ve hiçbir satır
+     ezilmez. 409/403 bu akışın PARÇASIDIR, beklenmeyen bir hata değildir. */
+  function sayiBasligi(sonuc) {
+    var ham = sonuc && typeof sonuc.sayi === 'function' ? sonuc.sayi('content-range') : '';
+    if (!ham) { return null; }
+    var parca = String(ham).split('/');
+    if (parca.length !== 2) { return null; }
+    var toplam = parca[1].trim();
+    if (!toplam || toplam === '*') { return null; }
+    var sayi = Number(toplam);
+    return isFinite(sayi) ? sayi : null;
+  }
+
+  function yetkiHatasiMi(hata) {
+    return !!(hata && hata.tur === 'http' && (hata.durum === 401 || hata.durum === 403));
+  }
+
+  /* Ağ/zaman aşımı: yazma sunucuda UYGULANMIŞ OLABİLİR (belirsiz durum). */
+  function agHatasiMi(hata) {
+    return !!(hata && (hata.tur === 'ag' || hata.tur === 'zaman_asimi'));
+  }
+
+  /* Çekme turunun sonucunu kaydeder ve arayüze yayınlar. */
+  function cekimAyarla(cekim, mesaj) {
+    durum.cekim = cekim || '';
+    durum.cekimMesaj = mesaj || '';
+    kaydetDurum();
+    bildir();
   }
 
   function satirYolu() {
@@ -396,6 +736,205 @@
      yanitla tur kapanir. */
   function damgaYolu() {
     return '?oda=eq.' + encodeURIComponent(durum.ayar.oda) + '&select=guncelleme';
+  }
+
+  /* ---------- Bulutun boş olduğunun ERKEN KONTROLÜ (P0-2, F-1) ----------
+     `200 + []` tek başına kanıt DEĞİLDİR: RLS satırı gizliyorsa PostgREST yine
+     boş dizi döner. Bu yüzden sayım başlığı (Prefer: count=exact) istenir.
+
+     AMA sayım da RLS'ten geçer (F-1): dönen toplam yalnızca OTURUMUN GÖREBİLDİĞİ
+     satırları sayar. Sonuç:
+       · yıldız/0 → "bu hesap için görünür satır yok" (oda boş olmayabilir),
+       · sayı>0  → kesin olarak "görünür satır var, yazma" DEĞİL,
+       · başlık okunamadı → hiç yazma (güvenli taraf).
+     Bu istek bir ERKEN KONTROLDÜR: üyelik ya da yazma hakkı KANITI değildir,
+     yalnızca damgasız yazmayı geciktirir. Nihai güvence sunucudadır: birincil
+     anahtar (oda) + INSERT politikası → yarışan yazma 409, yetkisiz yazma 403;
+     iki durumda da mevcut satır EZİLMEZ. İstemci 409'u çek-birleştir ile,
+     403'ü "salt okunur" durumuyla karşılar. */
+  function boslukKaniti() {
+    if (!hazirMi()) { return Promise.resolve(null); }
+    return istek('?oda=eq.' + encodeURIComponent(durum.ayar.oda) + '&select=oda&limit=1', {
+      prefer: 'count=exact'
+    }).then(function (sonuc) {
+      var satirlar = govdeDizisi(sonuc);
+      if (!satirlar) { return null; }
+      return { satirVar: satirlar.length > 0, toplam: sayiBasligi(sonuc) };
+    }).catch(function () { return null; });
+  }
+
+  /* Yerelde buluta gönderilecek kayıt var mı? Onay yalnızca gerektiğinde
+     sorulur; boş bir cihaz için kullanıcı rahatsız edilmez. */
+  function yerelVeriVarMi() {
+    var veri = null;
+    try {
+      veri = ISG.depo && typeof ISG.depo.al === 'function' ? ISG.depo.al() : null;
+    } catch (hata) { veri = null; }
+    if (!veri) { return false; }
+    for (var i = 0; i < GOVDE_ALANLARI.length; i += 1) {
+      var alan = GOVDE_ALANLARI[i];
+      if (Array.isArray(veri[alan]) && veri[alan].length > 0) { return true; }
+    }
+    return false;
+  }
+
+  /* Onayı bağlayan imza: gönderilecek gövdenin uzunluğu + zayıf sağlama.
+     Kriptografik değildir; amaç "onaydan sonra veri değişti mi" sorusunu
+     yakalamaktır (eski onay yeni veriye taşınmaz). */
+  function veriImzasi() {
+    var metin = '';
+    try { metin = JSON.stringify(gonderiGovdesi()); } catch (hata) { return ''; }
+    var ozet = 0;
+    for (var i = 0; i < metin.length; i += 1) {
+      ozet = (ozet * 31 + metin.charCodeAt(i)) % 2147483647;
+    }
+    return metin.length + ':' + ozet;
+  }
+
+  function onayVer(kaynak) {
+    ilkOnay = {
+      oda: durum.ayar ? durum.ayar.oda : '',
+      imza: veriImzasi(),
+      zaman: new Date().toISOString(),
+      kaynak: kaynak || 'kullanici'
+    };
+    return ilkOnay;
+  }
+
+  function onayTuket() { ilkOnay = null; }
+
+  function onayGecerliMi() {
+    if (!ilkOnay || !durum.ayar) { return false; }
+    if (ilkOnay.oda !== durum.ayar.oda) { onayTuket(); return false; }
+    var baslangic = new Date(ilkOnay.zaman).getTime();
+    var yas = Date.now() - baslangic;
+    if (!isFinite(yas) || yas < 0 || yas > ILK_YUKLEME_ONAY_MS) { onayTuket(); return false; }
+    if (ilkOnay.imza !== veriImzasi()) { onayTuket(); return false; }
+    return true;
+  }
+
+  /* ---------- İlk yükleme onay diyaloğu ----------
+     Sayfadaki mevcut `dialog.onay-diyalog` deseniyle aynı sınıflar kullanılır.
+     Varsayılan seçenek VAZGEÇ'tir: Enter/Esc veri yüklemez. */
+  function onayDiyaloguKaldir() {
+    var belge = global.document;
+    if (!belge || typeof belge.getElementById !== 'function') { return; }
+    var eski = belge.getElementById(ILK_YUKLEME_DIYALOG_ID);
+    if (eski && eski.parentNode) { eski.parentNode.removeChild(eski); }
+  }
+
+  function onayDiyaloguKapat(kutu) {
+    if (!kutu) { return; }
+    try {
+      if (typeof kutu.close === 'function') { kutu.close(); }
+      else if (typeof kutu.removeAttribute === 'function') { kutu.removeAttribute('open'); }
+    } catch (hata) { /* yok say */ }
+    try {
+      if (kutu.parentNode) { kutu.parentNode.removeChild(kutu); }
+    } catch (hata) { /* yok say */ }
+  }
+
+  function onayCevapla(kutu, cevap) {
+    if (!bekleyenOnay || bekleyenOnay.kutu !== kutu) { return; }
+    var kayit = bekleyenOnay;
+    bekleyenOnay = null;
+    onayDiyaloguKapat(kutu);
+    if (!cevap) {
+      onayTuket();
+      cekimAyarla('onay_verilmedi',
+        'İlk yükleme kullanıcı tarafından onaylanmadı; hiçbir veri buluta yazılmadı.');
+      asama('hazir');
+      kayit.coz(false);
+      return;
+    }
+    /* Onay ANLIK verilir: veri/oda sonradan değişirse geçersiz olur. */
+    onayVer('kullanici');
+    /* Onay beklerken istek kilidi tutuluyordu; bırakılır ve ilk yükleme
+       baştan (kanıt + onay denetimiyle) yürür. */
+    istekSuruyor = false;
+    kayit.coz(ilkYuklemeYap(kayit.sessiz));
+  }
+
+  function onayDiyaloguKur(sessiz) {
+    var belge = global.document;
+    if (!belge || typeof belge.createElement !== 'function' || !belge.body) { return null; }
+    onayDiyaloguKaldir();
+
+    var kutu = belge.createElement('dialog');
+    kutu.id = ILK_YUKLEME_DIYALOG_ID;
+    kutu.className = 'onay-diyalog ilk-yukleme-diyalog';
+
+    var baslik = belge.createElement('h2');
+    baslik.textContent = 'Bu cihazdaki veriler buluta yüklensin mi?';
+
+    var aciklama = belge.createElement('p');
+    aciklama.textContent = 'Ortak kayıt (oda: ' + ((durum.ayar && durum.ayar.oda) || '') +
+      ') boş görünüyor. Devam ederseniz BU CİHAZDAKİ kayıtlar, açık olan oturumun hesabıyla ' +
+      'ortak kayda yazılır. Onay bu cihazdaki veri kümesine bağlıdır ve yalnızca bir kez ' +
+      'kullanılır: veri değişirse yeniden sorulur. Vazgeçerseniz hiçbir veri yüklenmez; ' +
+      'çalışma yerel kayıtla sürer.';
+
+    var alt = belge.createElement('div');
+    alt.className = 'onay-dugme';
+
+    var vazgec = belge.createElement('button');
+    vazgec.type = 'button';
+    vazgec.textContent = 'Vazgeç';
+    vazgec.setAttribute('data-secim', 'vazgec');
+
+    var yukle = belge.createElement('button');
+    yukle.type = 'button';
+    yukle.textContent = 'Buluta yükle';
+    yukle.className = 'birincil';
+    yukle.setAttribute('data-secim', 'yukle');
+
+    vazgec.addEventListener('click', function () { onayCevapla(kutu, false); });
+    yukle.addEventListener('click', function () { onayCevapla(kutu, true); });
+    kutu.addEventListener('cancel', function (olay) {
+      if (olay && typeof olay.preventDefault === 'function') { olay.preventDefault(); }
+      onayCevapla(kutu, false);
+    });
+
+    alt.appendChild(vazgec);
+    alt.appendChild(yukle);
+    kutu.appendChild(baslik);
+    kutu.appendChild(aciklama);
+    kutu.appendChild(alt);
+    belge.body.appendChild(kutu);
+
+    var kayit = { kutu: kutu, sessiz: !!sessiz, coz: null, soz: null };
+    kayit.soz = new Promise(function (coz) { kayit.coz = coz; });
+    bekleyenOnay = kayit;
+
+    try {
+      if (typeof kutu.showModal === 'function') { kutu.showModal(); }
+      else { kutu.setAttribute('open', ''); }
+    } catch (hata) {
+      kutu.setAttribute('open', '');
+    }
+    /* Varsayılan odak "Vazgeç"te: yanlışlıkla Enter'a basmak veri yüklemez. */
+    try { vazgec.focus(); } catch (hata) { /* yok say */ }
+    return kutu;
+  }
+
+  /* Kullanıcıya onay sorar. sessiz (otomatik) turda diyalog AÇILMAZ: kullanıcı
+     istemeden açılan pencere ve arka planda yazma olmaz. */
+  function onaySor(sessiz) {
+    if (sessiz) {
+      cekimAyarla('onay_bekliyor',
+        'Bulut boş görünüyor; ilk yükleme için onay bekleniyor. Veriler yalnızca bu cihazda.');
+      asama('hazir');
+      return Promise.resolve(false);
+    }
+    if (bekleyenOnay) { return bekleyenOnay.soz; }
+    if (!onayDiyaloguKur(sessiz)) {
+      /* Arayüz yok (arka plan/otomasyon): onay alınamaz → yazma yok. */
+      cekimAyarla('onay_verilmedi',
+        'İlk yükleme için onay alınamadı (arayüz yok); hiçbir veri yazılmadı.');
+      asama('hazir');
+      return Promise.resolve(false);
+    }
+    return bekleyenOnay.soz;
   }
 
   /* Gönderimden hemen sonra bir kez çekme: başka bir cihazın eşzamanlı
@@ -426,7 +965,7 @@
      bildirimi gösterilmesini engeller. */
   function uygula(veri, uzakZaman, sessiz) {
     if (!veri || !Array.isArray(veri.isyerleri) || !Array.isArray(veri.personel)) {
-      throw new Error('Bulut kaydı tanınmadı (işyerleri/personel dizileri yok).');
+      throw yerelHata('Bulut kaydı tanınmadı (işyerleri/personel dizileri yok).');
     }
     uygulaniyor = true;
     try {
@@ -491,17 +1030,215 @@
     return kopya;
   }
 
+  /* ---------- İlk yükleme (P0-2) ----------
+     Damgası bilinmeyen yazma ÜÇ kapıdan geçmeden YAPILMAZ:
+       0) Yazma yetkisi olacak (F-2: `yazmaEngeli()`). Salt okunur rolde ya da
+          sunucu 401/403 döndürdükten sonra akış hiç başlamaz: ne onay
+          diyaloğu açılır ne POST üretilir; yerel veri cihazda korunur.
+       1) Bulutun boş olduğu sayımla (content-range) doğrulanmış olacak. Bu
+          sayım RLS'ten etkilenir (F-1): yalnız erken kontrol, kanıt değil.
+          200 + [] tek başına yeterli değildir; RLS satırı gizliyorsa da boş
+          dizi döner ve yazma başka cihazın kaydını ezer.
+       2) Kullanıcı açıkça onaylamış olacak; onay oda + veri imzasına bağlıdır
+          ve kullanıldığında tüketilir.
+     Kapılardan biri geçilmezse hiçbir istek gönderilmez. */
+  function ilkYuklemeYap(sessiz, deneme) {
+    if (!hazirMi()) { return Promise.resolve(false); }
+    if (istekSuruyor) { return Promise.resolve(false); }
+
+    /* F-2: onayCevapla() buraya DOĞRUDAN girer. Kullanıcı diyaloğu görürken
+       oturum salt okunur olduysa onay artık işe yaramaz: yazma engellenir,
+       yerel veri korunur ve hiçbir POST oluşmaz. */
+    if (yazmaEngeli()) { return Promise.resolve(false); }
+
+    /* Bu arada satır görüldüyse koşullu (CAS) yola dönülür. */
+    if (durum.sonUzakZaman) { return gonder(!sessiz, deneme); }
+
+    if (!yerelVeriVarMi()) {
+      cekimAyarla('bulut_bos', 'Ortak kayıt boş; bu cihazda da yüklenecek kayıt yok.');
+      asama('hazir');
+      return Promise.resolve(false);
+    }
+
+    /* Kanıt bu oturumda çeliştiyse (görünmeyen satır) tekrar tekrar sayım
+       istenmez. Kullanıcı açıkça onaylarsa POST yine denenir: benzersiz oda
+       sayesinde yanlış ezme yerine 409 alınır. */
+    if (kanitBasarisiz && !onayGecerliMi()) {
+      cekimAyarla('veri_var',
+        'Ortak kayıtta bu hesaba görünmeyen bir kayıt var; ilk yükleme yapılmadı, ' +
+        'hiçbir veri yazılmadı.');
+      asama('hazir');
+      return Promise.resolve(false);
+    }
+    if (kanitBasarisiz) { kanitBasarisiz = false; }
+
+    istekSuruyor = true;
+    asama('hazir');
+    return boslukKaniti().then(function (kanit) {
+      if (!kanit) {
+        istekSuruyor = false;
+        cekimAyarla('bos_dogrulanamadi',
+          'Bulutun boş olduğu doğrulanamadı (sayım alınamadı); hiçbir veri yazılmadı.');
+        asama('hazir');
+        return false;
+      }
+      if (kanit.satirVar || (kanit.toplam !== null && kanit.toplam > 0)) {
+        /* Satır var ama gövdede görünmüyor (yetki/RLS) ya da sayım > 0:
+           "boş" KANITLANMADI. Yazmak yerine çekme denenir; sonraki turlarda
+           aynı kanıt tekrar sorulmaz (sonsuz istek döngüsü olmaz). */
+        /* F-3: kalıcı "boş" bayrağı yok; yalnız bu oturumun çelişki işareti. */
+        kanitBasarisiz = true;
+        cekimAyarla('veri_var',
+          'Ortak kayıtta bu hesaba görünmeyen bir kayıt var; ilk yükleme yapılmadı, ' +
+          'hiçbir veri yazılmadı.');
+        istekSuruyor = false;
+        durum.sonUzakZaman = '';
+        asama('hazir');
+        return cek(sessiz).then(function () { return false; });
+      }
+      if (kanit.toplam === null) {
+        /* Sayım başlığı okunamadı: gövde boş görünse de "boş" kanıtlanmadı. */
+        istekSuruyor = false;
+        cekimAyarla('bos_dogrulanamadi',
+          'Bulutun boş olduğu doğrulanamadı (sayım başlığı okunamadı); hiçbir veri yazılmadı.');
+        asama('hazir');
+        return false;
+      }
+
+      /* F-3: doğrulama KALICI DEĞİL. Kanıt yalnız bu turun onayıyla birlikte
+         ilkYaz()'a taşınır; sonraki turlar kanıtı yeniden ister. Böylece
+         bayatlamış bir "bulut boş" bilgisi damgasız yazmaya izin vermez. */
+      if (onayGecerliMi()) { return ilkYaz(sessiz, deneme); }
+      return onaySor(sessiz).then(function (onaylandi) {
+        if (!onaylandi) {
+          istekSuruyor = false;
+          asama('hazir');
+          return false;
+        }
+        return ilkYaz(sessiz, deneme);
+      });
+    }).catch(function (hata) {
+      istekSuruyor = false;
+      cekimAyarla('bos_dogrulanamadi',
+        'Bulutun boş olduğu doğrulanamadı; hiçbir veri yazılmadı.');
+      hataDurumu(hata, sessiz);
+      return false;
+    });
+  }
+
+  /* Boşluğu doğrulanmış buluta ilk yazma: POST + return=representation.
+     `resolution=merge-duplicates` KULLANILMAZ; arada başka cihaz yazdıysa
+     benzersiz oda çakışması (409) alınır ve körlemesine ezme yapılmaz. */
+  function ilkYaz(sessiz, deneme) {
+    var zaman = new Date().toISOString();
+    var gonderilenSurum = durum.degisiklikNo;
+    /* F-2 SON KAPI: onay + kanıt tamamlanmış olsa da POST'tan hemen önce yetki
+       yeniden denetlenir (oturum bu arada değişmiş olabilir). Yazma yoksa
+       istek kilidi bırakılır, yerel veri korunur. */
+    if (yazmaEngeli()) { istekSuruyor = false; return Promise.resolve(false); }
+    return istek('', {
+      method: 'POST',
+      body: [{ oda: durum.ayar.oda, veri: gonderiGovdesi(), guncelleme: zaman }],
+      prefer: 'return=representation'
+    }).then(function (sonuc) {
+      var satirlar = govdeDizisi(sonuc);
+      istekSuruyor = false;
+      if (!satirlar) {
+        /* 2xx ama gövde okunamadı: yazma uygulanmış olabilir → BELİRSİZ. */
+        durum.kirli = true;
+        kaydetDurum();
+        cekimAyarla('yazma_belirsiz',
+          'İlk yüklemenin sonucu doğrulanamadı; değişiklikler korunuyor.');
+        asama('hazir');
+        return false;
+      }
+      if (satirlar.length === 0) {
+        /* Arada başka cihaz yazdı: çek – birleştir – (gerekirse) yeniden dene. */
+        durum.sonUzakZaman = '';
+        cakismaSayisi += 1;
+        var yeniDeneme = (deneme || 0) + 1;
+        if (yeniDeneme > CAKISMA_DENEME) {
+          durum.kirli = true;
+          kaydetDurum();
+          hataDurumu(yerelHata('Bulutta eszamanli degisiklik var; tekrar deneyin.'), sessiz);
+          return false;
+        }
+        return cek(true).then(function () {
+          return durum.kirli ? ilkYuklemeYap(sessiz, yeniDeneme) : true;
+        });
+      }
+
+      durum.sonGonderme = zaman;
+      durum.sonUzakZaman = zaman;
+      durum.yerelZaman = zaman;
+      durum.kirli = durum.degisiklikNo !== gonderilenSurum;
+      durum.yerelBekleyen = durum.kirli;
+      kanitBasarisiz = false;
+      onayTuket(); /* onay tek kullanımlıktır */
+      sunucuReddi = { etkin: false, kimlik: '', mesaj: '', kod: 0 };
+      cekimAyarla('ilk_yukleme', 'Bu cihazdaki veriler ortak kayda yüklendi.');
+      asama('hazir');
+      if (!sessiz) { bildirBasari('Veriler buluta kaydedildi.'); }
+      if (!durum.kirli && durum.ayar.otomatik) { sonrakiCekmeyiPlanla(); }
+      return true;
+    }).catch(function (hata) {
+      istekSuruyor = false;
+      /* 409: benzersiz oda çakışması → başka cihaz yazdı. */
+      if (hata && hata.tur === 'http' && hata.durum === 409) {
+        cekimAyarla('veri_var',
+          'Ortak kayıtta başka bir cihazın kaydı var; ilk yükleme yapılmadı.');
+        durum.sonUzakZaman = '';
+        cakismaSayisi += 1;
+        var tekrar = (deneme || 0) + 1;
+        if (tekrar > CAKISMA_DENEME) {
+          durum.kirli = true;
+          kaydetDurum();
+          hataDurumu(hata, sessiz);
+          return false;
+        }
+        return cek(true).then(function () {
+          return durum.kirli ? ilkYuklemeYap(sessiz, tekrar) : true;
+        });
+      }
+      if (hata && hata.tur === 'http' && (hata.durum === 401 || hata.durum === 403)) {
+        /* Yazma yetkisi yok: aynı oturumda yeniden denenmez (403 döngüsü yok).
+           401 = oturum doğrulanamadı, 403 = hesap yazamaz: mesajlar ayrıdır. */
+        sunucuReddi = {
+          etkin: true,
+          kimlik: oturumKimligi(),
+          kod: hata.durum,
+          mesaj: sunucuReddiMesaji(hata.durum)
+        };
+        durum.kirli = false;
+        durum.yerelBekleyen = true;
+        cekimAyarla('yetki_yok',
+          'Sunucu ilk yüklemeyi reddetti (HTTP ' + hata.durum + '); hiçbir veri yazılmadı.');
+        asama('hazir');
+        if (!sessiz && ISG.bicim && typeof ISG.bicim.bildir === 'function') {
+          ISG.bicim.bildir(sunucuReddi.mesaj, 'hata');
+        }
+        return false;
+      }
+      if (agHatasiMi(hata)) {
+        /* Yazma sunucuda uygulanmış olabilir: damga ilerletilmez, veri korunur. */
+        durum.kirli = true;
+        kaydetDurum();
+        cekimAyarla('yazma_belirsiz',
+          'İlk yükleme sırasında bağlantı kesildi; sonuç sonraki eşitlemede doğrulanacak.');
+      }
+      hataDurumu(hata, sessiz);
+      return false;
+    });
+  }
+
   function gonder(elle, cakismaDenemesi) {
     if (!hazirMi()) { return Promise.resolve(false); }
 
-    /* U-15 ÖN DENETİM: yazma yetkisi yoksa istek HİÇ oluşturulmaz.
-       Böylece salt okunur rolde 403 üretilmez, tekrar denenmez. */
+    /* F-2 ÖN DENETİM (U-15'in genişletilmiş hâli): yazma yetkisi yoksa istek
+       HİÇ oluşturulmaz. Böylece salt okunur rolde 403 üretilmez, tekrar
+       denenmez ve onay diyaloğu da açılmaz. Tek kapı: yazmaEngeli(). */
     var yetki = yazmaDurumu();
-    if (!yetki.izinli) {
-      durum.kirli = false;
-      durum.yerelBekleyen = true;
-      kaydetDurum();
-      bildir();
+    if (yazmaEngeli()) {
       if (elle && yetki.mesaj && ISG.bicim && typeof ISG.bicim.bildir === 'function') {
         ISG.bicim.bildir(yetki.mesaj, 'uyari');
       }
@@ -510,42 +1247,48 @@
 
     if (istekSuruyor) { return Promise.resolve(false); }
 
-    istekSuruyor = true;
-    asama('senkron');
+    /* P0-2: DAMGASI BİLİNMEYEN YAZMA YAPILMAZ. Satır hiç görülmediyse (ya da
+       kayıp yanıt sonrası damga sıfırlandıysa) koşulsuz upsert başka cihazın
+       kayıtlarını ezebilir. Böyle bir tur ilk yükleme akışına devredilir:
+       bulutun boş olduğu KANITLANIR ve gerekiyorsa kullanıcı onayı alınır. */
+    if (!durum.sonUzakZaman) { return ilkYuklemeYap(!elle, cakismaDenemesi); }
 
+    /* H.8-B: gövde ve damga kilit ALINMADAN hazırlanır. `gonderiGovdesi()`
+       beklenmedik bir hatayla düşerse (bozuk/döngüsel veri) `istekSuruyor`
+       açık kalmamalı; aksi hâlde kilit sonsuza dek true kalır ve eşitleme
+       kilitlenir (`boslugaBekle` hiç boşalmaz). */
     var zaman = new Date().toISOString();
     var govde = gonderiGovdesi();
     var gonderilenSurum = durum.degisiklikNo;
     /* Satirin bizde gorulen son damgasi: kosullu yazmanin referansi. */
     var gorulen = durum.sonUzakZaman;
 
-    var istekler;
-    if (gorulen) {
-      /* KOSULLU YAZMA (compare-and-swap): satir yalnizca bizdeki damga henuz
-         yerindeyse guncellenir. Bizim gormedigimiz bir baska cihaz yazdiysa
-         sunucu sifir satir dondurur; boylece onun kayitlari ustumuze yazilmaz.
-         (Eski yontem butun govdeyi kosulsuz upsert ediyor, ezilmeyi yalnizca
-         sonraki birlestirmede toparlayabiliyordu.) */
-      istekler = istek('?oda=eq.' + encodeURIComponent(durum.ayar.oda) +
-        '&guncelleme=eq.' + encodeURIComponent(gorulen) + '&select=guncelleme', {
-        method: 'PATCH',
-        body: { veri: govde, guncelleme: zaman },
-        prefer: 'return=representation'
-      }).then(function (satirlar) {
-        var sayi = Array.isArray(satirlar) ? satirlar.length : 1;
-        return { cakisma: sayi === 0 };
-      });
-    } else {
-      /* Satir henuz yok ya da damgasi bilinmiyor: ilk yazma icin upsert. */
-      istekler = istek('', {
-        method: 'POST',
-        body: [{ oda: durum.ayar.oda, veri: govde, guncelleme: zaman }],
-        prefer: 'resolution=merge-duplicates,return=minimal'
-      }).then(function () { return { cakisma: false }; });
-    }
-
-    return istekler.then(function (sonuc) {
-      if (sonuc.cakisma) {
+    istekSuruyor = true;
+    asama('senkron');
+    /* KOSULLU YAZMA (compare-and-swap): satir yalnizca bizdeki damga henuz
+       yerindeyse guncellenir. Bizim gormedigimiz bir baska cihaz yazdiysa
+       sunucu sifir satir dondurur; boylece onun kayitlari ustumuze yazilmaz. */
+    return istek('?oda=eq.' + encodeURIComponent(durum.ayar.oda) +
+      '&guncelleme=eq.' + encodeURIComponent(gorulen) + '&select=guncelleme', {
+      method: 'PATCH',
+      body: { veri: govde, guncelleme: zaman },
+      prefer: 'return=representation'
+    }).then(function (sonuc) {
+      var satirlar = govdeDizisi(sonuc);
+      if (!satirlar) {
+        /* 2xx ama gövde okunamadı: yazma UYGULANMIŞ OLABİLİR. "Başarılı" sayıp
+           damgayı ilerletmek sonraki birleştirmeyi bozar; "çakışma" sayıp
+           yeniden yazmak ise veri ezilmesine yol açabilir. Belirsiz işaretlenir:
+           damga KORUNUR, yerel veri kirli kalır, sonraki çekme doğrular. */
+        istekSuruyor = false;
+        durum.kirli = true;
+        kaydetDurum();
+        cekimAyarla('yazma_belirsiz',
+          'Yazma yanıtı okunamadı; değişiklikler korunuyor ve sonraki eşitlemede doğrulanacak.');
+        asama('hazir');
+        return false;
+      }
+      if (satirlar.length === 0) {
         /* Baska cihaz bizden sonra yazdi: once onu cekip birlestir, sonra
            yeniden dene. Deneme sinirli; asilirsa yerel veri korunur. */
         istekSuruyor = false;
@@ -555,7 +1298,9 @@
         if (deneme > CAKISMA_DENEME) {
           durum.kirli = true;
           kaydetDurum();
-          hataDurumu(new Error('Bulutta eszamanli degisiklik var; tekrar deneyin.'), !elle);
+          cekimAyarla('yazma_belirsiz',
+            'Bulutta eşzamanlı değişiklik var; yerel veri korunuyor.');
+          hataDurumu(yerelHata('Bulutta eszamanli degisiklik var; tekrar deneyin.'), !elle);
           return false;
         }
         return cek(true).then(function () {
@@ -572,6 +1317,8 @@
       durum.yerelBekleyen = durum.kirli;
       /* Yazma başarılı: varsa eski 403 kaydı artık geçerli değil. */
       sunucuReddi = { etkin: false, kimlik: '', mesaj: '', kod: 0 };
+      durum.cekim = 'yazma_basarili';
+      durum.cekimMesaj = '';
       kaydetDurum();
       asama('hazir');
       if (elle) { bildirBasari('Veriler buluta kaydedildi.'); }
@@ -580,26 +1327,36 @@
     }).catch(function (hata) {
       istekSuruyor = false;
 
-      /* 401/403 = sunucu bu hesabın YAZMASINI reddetti (RLS / üyelik).
-         Bu bir ağ hatası değildir; yeniden denemek yalnızca 403 döngüsü
+      /* 401/403 = sunucu bu hesabın YAZMASINI reddetti (RLS / üyelik / oturum).
+         Bu bir ağ hatası değildir; yeniden denemek yalnızca 401/403 döngüsü
          üretir. Oturum boyunca yazma kapatılır, yerel değişiklik korunur
-         ve durum arayüzde açıkça "salt okunur" olarak gösterilir. */
+         ve durum arayüzde açıkça "salt okunur" olarak gösterilir.
+         401 ile 403 ayrı mesajlanır: biri yeniden giriş, diğeri yetki ister. */
       if (hata && (hata.durum === 401 || hata.durum === 403)) {
         sunucuReddi = {
           etkin: true,
           kimlik: oturumKimligi(),
           kod: hata.durum,
-          mesaj: 'Sunucu bu hesabın ortak kayda yazmasına izin vermiyor (HTTP ' +
-            hata.durum + '). Değişiklikler yalnızca bu cihazda tutuluyor.'
+          mesaj: sunucuReddiMesaji(hata.durum)
         };
         durum.kirli = false;
         durum.yerelBekleyen = true;
+        cekimAyarla('yetki_yok',
+          'Sunucu yazmayı reddetti (HTTP ' + hata.durum + '); hiçbir veri yazılmadı.');
         kaydetDurum();
         asama('hazir');
         if (elle && ISG.bicim && typeof ISG.bicim.bildir === 'function') {
           ISG.bicim.bildir(sunucuReddi.mesaj, 'hata');
         }
         return false;
+      }
+
+      /* Ağ/zaman aşımı: yazma sunucuda uygulanmış olabilir. Damga ilerletilmez,
+         yerel veri kirli kalır; sonraki çekme/birleştirme durumu düzeltir. */
+      if (agHatasiMi(hata)) {
+        durum.kirli = true;
+        cekimAyarla('yazma_belirsiz',
+          'Yazma sırasında bağlantı kesildi; değişiklikler korunuyor ve doğrulanacak.');
       }
 
       hataDurumu(hata, !elle);
@@ -620,13 +1377,26 @@
 
     var gorulen = durum.sonUzakZaman;
     istekSuruyor = true;
-    return istek(damgaYolu()).then(function (satirlar) {
+    return istek(damgaYolu()).then(function (gelen) {
       istekSuruyor = false;
-      var satir = Array.isArray(satirlar) ? satirlar[0] : null;
+      var satirlar = govdeDizisi(gelen);
+      /* Damga yanıtı okunamadıysa "değişiklik yok" DENEMEZ: sessiz tur,
+         durumu doğrulamak için tam çekmeye devam eder. */
+      if (!satirlar) { return tamCek(sessiz); }
+      var satir = satirlar[0] || null;
       var uzak = satir ? String(satir.guncelleme || '') : '';
       if (uzak && uzak === gorulen) {
-        /* Bulut zaten bizim surumde: govde indirilmez, pille dostu tur biter. */
+        /* Bulut zaten bizim surumde: govde indirilmez, pille dostu tur biter.
+           Basarili yoklama satirin VAR oldugunu kanitlar: onceki gecici sonuc
+           (ag hatasi, bosluk dogrulanamadi, onay bekliyor...) artik gecerli
+           degildir. Yoksa arayuz duzelen baglantidan sonra da eski hatayi
+           gostermeye devam ederdi. */
         durum.sonCekme = new Date().toISOString();
+        if (GECICI_CEKIM[durum.cekim]) {
+          durum.cekim = 'veri_var';
+          durum.cekimMesaj = '';
+        }
+        kanitBasarisiz = false;
         asama('hazir');
         kaydetDurum();
         return false;
@@ -646,17 +1416,63 @@
     istekSuruyor = true;
     asama('senkron');
 
-    return istek(satirYolu()).then(function (satirlar) {
+    return istek(satirYolu()).then(function (gelen) {
       istekSuruyor = false;
-      var satir = Array.isArray(satirlar) ? satirlar[0] : null;
       durum.sonCekme = new Date().toISOString();
 
-      /* Bulutta kayıt yok: bu cihazdaki veri ilk kez yüklenir. */
-      if (!satir || !satir.veri) {
-        return gonder(false);
+      var satirlar = govdeDizisi(gelen);
+      /* 2xx ama gövde okunamadı (geçersiz JSON / boş gövde): "bulut boş"
+         SONUCU ÇIKARILAMAZ. Hiçbir yazma yapılmaz; yerel veri korunur. */
+      if (!satirlar) {
+        cekimAyarla('bozuk_yanit',
+          'Bulut yanıtı okunamadı (geçersiz gövde); hiçbir veri yazılmadı.');
+        asama('hazir');
+        return false;
+      }
+
+      var satir = satirlar[0] || null;
+
+      /* Satır YOK: bulut boş olabilir ama "boş" kanıtlanmadan yazılmaz.
+         İlk yükleme akışı sayımla doğrular ve (elle turda) onay ister.
+         Kanıt bu oturumda zaten ÇELİŞTİYSE (sayım > 0 ama satır gizli) aynı
+         tur içinde yeniden sayım istenmez: gonder → ilkYuklemeYap → cek →
+         gonder zinciri sonsuz istek üretmemeli. Tek deneme kullanıcının
+         bir sonraki açık eylemine (ya da onayına) bırakılır. */
+      if (!satir) {
+        if (kanitBasarisiz) {
+          cekimAyarla('veri_var',
+            'Ortak kayıtta bu hesaba görünmeyen bir kayıt var; hiçbir veri yazılmadı.');
+          asama('hazir');
+          return false;
+        }
+        return gonder(!sessiz);
       }
 
       var uzak = String(satir.guncelleme || '');
+
+      /* Satır var ama gövdesi okunamıyor: üzerine KÖRLEMESİNE yazılmaz.
+         Damga biliniyorsa koşullu yazma (CAS) güvenlidir: yalnızca bu damga
+         hâlâ geçerliyse yazar; değilse çakışma akışı devreye girer. */
+      if (!satir.veri || typeof satir.veri !== 'object') {
+        if (!uzak) {
+          cekimAyarla('bozuk_kayit',
+            'Ortak kayıtta okunamayan bir kayıt var ve damgası yok; hiçbir veri yazılmadı.');
+          asama('hazir');
+          return false;
+        }
+        durum.sonUzakZaman = uzak;
+        cekimAyarla('bozuk_kayit',
+          'Ortak kayıttaki kayıt okunamadı; koşullu yazmayla onarılacak.');
+        if (!durum.kirli && !yerelVeriVarMi()) { return false; }
+        return gonder(!sessiz);
+      }
+      /* Sağlıklı bir kayıt okundu: önceki geçici sonuç (boş doğrulanamadı,
+         onay bekliyor, bozuk yanıt...) artık geçerli değildir. */
+      if (durum.cekim !== 'veri_var' && GECICI_CEKIM[durum.cekim]) {
+        durum.cekim = 'veri_var';
+        durum.cekimMesaj = '';
+      }
+      kanitBasarisiz = false;
       if (!durum.kirli && uzak && uzak === durum.sonUzakZaman) {
         asama('hazir');
         kaydetDurum();
@@ -673,7 +1489,7 @@
       if (!sonuc) {
         /* Birleştirme yoksa (eski depo) güvenli tarafta kal: kirli yerel veri
            buluta yazılır, temiz cihaz uzak veriyi alır. */
-        if (durum.kirli) { return gonder(false); }
+        if (durum.kirli) { return gonder(!sessiz); }
         uygula(satir.veri, uzak, sessiz);
         asama('hazir');
         kaydetDurum();
@@ -682,13 +1498,59 @@
 
       if (sonuc.uzakFazla) {
         uygula(sonuc.veri, uzak, sessiz);
+      } else if (!sonuc.yerelFazla) {
+        /* İki taraf da aynı içerikte: uzak damga BENİMSENİR. Bu dal, kayıp
+           yanıt (yazma_belirsiz) sonrası doğrulamadır: yazma sunucuda
+           uygulanmışsa damga ancak böyle öğrenilir. Aksi hâlde damga boş
+           kalır, sonraki her yazma ilk yükleme kapısına düşer ve eşitleme
+           kullanıcı onayı olmadan ilerleyemez. İçerik eşit olduğu için
+           damgayı benimsemek hiçbir kaydı ezmez. */
+        durum.sonUzakZaman = uzak;
+        durum.yerelZaman = uzak;
+        durum.kirli = false;
+        durum.yerelBekleyen = false;
+        if (durum.cekim === 'yazma_belirsiz') {
+          durum.cekim = 'veri_var';
+          durum.cekimMesaj = '';
+        }
       }
       asama('hazir');
       kaydetDurum();
 
+      /* O1 / S-01: Satır OKUNDU, damgası da biliniyor ama yerelde fazladan
+         kayıt var. Bu dalda eskiden uzak damga benimsenmiyordu; gonder()
+         damgasız kaldığı için ilk yükleme kapısına düşüyor, boşluk kanıtı
+         başarısız oluyor, damga sıfırlanıp yeniden tam gövde çekiliyordu.
+         Sonuç: promise sonuçlanmayan çek-yaz döngüsü (kullanıcı "görünmeyen
+         kayıt" görüyor, yerel değişiklik buluta hiç yazılmıyordu).
+         Damgayı benimsemek hiçbir kaydı EZMEZ: yazma yine koşullu (CAS)
+         yapılır ve satır bu arada değiştiyse çakışma akışı (satır 0 döner)
+         devreye girer. Yalnızca damga boşken uygulanır; uzakFazla dalında
+         damga zaten uygula() içinde benimsenmiştir. */
+      if (sonuc.yerelFazla && uzak && !durum.sonUzakZaman) {
+        durum.sonUzakZaman = uzak;
+      }
+
       /* Birleşim buluttaki hâlden farklıysa (yerel yenilik ya da yeni mezar
          taşı) sonuç buluta yazılır; yoksa yapılacak iş kalmaz. */
-      if (sonuc.yerelFazla) { return gonder(!sessiz); }
+      if (sonuc.yerelFazla) {
+        /* GG3-01 / S-02: Satır OKUNDU ama damgası okunamıyor (boş/NULL).
+           Bu durumda koşullu yazma (CAS) KURULAMAZ: gonder() damgasız kalır
+           ve ilk yükleme kapısına düşer; boşluk kanıtı satırı gördüğü için
+           yazmaz ve çekme yeniden birleştirmeye gelir. Zincir kendini besler:
+           cek → tamCek → gonder → ilkYuklemeYap → boslukKaniti → cek;
+           tamCek her turda kanitBasarisiz frenini sıfırladığı için promise
+           hiç sonuçlanmaz ve iki GET isteği sınırsız tekrarlanır.
+           Bozuk kayıt sözleşmesi uygulanır: hiçbir veri yazılmaz, tur biter.
+           (Damgasız yazma P0-2 kapısını da atlatamaz; burada durmak güvenli
+           taraftır, yerel veri korunur ve durum arayüzde açıkça yazılır.) */
+        if (!uzak) {
+          cekimAyarla('bozuk_kayit',
+            'Ortak kayıttaki kaydın damgası okunamadı; hiçbir veri yazılmadı.');
+          return false;
+        }
+        return gonder(!sessiz);
+      }
       return sonuc.uzakFazla;
     }).catch(function (hata) {
       istekSuruyor = false;
@@ -717,7 +1579,7 @@
 
   function senkronla(elle) {
     if (!hazirMi()) {
-      if (elle) { hataDurumu(new Error('Önce bulut ayarlarını girin.'), false); }
+      if (elle) { hataDurumu(yerelHata('Önce bulut ayarlarını girin.'), false); }
       return Promise.resolve(false);
     }
     /* Eşitleme sürüyorsa istek sessizce düşürülmez, bitmesi beklenir. Aksi
@@ -727,7 +1589,7 @@
     return boslugaBekle().then(function (bosladi) {
       if (!bosladi) {
         if (elle) {
-          hataDurumu(new Error('Eşitleme sürüyor; birkaç saniye sonra yeniden deneyin.'), false);
+          hataDurumu(yerelHata('Eşitleme sürüyor; birkaç saniye sonra yeniden deneyin.'), false);
         }
         return false;
       }
@@ -744,7 +1606,10 @@
              "güncel" demek yanlış olur. */
           asama('hazir');
           if (ISG.bicim && typeof ISG.bicim.bildir === 'function') {
-            ISG.bicim.bildir('Bulut okundu; yerel değişiklikler bu hesapta buluta gönderilmiyor (salt okunur).', 'uyari');
+            ISG.bicim.bildir(yetki.kod === 'oturum-yok'
+              ? 'Bulut okundu; oturum açılmadan yerel değişiklikler buluta gönderilmez.'
+              : 'Bulut okundu; yerel değişiklikler bu hesapta buluta gönderilmiyor (salt okunur).',
+            'uyari');
           }
           return true;
         }
@@ -760,12 +1625,14 @@
   function degisiklik() {
     if (uygulaniyor || !hazirMi()) { return; }
 
-    /* U-15: yazma yetkisi yoksa yerel kayıt sürer, buluta gönderim
-       PLANLANMAZ. `kirli` bilinçli olarak false bırakılır; aksi hâlde her
-       yoklama turu göndermeyi yeniden dener ve 403 tekrarlanır. */
+    /* U-15 / R-1: yazma yetkisi yoksa yerel kayıt sürer, buluta gönderim
+       PLANLANMAZ. Kalıcı engelde (rol/401/403) `kirli` bilinçli olarak false
+       bırakılır; aksi hâlde her yoklama turu göndermeyi yeniden dener ve
+       403 tekrarlanır. Oturum yokluğu geçici olduğundan bekleyen değişiklik
+       işareti korunur: giriş sonrası gönderim kaybolmaz. */
     var yetki = yazmaDurumu();
     if (!yetki.izinli) {
-      durum.kirli = false;
+      if (yetki.kod !== 'oturum-yok') { durum.kirli = false; }
       durum.yerelBekleyen = true;
       durum.yerelZaman = new Date().toISOString();
       kaydetDurum();
@@ -845,6 +1712,12 @@
     yaz(AYAR_ANAHTAR, temiz);
     durum.ayar = temiz.url && temiz.anahtar && temiz.oda ? temiz : null;
     durum.kimlikten = false;
+    /* P0-2: ilk yükleme onayı bu bağlantıya (oda + veri imzası) bağlıdır;
+       ayarlar yeniden yazıldığında eski onay geçersizdir. */
+    onayTuket();
+    kanitBasarisiz = false;
+    durum.cekim = '';
+    durum.cekimMesaj = '';
 
     if (durum.ayar) {
       /* Elle bağlanan cihaz açılışta otomatik bağlanmayı reddetmiş olabilir;
@@ -903,6 +1776,10 @@
       } finally {
         uygulaniyor = false;
       }
+      /* Açık kullanıcı eylemi ("bu cihazdaki veri öncelikli olsun") ilk yükleme
+         onayı yerine geçer: onay oda + veri imzasına bağlanır, veri değişirse
+         düşer. Onay diyaloğu bu durumda ikinci kez sorulmaz. */
+      onayVer('baglan');
       return cek(false);
     }
 
@@ -912,6 +1789,9 @@
   function kapat() {
     sil(AYAR_ANAHTAR);
     sil(DURUM_ANAHTAR);
+    /* P0-2: açık onay diyaloğu ve verilmiş onay bağlantıyla birlikte düşer. */
+    if (bekleyenOnay) { onayCevapla(bekleyenOnay.kutu, false); }
+    onayTuket();
     /* Kullanıcı bağlantıyı elle kesti: siteye gömülü kimlik olsa bile
        bir sonraki açılışta otomatik bağlanılmaz. */
     yaz(KAPALI_ANAHTAR, true);
@@ -922,6 +1802,9 @@
     durum.sonUzakZaman = '';
     durum.sonCekme = '';
     durum.sonGonderme = '';
+    durum.cekim = '';
+    durum.cekimMesaj = '';
+    kanitBasarisiz = false;
     durdur();
     asama('kapali');
   }
@@ -1010,9 +1893,22 @@
     ayar: function () { return durum.ayar; },
     ayarYaz: ayarYaz,
     hazirMi: hazirMi,
-    /* U-15: arayüz ve testler için yazma yetkisi sorgusu.
-       { izinli, kod, rol, mesaj } döner; kod 'salt-okunur' | 'sunucu-reddi'. */
+    /* U-15 / R-1: arayüz ve testler için yazma yetkisi sorgusu.
+       { izinli, kod, rol, mesaj } döner;
+       kod 'oturum-yok' | 'salt-okunur' | 'sunucu-reddi'. */
     yazmaDurumu: yazmaDurumu,
+    /* P0-2: ilk yükleme onayı. Arayüzdeki açık "bu cihazdaki verileri yükle"
+       eylemi buradan verilir; onay oda + veri imzasına bağlıdır ve bir kez
+       kullanılır. Onay verilmeden buluta tek satır yazılmaz. */
+    ilkYuklemeOnayi: function () { onayVer('arayuz'); return onayGecerliMi(); },
+    onayGecerliMi: onayGecerliMi,
+    /* Son çekme/yazma turunun sınıflandırılmış sonucu (teşhis ve test için):
+       veri_var | bos | bos_dogrulanamadi | onay_bekliyor | onay_verilmedi |
+       yetki_yok | bozuk_yanit | bozuk_kayit | yazma_basarili |
+       yazma_belirsiz | yazma_yok */
+    cekimDurumu: function () {
+      return { cekim: durum.cekim || '', mesaj: durum.cekimMesaj || '' };
+    },
     ozet: ozet,
     abone: abone,
     baslat: baslat,

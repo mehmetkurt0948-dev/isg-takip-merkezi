@@ -102,7 +102,8 @@ baslangic.kurumlar = [
   { id: 'kr-baska', ad: 'Baska OSGB' }
 ];
 baslangic.isyerleri = [
-  { id: 'isyeri-1', ad: 'ASKI - 1', kurumId: 'kr-aski', tehlikeSinifi: 'Az Tehlikeli' },
+  { id: 'isyeri-1', ad: 'ASKI - 1', kurumId: 'kr-aski', tehlikeSinifi: 'Az Tehlikeli',
+    uzmanGorevlendirmeleri: [{ kullaniciId: 'u-uz', aktif: true }] },
   { id: 'isyeri-2', ad: 'ASKI - 2', kurumId: 'kr-aski', tehlikeSinifi: 'Az Tehlikeli' },
   { id: 'isyeri-9', ad: 'Diger Kurum Isyeri', kurumId: 'kr-baska', tehlikeSinifi: 'Cok Tehlikeli' }
 ];
@@ -300,21 +301,30 @@ function kayitEkle(personelId, isyeriId, tarih) {
   const disaAktarimKapsamDisi = hataMetni(() => ISG.saglikTakip.listele('isyeri-2', ''));
   ok(/kapsamınızda değil/.test(disaAktarimKapsamDisi), 'kapsam dışı işyeri için Excel kaynağı istenemiyor', disaAktarimKapsamDisi);
 
-  /* 14) Onay modeli ve uzman sinifi esikleri korunuyor. */
+  /* 14) Onay modeli ve uzman sinifi esikleri korunuyor.
+     P0-A (2.30.0): varsayilan model artik `isyeri`. Yazma davranisi once
+     varsayilanla, sonra ACIKCA yazilan `rol` (bilincli geri donus) ile
+     sinanir; ayar bosaltilinca varsayilana dondugu dogrulanir. */
   girisYap(yonetici);
   ok(ISG.yetki.onayEsigi('Cok Tehlikeli').join(',') === 'A', 'çok tehlikeli eşiği A');
   ok(ISG.yetki.onayEsigi('Tehlikeli').join(',') === 'A,B', 'tehlikeli eşiği A/B');
   ok(ISG.yetki.onayEsigi('Az Tehlikeli').join(',') === 'A,B,C', 'az tehlikeli eşiği A/B/C');
-  ok(ISG.yetki.onayModeli() === 'rol', 'varsayılan onay modeli (rol) korunuyor');
+  ok(ISG.yetki.onayModeli() === 'isyeri', 'varsayılan onay modeli işyeri (P0-A)');
   girisYap(uzman);
-  ok(ISG.yetki.yazmaModu('isyeri-1') === 'talep', 'uzman yazımı onaya gidiyor (rol modeli)');
+  ok(ISG.yetki.yazmaModu('isyeri-1') === 'dogrudan', 'tek uzmanlı işyerinde yetkili uzman doğrudan yazıyor');
   ok(ISG.yetki.yazmaModu('isyeri-2') === 'kapsam-disi', 'atandığı olmayan işyeri kapsam dışı');
+  girisYap(yonetici);
+  ISG.depo.ayarKaydet({ onayModeli: 'rol' });
+  girisYap(uzman);
+  ok(ISG.yetki.yazmaModu('isyeri-1') === 'talep', 'rol modeli (bilinçli geri dönüş) yazımı onaya gönderiyor');
+  ok(ISG.yetki.yazmaModu('isyeri-2') === 'kapsam-disi', 'rol modelinde de işyeri sınırı korunuyor');
   girisYap(yonetici);
   ISG.depo.ayarKaydet({ onayModeli: 'isyeri' });
   girisYap(uzman);
   ok(ISG.yetki.yazmaModu('isyeri-1') === 'dogrudan', 'tek uzmanlı işyerinde doğrudan yazma kuralı korunuyor');
   girisYap(yonetici);
-  ISG.depo.ayarKaydet({ onayModeli: 'rol' });
+  ISG.depo.ayarKaydet({ onayModeli: '' });
+  ok(ISG.yetki.onayModeli() === 'isyeri', 'ayar boşaltılınca varsayılan işyeri modeli dönüyor');
 
   /* 15) Yeniden giris: yetkiler kullanici kaydindan aynen okunur. */
   girisYap(kisitliYonetici);
@@ -579,15 +589,17 @@ function kayitEkle(personelId, isyeriId, tarih) {
   ok(ISG.yetki.saglikKapsam().idler.length === ISG.yetki.kapsam().length,
     'sağlık kapsamı işyeri kapsamından bağımsız genişlemiyor');
 
-  /* 19j) Onay mekanizması ve uzman sınıfı eşikleri değişmedi. */
-  ok(ISG.yetki.onayModeli() === 'rol', 'onay modeli varsayılanı değişmedi');
+  /* 19j) Onay mekanizması ve uzman sınıfı eşikleri değişmedi.
+     P0-A: varsayılan model `isyeri`; yetkili uzman kendi sınıfı yettiğinde
+     doğrudan yazar, işyeri sınırı aynen korunur. */
+  ok(ISG.yetki.onayModeli() === 'isyeri', 'onay modeli varsayılanı (işyeri) korunuyor');
   ok(ISG.yetki.onayEsigi('Cok Tehlikeli').join(',') === 'A' &&
     ISG.yetki.onayEsigi('Tehlikeli').join(',') === 'A,B' &&
     ISG.yetki.onayEsigi('Az Tehlikeli').join(',') === 'A,B,C',
     'uzman sınıfı eşikleri değişmedi');
   girisYap(uzman);
-  ok(ISG.yetki.yazmaModu('isyeri-1') === 'talep' && ISG.yetki.yazmaModu('isyeri-2') === 'kapsam-disi',
-    'uzman onay akışı ve işyeri sınırı korunuyor');
+  ok(ISG.yetki.yazmaModu('isyeri-1') === 'dogrudan' && ISG.yetki.yazmaModu('isyeri-2') === 'kapsam-disi',
+    'uzman doğrudan yazıyor ve işyeri sınırı korunuyor');
 
   /* 20) Yönetim yazma kapsamı (P2): `yonetir` rolü sınırsız yazma demek değil.
      Bütün hesaplar ve kayıtlar sentetiktir; gerçek kullanıcı verisi kullanılmaz. */
@@ -635,7 +647,7 @@ function kayitEkle(personelId, isyeriId, tarih) {
   ok(/sistem geneli/.test(ayarHatasi), 'kurum adı sınırlı yöneticide değiştirilemez', ayarHatasi);
   var onayModeliHatasi = hataMetni(function () { ISG.depo.ayarKaydet({ onayModeli: 'isyeri' }); });
   ok(/sistem geneli/.test(onayModeliHatasi), 'onay modeli sınırlı yöneticide değiştirilemez', onayModeliHatasi);
-  ok(ISG.yetki.onayModeli() === 'rol', 'reddedilen ayar değişikliği modele işlemedi');
+  ok(ISG.yetki.onayModeli() === 'isyeri', 'reddedilen ayar değişikliği modele işlemedi');
   var sifirlaHatasi = hataMetni(function () { ISG.depo.sifirla(); });
   ok(/sistem geneli/.test(sifirlaHatasi), 'tüm veriyi sıfırlama sınırlı yöneticide reddedilir', sifirlaHatasi);
   ok(ISG.depo.al().isyerleri.length === 3 && (ISG.depo.al().personel || []).length >= 3,

@@ -6,7 +6,7 @@
      10   Yönetici: atanmadığı işyerine erişemez
      11   Yönetici rolü tek başına A sınıfı uzmanlık vermez
      12   A sınıfı uzman görevlendirmesi doğru uygulanır (tek uzman → doğrudan yazma)
-     13   Çok uzmanlı işyerinde B/C değişikliği onaya gider
+     13   Çok uzmanlı işyerinde eşiği karşılayan A doğrudan yazar, C onaya gider
      14   Uzman görevlendirmesi erişim kapsamını genişletmez
      15   Sistem Yöneticisi yetkileri korunur
      16   Son aktif Sistem Yöneticisi koruması çalışır
@@ -78,6 +78,13 @@ const uzmanBC = {
   id: 'u-uzBC', adSoyad: 'Uzman B', eposta: 'uzmb@test.local', sifre: 'uzmB-parola-1',
   rol: 'yetkili', isyerleri: ['is-a1'], uzmanSinifi: 'B', aktif: true, ilkKurulum: false
 };
+/* P0-A: eşiği karşılamayan (C sınıfı) üçüncü uzman. Çok uzmanlı işyerinde
+   onay kuyruğuna düşen yazımı bu hesap üretir; A/B sınıfı uzmanlar doğrudan
+   yazar (tehlikeli işyeri eşiği A/B). */
+const uzmanC = {
+  id: 'u-uzC', adSoyad: 'Uzman C', eposta: 'uzmc@test.local', sifre: 'uzmC-parola-1',
+  rol: 'yetkili', isyerleri: ['is-a1'], uzmanSinifi: 'C', aktif: true, ilkKurulum: false
+};
 const goruntuleyici = {
   id: 'u-gor', adSoyad: 'Görüntüleyici', eposta: 'gor@test.local', sifre: 'gor-parola-1',
   rol: 'goruntuleyici', isyerleri: ['is-a1'], aktif: true, ilkKurulum: false
@@ -93,7 +100,8 @@ fikstur.isyerleri = [
   {
     id: 'is-a1', ad: 'İşyeri A1', kurumId: 'kr-a', tehlikeSinifi: 'tehlikeli',
     uzmanGorevlendirmeleri: [
-      { kullaniciId: 'u-uzA', aktif: true }, { kullaniciId: 'u-uzBC', aktif: true }
+      { kullaniciId: 'u-uzA', aktif: true }, { kullaniciId: 'u-uzBC', aktif: true },
+      { kullaniciId: 'u-uzC', aktif: true }
     ]
   },
   {
@@ -106,7 +114,7 @@ fikstur.isyerleri = [
   }
 ];
 fikstur.ayarlar.onayModeli = 'isyeri';
-fikstur.kullanicilar = [yonetici, sinirliYonetici, osgb, uzmanA, uzmanBC, goruntuleyici, sistemYon];
+fikstur.kullanicilar = [yonetici, sinirliYonetici, osgb, uzmanA, uzmanBC, uzmanC, goruntuleyici, sistemYon];
 /* Parolalar yükleme sonrası yazılır: ortak kayıttan gelen parola kuralı (B3)
    fixture parolalarını silmesin. */
 const parolalar = {};
@@ -125,14 +133,17 @@ function oturum(kullaniciId) {
   return kisi;
 }
 function oturumKapat() { Y.oturumKapat(); }
-/* Onay kuyruğunda bekleyen sentetik talep (5, 9 ve 13. senaryolar için). */
-oturum('u-uzBC');
+/* Onay kuyruğunda bekleyen sentetik talep (5, 9 ve 13. senaryolar için).
+   P0-A: onay kuyruğuna yazım, eşiği KARŞILAMAYAN uzmandan gelir (C sınıfı,
+   tehlikeli işyeri eşiği A/B). Eşiği karşılayan uzman doğrudan yazar. */
+oturum('u-uzC');
 const talepSayisiOnce = D.al().talepler.length;
 D.personelKaydet({ isyeriId: 'is-a1', adSoyad: 'Onay Bekleyen Kayıt' });
 const bekleyenTalep = D.al().talepler[D.al().talepler.length - 1] || {};
 Y.oturumKapat();
 ok(D.al().talepler.length === talepSayisiOnce + 1 && bekleyenTalep.durum === 'bekliyor',
-  '0) çok uzmanlı işyerinde yazma onay kuyruğuna düştü', String(bekleyenTalep.durum));
+  '0) çok uzmanlı işyerinde eşiği karşılamayan uzmanın yazımı onay kuyruğuna düştü',
+  String(bekleyenTalep.durum));
 
 /* ---------- 1-6) Görüntüleyici: kesinlikle salt okunur ---------- */
 oturum('u-gor');
@@ -186,7 +197,7 @@ ok(Y.kapsamda('is-b1') === false, '10) kapsam sorgusu atanmamış işyerini redd
 
 /* ---------- 11) Yönetici rolü tek başına A sınıfı uzmanlık vermez ---------- */
 const a1Uzmanlar = Y.isyeriUzmanlari('is-a1').map((u) => u.id).sort();
-ok(a1Uzmanlar.join(',') === 'u-uzA,u-uzBC', '11) işyeri uzman listesi yalnız görevlendirilen uzmanlar',
+ok(a1Uzmanlar.join(',') === 'u-uzA,u-uzBC,u-uzC', '11) işyeri uzman listesi yalnız görevlendirilen uzmanlar',
   a1Uzmanlar.join(','));
 ok(a1Uzmanlar.indexOf('u-yon') < 0 && a1Uzmanlar.indexOf(yonetici.id) < 0,
   '11) yönetici A sınıfı uzman sayılmıyor');
@@ -203,14 +214,21 @@ const dogrudanKayit = D.personelKaydet({ isyeriId: 'is-a2', adSoyad: 'Doğrudan 
 ok(!!dogrudanKayit && D.al().personel.length === oncekiPersonelSayisi + 1,
   '12) doğrudan yazma gerçekten kaydetti');
 
-/* ---------- 13) Çok uzmanlı işyerinde B sınıfı değişiklik onaya gider ---------- */
-oturum('u-uzBC');
-ok(Y.yazmaModu('is-a1') === 'talep' || Y.yazmaModu('is-a1') === 'onayli' ||
-  Y.yazmaModu('is-a1') === 'eksik', '13) çok uzmanlı işyerinde yazma modu onay yoludur',
+/* ---------- 13) Çok uzmanlı işyeri: eşiği karşılayan doğrudan, C onaya ---------- */
+oturum('u-uzA');
+ok(Y.yazmaModu('is-a1') === 'dogrudan',
+  '13) eşiği karşılayan A sınıfı uzman çok uzmanlı işyerinde doğrudan yazar',
+  Y.yazmaModu('is-a1'));
+const cokUzmanPersonelOnce = D.al().personel.length;
+D.personelKaydet({ isyeriId: 'is-a1', adSoyad: 'Doğrudan Çok Uzman' });
+ok(D.al().personel.length === cokUzmanPersonelOnce + 1,
+  '13) A sınıfı uzmanın yazımı onay beklemeden kayda uygulandı');
+oturum('u-uzC');
+ok(Y.yazmaModu('is-a1') === 'talep', '13) eşiği karşılamayan C sınıfı uzman onay yolundadır',
   Y.yazmaModu('is-a1'));
 const talepOnce = D.al().talepler.length;
-const talepSonuc = D.personelKaydet({ isyeriId: 'is-a1', adSoyad: 'Onaya Giden Kayıt' });
-ok(D.al().talepler.length === talepOnce + 1, '13) B sınıfı değişikliği onay kuyruğuna girdi',
+D.personelKaydet({ isyeriId: 'is-a1', adSoyad: 'Onaya Giden Kayıt' });
+ok(D.al().talepler.length === talepOnce + 1, '13) C sınıfı değişikliği onay kuyruğuna girdi',
   String(D.al().talepler.length));
 ok((D.talepBul((D.al().talepler[D.al().talepler.length - 1] || {}).id) || {}).durum === 'bekliyor',
   '13) talep "bekliyor" durumunda');
@@ -297,6 +315,69 @@ oturum('u-gor');
 const gorHata = hataMetni(() => D.riskKaydet({ isyeriId: 'is-a1', tanim: 'Deneme' }));
 ok(/Görüntüleyici/.test(gorHata), '18) tablodaki "salt okunur" davranışla doğrulandı', gorHata);
 ok(Y.degistirebilir('is-a1') === false, '18) degistirebilir() görüntüleyicide false');
+
+/* ---------- 19) K2: `mod` doğrudan YAZMA yeteneğini anlatır ----------
+   Senaryo (GÖREV 18 / K2): işyerine SABİT onay yetkilisi atanmış ama seçim
+   GEÇERSİZ (C sınıfı hesap; tehlikeli işyerinin eşiği A/B). Eşiği karşılayan
+   A sınıfı `yetkili` uzman doğrudan yazmaya DEVAM eder. Bu yüzden:
+     · `mod` 'onayli' kalır (işyeri "eksik" sayılmaz — yazma yapılabiliyor),
+     · `onaylayanIdler` boş kalır (talebi onaylayacak yetkili yok),
+     · `onayYetkilisi-*` uyarısı üretilir (sessizce yutulmaz).
+   Ayrıca arayüz rozeti onay yetkilisi VARMIŞ gibi göstermemelidir.
+   Kural: onaylayanlar/onaylayanIdler, izin('onayla'), onaylayiciMi(),
+   yetkiliEksikListe() ve onayUyarilari() aynı sonucu paylaşır. */
+oturum('u-sis');
+const k2Isyeri = D.al().isyerleri.filter((kayit) => kayit.id === 'is-a1')[0];
+k2Isyeri.onayYetkilisiId = 'u-uzC';
+D.kaydet();
+const k2Durum = Y.onayDurumu('is-a1');
+ok(k2Durum.onayYetkilisiId === 'u-uzC' && k2Durum.onaylayanIdler.length === 0 &&
+  (k2Durum.onaylayanlar || []).length === 0,
+  '19) geçersiz sabit onay yetkilisi onay listesini boşaltıyor',
+  k2Durum.onaylayanIdler.join(',') || 'boş');
+ok(k2Durum.uyarilar.some((uyari) => /^onayYetkilisi-/.test(uyari.kod)),
+  '19) geçersiz onay yetkilisi uyarısı üretiliyor (sessizce yutulmuyor)',
+  k2Durum.uyarilar.map((uyari) => uyari.kod).join(','));
+ok(k2Durum.mod === 'onayli' && k2Durum.yazanIdler.indexOf('u-uzA') >= 0,
+  '19) mod doğrudan yazma yeteneğini anlatıyor (eşiği karşılayan yazan var)',
+  k2Durum.mod + ' / ' + k2Durum.yazanIdler.join(','));
+
+oturum('u-uzA');
+ok(Y.izin('onayla', 'is-a1') === false,
+  '19) onaylayan listesi boşken eşiği karşılayan uzman karar veremiyor');
+ok(Y.onaylayiciMi() === false, '19) onaylayiciMi() onay mercii olmayan uzmanda false');
+ok(Y.yazmaModu('is-a1') === 'dogrudan',
+  '19) ASKİ 1 davranışı korunuyor: geçersiz onay yetkilisi doğrudan yazmayı engellemiyor',
+  Y.yazmaModu('is-a1'));
+const k2TalepOnce = D.al().talepler.length;
+const k2PersonelOnce = D.al().personel.length;
+D.personelKaydet({ isyeriId: 'is-a1', adSoyad: 'K2 Doğrudan Kayıt' });
+ok(D.al().personel.length === k2PersonelOnce + 1 && D.al().talepler.length === k2TalepOnce,
+  '19) kayıt doğrudan yazıldı, onay talebi oluşmadı',
+  k2TalepOnce + '→' + D.al().talepler.length);
+
+oturum('u-sis');
+const k2EksikListe = Y.yetkiliEksikListe();
+ok(!k2EksikListe.some((durum) => durum.isyeriId === 'is-a1'),
+  '19) yazan varken işyeri "yetkili eksik" listesine girmiyor (sayaç tutarlı)',
+  k2EksikListe.map((durum) => durum.isyeriId).join(','));
+const k2UyariListesi = Y.onayUyarilari();
+ok(k2UyariListesi.some((kayit) => kayit.isyeriId === 'is-a1' && kayit.mod === 'onayli'),
+  '19) onay uyarı listesi işyerini ve mod değerini tutarlı raporluyor',
+  k2UyariListesi.map((kayit) => kayit.isyeriId + ':' + kayit.mod).join(','));
+
+/* Arayüz rozeti: onaylayacak hesap yokken "Onay hazır" DENMEZ. */
+pencere.location.hash = '#isyerleri';
+ISG.ui.kapsam = '';
+ISG.uygulama.ciz();
+const k2Gorunum = pencere.document.querySelector('#gorunum');
+const k2Metin = k2Gorunum ? k2Gorunum.textContent.replace(/\s+/g, ' ').trim() : '';
+ok(k2Metin.length > 0 && !/Onay hazır/.test(k2Metin),
+  '19) işyeri rozeti onay yetkilisi VARMIŞ gibi "Onay hazır" demiyor', k2Metin.slice(0, 90));
+ok(/Doğrudan yazma açık/.test(k2Metin) && /onay yetkilisi yok/i.test(k2Metin),
+  '19) işyeri rozeti onay yetkilisinin bulunmadığını yazıyor', k2Metin.slice(0, 90));
+ok(/Onay yetkilisi uyarıları/.test(k2Metin),
+  '19) onay uyarı kartı geçersiz seçimi listeliyor', k2Metin.slice(0, 90));
 
 oturumKapat();
 console.log(process.exitCode ? 'SONUC: FAIL' : 'SONUC: PASS');
