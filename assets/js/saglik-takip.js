@@ -58,13 +58,25 @@
     }
     return decodeURIComponent(hexliler);
   }
+  /* Şifreleme/çözme işlevleri de yetkiye bağlıdır: kasada şifreli duran sağlık
+     gövdelerini üretmek için YAZMA, açmak için GÖRÜNTÜLEME izni aranır. Aksi
+     hâlde `ISG.saglikTakip.coz` doğrudan çağrılarak yetkisiz hesaba tanı metni
+     okutulabiliyor, `sifrele` ile de yetkisiz gövde üretilebiliyordu (K-03). */
   function sifrele(metin) {
     if (!metin) { return ''; }
+    if (!Y.saglikIzin('ekle')) {
+      Y.saglikDenetim('Sağlık şifreleme işlevi yetkisiz kullanım denemesi reddedildi', '');
+      throw new Error('Sağlık şifreleme işlevini yalnızca yetkili yönetici kullanabilir.');
+    }
     try { return SIFRE_ISARETI + btoa(xorCevir(bayut(String(metin)), SIFRE_ANAHTAR)); }
     catch (e) { return String(metin); }
   }
   function coz(sifreli) {
     if (!sifreli) { return ''; }
+    if (!Y.saglikGoruntule()) {
+      Y.saglikDenetim('Sağlık çözme işlevi yetkisiz kullanım denemesi reddedildi', '');
+      throw new Error('Sağlık verisi çözme işlevi için görüntüleme yetkisi gerekir.');
+    }
     var metin = String(sifreli);
     if (metin.indexOf(SIFRE_ISARETI) === 0) {
       try { return baylardan(xorCevir(atob(metin.slice(SIFRE_ISARETI.length)), SIFRE_ANAHTAR)); }
@@ -118,6 +130,11 @@
   function kaydet(kayit) {
     var o = Y.oturum();
     if (!o) { throw new Error('Oturum bulunamadı, lütfen yeniden giriş yapın.'); }
+    /* K-03: sistem yöneticisi sağlık verisi yazamaz ve talep de oluşturamaz. */
+    if (Y.rolTanimi(o.rol).sistem === true) {
+      Y.saglikDenetim('Sistem yöneticisi sağlık kaydı yazma denemesi reddedildi', kayit && kayit.isyeriId);
+      throw new Error('Sistem yöneticisi sağlık verilerini değiştiremez.');
+    }
     if (!Y.saglikGoruntule()) {
       /* Görüntüleme izni yok: istek erişim talebine dönüşür, kayıt yazılmaz. */
       return D.saglikErisimTalepKaydet({ kullaniciId: o.kullaniciId, kullaniciAd: o.adSoyad, eposta: o.eposta, rol: o.rol });
@@ -160,6 +177,11 @@
   function listele(isyeriId, personelId) {
     var o = Y.oturum();
     if (!o) { throw new Error('Oturum bulunamadı, lütfen yeniden giriş yapın.'); }
+    /* K-03: sistem yöneticisi sağlık verisi okuyamaz; onay ekranı da sunulmaz. */
+    if (Y.rolTanimi(o.rol).sistem === true) {
+      Y.saglikDenetim('Sistem yöneticisi sağlık listesi okuma denemesi reddedildi', isyeriId || '');
+      throw new Error('Sistem yöneticisi sağlık verilerine erişemez; bu rol sağlık verisi kapsamı dışındadır.');
+    }
     var kapsam = Y.saglikKapsam();
     if (!Y.saglikGoruntule()) {
       Y.saglikDenetim('Sağlık listesi okuma denemesi reddedildi (onaysız hesap)', isyeriId || '');
@@ -189,6 +211,11 @@
   function sil(id) {
     var o = Y.oturum();
     if (!o) { throw new Error('Oturum bulunamadı, lütfen yeniden giriş yapın.'); }
+    /* K-03: sistem yöneticisi sağlık kaydı silemez. */
+    if (Y.rolTanimi(o.rol).sistem === true) {
+      Y.saglikDenetim('Sistem yöneticisi sağlık kaydı silme denemesi reddedildi', '');
+      throw new Error('Sistem yöneticisi sağlık verilerini değiştiremez.');
+    }
     if (!Y.saglikIzin('sil')) {
       Y.saglikDenetim('Sağlık kaydı silme denemesi reddedildi', '');
       throw new Error('Sağlık kaydı yalnızca yönetici tarafından silinebilir.');
@@ -205,6 +232,11 @@
   function duzenlemeTalepEt(kayit) {
     var o = Y.oturum();
     if (!o) { throw new Error('Oturum bulunamadı.'); }
+    /* K-03: sistem yöneticisi sağlık verisi için talep yolu da kapalıdır. */
+    if (Y.rolTanimi(o.rol).sistem === true) {
+      Y.saglikDenetim('Sistem yöneticisi sağlık düzenleme talebi reddedildi', kayit && kayit.isyeriId);
+      throw new Error('Sistem yöneticisi sağlık verilerini değiştiremez.');
+    }
     if (!Y.rolTanimi(o.rol).yonetir && !D.saglikYetkiliMi(o.kullaniciId)) {
       return D.saglikErisimTalepKaydet({ kullaniciId: o.kullaniciId, kullaniciAd: o.adSoyad, eposta: o.eposta, rol: o.rol });
     }
@@ -216,14 +248,33 @@
     if (!o) { throw new Error('Önce oturum açın.'); }
     return D.saglikErisimTalepKaydet({ kullaniciId: o.kullaniciId, kullaniciAd: o.adSoyad, eposta: o.eposta, rol: o.rol });
   }
+  /* P0 (K-03) — Nekko bulgusu: talep listesi ve erişim kararı yalnız `yonetir`
+     yetkisine dayanıyordu. Sistem yöneticisi de `yonetir` taşıdığı için bu
+     akıştan sağlık verisi açılabiliyordu. Sağlık verisi kapsamı dışındaki rol
+     (sistem yöneticisi) talepleri göremez ve başkasının talebine karar veremez.
+     Kontrol burada (servis) ve yetki.js depo sarmalayıcılarında (depo) ayrı
+     ayrı uygulanır; biri atlansa bile diğeri veriyi açmaz. Sağlık dışı
+     `yonetir` yetkileri değişmez; kendi talebine karar verme yasağı depo
+     katmanında korunur. Ret hâlinde talebin durumu değişmez ve denetim izine
+     talep içeriği (ad, e-posta, sağlık alanı) yazılmaz. */
   function erisimTalepleri() {
     var o = Y.oturum();
-    if (!o || !Y.rolTanimi(o.rol).yonetir) { throw new Error('Sağlık erişim taleplerini yalnızca yönetici görebilir.'); }
+    if (!o) { throw new Error('Sağlık erişim taleplerini yalnızca yönetici görebilir.'); }
+    if (Y.rolTanimi(o.rol).sistem === true) {
+      Y.saglikDenetim('Sistem yöneticisi sağlık erişim talebi listesini istedi', '');
+      throw new Error('Sistem yöneticisi sağlık erişim taleplerini göremez.');
+    }
+    if (!Y.rolTanimi(o.rol).yonetir) { throw new Error('Sağlık erişim taleplerini yalnızca yönetici görebilir.'); }
     return D.saglikErisimTalepleri();
   }
   function erisimKarar(id, onay) {
     var o = Y.oturum();
-    if (!o || !Y.rolTanimi(o.rol).yonetir) { throw new Error('Erişim kararını yalnızca yönetici verebilir.'); }
+    if (!o) { throw new Error('Erişim kararını yalnızca yönetici verebilir.'); }
+    if (Y.rolTanimi(o.rol).sistem === true) {
+      Y.saglikDenetim('Sistem yöneticisi sağlık erişim kararı verme denemesi reddedildi', '');
+      throw new Error('Sistem yöneticisi sağlık erişim taleplerine karar veremez.');
+    }
+    if (!Y.rolTanimi(o.rol).yonetir) { throw new Error('Erişim kararını yalnızca yönetici verebilir.'); }
     return D.saglikErisimKarar(id, !!onay);
   }
 

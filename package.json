@@ -8,7 +8,7 @@
     "node": ">=22.22.2"
   },
   "scripts": {
-    "test": "node tools/kontrol.js && node tools/belge-test.js && node tools/acil-tarih-dogrula.js --sessiz && node test/yetkikapsam.js && node test/uzmanatama_ui_test.js && node test/dinamik_yetki_test.js && node test/sifirlamaguvenlik_test.js && node test/yetkirol_test.js && node test/p0a_yetki_test.js && node test/p0a_uzman_matris_test.js && node test/aski1_yetki_test.js && node test/rolparite_test.js && node test/sema_rls_test.js && node test/p0b_guvenlik_test.js && node test/kullanicitest.js && node test/senkrontest.js && node test/t1t20_senkron_test.js && node test/p7_senaryo_test.js && node test/yayin_kalici_test.js",
+    "test": "node tools/kontrol.js && node tools/belge-test.js && node tools/acil-tarih-dogrula.js --sessiz && node test/yetkikapsam.js && node test/uzmanatama_ui_test.js && node test/dinamik_yetki_test.js && node test/sifirlamaguvenlik_test.js && node test/yetkirol_test.js && node test/p0a_yetki_test.js && node test/p0a_uzman_matris_test.js && node test/aski1_yetki_test.js && node test/rolparite_test.js && node test/sema_rls_test.js && node test/p0b_guvenlik_test.js && node test/kullanicitest.js && node test/senkrontest.js && node test/t1t20_senkron_test.js && node test/denetim_yerel_test.js && node test/p7_senaryo_test.js && node test/mc3_faz0_denetim_test.js && node test/yayin_kalici_test.js",
     "test:kontrol": "node tools/kontrol.js",
     "test:belge": "node tools/belge-test.js",
     "test:acil": "node tools/acil-tarih-dogrula.js",
@@ -28,6 +28,7 @@
     "test:saglik": "node test/sagliktest.js && node test/sagliktoplutest.js",
     "test:senkron": "node test/senkrontest.js",
     "test:t1t20": "node test/t1t20_senkron_test.js",
+    "test:denetim": "node test/denetim_yerel_test.js",
     "test:giris": "node test/girisbuluttest.js",
     "test:bulutgiris": "node test/bulutgiristest.js",
     "test:onay": "node test/onaytest.js && node test/onayui_test.js",

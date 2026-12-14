@@ -60,7 +60,10 @@
     /* P0-2: son çekme turunun SONUCU ('' | 'veri_var' | 'bulut_bos' |
        'bos_dogrulanamadi' | 'onay_bekliyor' | 'onay_verilmedi' | 'ilk_yukleme' |
        'yazma_basarili' | 'yazma_belirsiz' | 'yetki_yok' | 'bozuk_yanit' |
-       'bozuk_kayit'). `cekimMesaj` kullanıcıya gösterilecek açıklamadır.
+       'bozuk_kayit' | 'http_hatasi' | 'ag_hatasi' | 'zaman_asimi' |
+       'destek_yok' | 'denetim_siniri'). **MC-3 Faz 0-C:** gövde iz sınırı
+       aşıldığında `denetim_siniri` bildirilir (sessiz kırpma yok).
+       `cekimMesaj` kullanıcıya gösterilecek açıklamadır.
        Bu alanlar bilinçli olarak localStorage'a YAZILMAZ: yeniden açılışta
        eski bir "doğrulanamadı" uyarısı taze veri gibi görünmemelidir. */
     cekim: '',
@@ -104,6 +107,12 @@
   var atlananTick = 0;
   /* Koşullu yazmanın yakaladığı eşzamanlı değişiklik sayısı (tanı/ölçüm). */
   var cakismaSayisi = 0;
+  /* Bu çekme turu yazmayı KENDİSİ denedi mi? tamCek, doğrulanmış satırı gövdeye
+     katarak gonder() çağırdığında true olur. Çakışma sonrası çağıran aynı tur
+     için ikinci bir yazma açmaz: aksi hâlde çek→yaz zinciri her seviyede bir
+     kez daha tekrarlanır ve CAKISMA_DENEME bütçesi ikiye katlanır
+     (1 + CAKISMA_DENEME yerine 7 PATCH). */
+  var cekimdeYazmaDenendi = false;
 
   /* ---------- Yardımcılar ---------- */
 
@@ -492,6 +501,27 @@
           (durum.kimlikten ? ' · site varsayılanı' : '') + ' · ' +
           (durum.cekimMesaj || 'Bulut durumu doğrulanamadı; hiçbir veri yazılmadı.'),
         hata: false,
+        cekim: durum.cekim,
+        kimlikten: !!durum.kimlikten
+      };
+    }
+
+    /* P1-1 / B-2: gövde iz sınırı aşıldığında yazma DURUR (fail-closed,
+       bkz. kosulluYaz → `denetim_siniri`) ama eşitleme akışının genel aşaması
+       'hazir' kalır. Bu dal olmadan arayüz "Bulut kayıt açık" yazıyordu:
+       kullanıcı yazmanın durduğunu göremiyordu. Metin kapasiteyi AÇIKÇA
+       söyler; `hata: true` kalıcı uyarı yüzeylerini (durum çubuğu, bulut
+       paneli, raporlar) devreye alır. Aşama değişmez: okuma/yoklama sürer. */
+    if (durum.cekim === 'denetim_siniri') {
+      return {
+        asama: 'hazir',
+        metin: 'Bulut yazımı durdu · ' + DENETIM_GOVDE_SINIRI + ' kayıt iz sınırı aşıldı',
+        ayrinti: 'Oda: ' + ayar.oda +
+          (durum.kimlikten ? ' · site varsayılanı' : '') + ' · ' +
+          (durum.cekimMesaj ||
+            ('Ortak denetim izi gövde sınırını (' + DENETIM_GOVDE_SINIRI + ' kayıt) aşıyor; ' +
+              'kayıtlar sessizce kırpılmadı, hiçbir veri yazılmadı.')),
+        hata: true,
         cekim: durum.cekim,
         kimlikten: !!durum.kimlikten
       };
@@ -1009,12 +1039,16 @@
     return kimlik.sifreAktarimi === true;
   }
 
-  function gonderiGovdesi() {
+  /* `denetim` verilirse giden gövdedeki iz bu dizi olur (MC-3 Faz 0-B: yerel iz
+     ile son doğrulanmış bulut izinin birleşimi). Verilmezse yerel iz kullanılır;
+     böylece onay imzası (veriImzasi) ve ilk yükleme (POST) gövdesi değişmez. */
+  function gonderiGovdesi(denetim) {
     var veri = ISG.depo.al() || {};
     var kopya = {};
     GOVDE_ALANLARI.forEach(function (alan) {
       if (veri[alan] !== undefined) { kopya[alan] = veri[alan]; }
     });
+    if (Array.isArray(denetim)) { kopya.denetim = denetim; }
     /* Sağlık verisi paylaşılan gövdeye girmez (kasada tutulur). */
     kopya.saglikTakip = [];
     if (Array.isArray(kopya.kullanicilar) && !sifreAktarilirMi()) {
@@ -1028,6 +1062,185 @@
       });
     }
     return kopya;
+  }
+
+  /* ---------- Faz 0-B: yazma öncesi güncel satır (MC-3) ----------
+     Giden gövde yerel depodan üretilir. Yerel `denetim` izi yerel-only olduğu
+     için gövde yalnız yerel izi taşırsa, BAŞKA cihazların buluta yazdığı iz
+     kayıtları koşullu PATCH ile ezilir. Bu yüzden yazmadan hemen önce güncel
+     satır okunur, doğrulanır ve yalnız GİDEN GÖVDEDE yerel izle birleştirilir.
+
+     Sınırlar (kullanıcı onaylı tasarım):
+     - Uzak iz kayıtları yerel depoya YAZILMAZ (K-2: denetim = yerel-only).
+     - Çakışma denetimi DEĞİŞMEZ: yetkili makam CAS'tır
+       (`guncelleme=eq.<görülen>`). GET ile PATCH arasında satır değişirse
+       sunucu 0 satır döner; istemci çekip birleştirir ve gövdeyi YENİDEN kurar.
+       Böylece eski/doğrulanmamış gövde ikinci kez gönderilmez.
+     - GET başarısız, oda uyuşmuyor, şema ya da zaman damgası geçersizse
+       hiçbir yazma yapılmaz (fail-closed), yerel veri korunur. */
+
+  /* Gövdedeki izin üst sınırı: yerel sözleşme cihaz başına 400 kayıttır; gövde
+     birkaç cihazın izini taşıyabilsin diye 4 katı tutulur. Sınır AŞILIRSA
+     kayıtlar sessizce kırpılmaz: çağıran açık bir kapasite hatası üretir ve
+     hiçbir veri yazılmaz (bkz. kosulluYaz → `denetim_siniri`). */
+  var DENETIM_YEREL_SINIRI = 400;
+  var DENETIM_GOVDE_SINIRI = DENETIM_YEREL_SINIRI * 4;
+  /* `guncelleme` sözleşmesi ISO 8601'dir. Kesirli saniye 1–9 hane olabilir
+     (PostgreSQL mikrosaniye = 6 hane, JS `toISOString()` = 3 hane) ve bölge
+     `Z` ya da `±ss:dd` yazılır. Eski dar kalıp (yalnız 3 hane) sunucunun
+     döndürdüğü GEÇERLİ damgayı "geçersiz" sayıp koşullu yazmayı kilitliyordu. */
+  var ISO_ZAMAN_KALIBI = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$/;
+
+  /* Damganın milisaniye değeri; kalıba uymayan damga NaN döner ve CAS referansı
+     olarak KULLANILMAZ. */
+  function zamanAni(deger) {
+    var metin = String(deger === undefined || deger === null ? '' : deger);
+    if (!ISO_ZAMAN_KALIBI.test(metin)) { return NaN; }
+    var an = Date.parse(metin);
+    return isNaN(an) ? NaN : an;
+  }
+
+  /* İki damga AYNI satır sürümünü mü gösteriyor? Önce ham metin karşılaştırılır
+     (CAS referansı sunucudan gelen dizedir). Aynı an farklı yazımla gelebilir
+     (`.123Z` ↔ `.123000+00:00`): bu durumda yalnız ikisi de GEÇERLİ ISO ise an
+     karşılaştırılır. Geçersiz damga asla "eşit" sayılmaz. */
+  function zamanEsitMi(a, b) {
+    var x = String(a === undefined || a === null ? '' : a);
+    var y = String(b === undefined || b === null ? '' : b);
+    if (!x || !y) { return false; }
+    if (x === y) { return true; }
+    var ax = zamanAni(x);
+    var ay = zamanAni(y);
+    return !isNaN(ax) && ax === ay;
+  }
+
+  /* Yeni yazma damgası. Aynı milisaniyeye iki yazma düşerse damga DEĞİŞMEZ ve
+     "yazdım ama damga ilerlemedi" durumu doğar; bu yüzden yeni damga, yazma
+     öncesi doğrulanan damgadan KESİNLİKLE sonradır. */
+  function yeniZamanDamgasi(onceki) {
+    var simdi = Date.now();
+    var eski = zamanAni(onceki);
+    if (!isNaN(eski) && simdi <= eski) { simdi = eski + 1; }
+    return new Date(simdi).toISOString();
+  }
+
+  /* Yazma öncesi okuma yolu: oda süzgeci + doğrulama için gereken üç alan. */
+  function yazmaYolu() {
+    return '?oda=eq.' + encodeURIComponent(durum.ayar.oda) + '&select=oda,veri,guncelleme';
+  }
+
+  /* Satır yazma için güvenli mi? null = doğrulanamadı (yazma yapılmaz). */
+  function yazmaSatiriniDogrula(satir) {
+    if (!satir || typeof satir !== 'object' || Array.isArray(satir)) { return null; }
+    /* Oda alanı döndüyse İSTENEN oda olmak zorunda. PostgREST bazı yanıtlarda
+       alanı döndürmeyebilir; o durumda süzgeç yolu esastır (aşağıdaki GET). */
+    if (satir.oda !== undefined && satir.oda !== null &&
+        String(satir.oda) !== String(durum.ayar.oda)) { return null; }
+    if (!satir.veri || typeof satir.veri !== 'object' || Array.isArray(satir.veri)) { return null; }
+    var uzak = String(satir.guncelleme || '');
+    if (!ISO_ZAMAN_KALIBI.test(uzak)) { return null; }
+    var denetim = satir.veri.denetim;
+    /* Eksik/boş iz kabul edilir (eski satırlar); YANLIŞ TİP kabul edilmez. */
+    if (denetim !== undefined && denetim !== null && !Array.isArray(denetim)) { return null; }
+    return { guncelleme: uzak, denetim: Array.isArray(denetim) ? denetim : [] };
+  }
+
+  /* Kanonik metin: anahtar sırasından BAĞIMSIZ içerik imzası. Dizi sırası
+     KORUNUR (iz sırası anlamlıdır). Çözümlenemeyen değer (fonksiyon, sembol,
+     BigInt, döngüsel yapı) SESSİZCE atlanmaz: hata fırlatılır ve çağıran hiçbir
+     veri yazmaz — böylece iki farklı kayıt aynı imzaya çökertilmez. */
+  function kanonikMetin(deger, gorulen) {
+    /* `undefined` ve null gövdeye aynı şekilde (null) gider: imza da aynı. */
+    if (deger === null || deger === undefined) { return 'null'; }
+    var tur = typeof deger;
+    if (tur === 'string') { return JSON.stringify(deger); }
+    if (tur === 'number') {
+      /* JSON'da NaN/Infinity de null olur: imza gövdeye sadık kalır. */
+      return isFinite(deger) ? String(deger) : 'null';
+    }
+    if (tur === 'boolean') { return deger ? 'true' : 'false'; }
+    if (tur !== 'object') {
+      throw yerelHata('Denetim izi çözümlenemedi (desteklenmeyen değer); hiçbir veri yazılmadı.');
+    }
+    var zincir = gorulen || [];
+    if (zincir.indexOf(deger) !== -1) {
+      throw yerelHata('Denetim izi çözümlenemedi (döngüsel yapı); hiçbir veri yazılmadı.');
+    }
+    zincir.push(deger);
+    try {
+      var parcalar = [];
+      var i;
+      if (Array.isArray(deger)) {
+        for (i = 0; i < deger.length; i += 1) {
+          parcalar.push(kanonikMetin(deger[i], zincir));
+        }
+        return '[' + parcalar.join(',') + ']';
+      }
+      var anahtarlar = Object.keys(deger).sort();
+      for (i = 0; i < anahtarlar.length; i += 1) {
+        var alt = deger[anahtarlar[i]];
+        /* JSON.stringify da `undefined` alanları atlar: iki taraf aynı imzayı
+           üretsin diye burada da atlanır. */
+        if (alt === undefined) { continue; }
+        parcalar.push(JSON.stringify(anahtarlar[i]) + ':' + kanonikMetin(alt, zincir));
+      }
+      return '{' + parcalar.join(',') + '}';
+    } finally {
+      zincir.pop();
+    }
+  }
+
+  /* Yerel + uzak iz birleşimi.
+     - Aynı `id` iki tarafta varsa YEREL kayıt kazanır (bu cihazın izi ezilmez).
+     - Kimliksiz kayıtlar KANONİK içerik imzasıyla tekilleştirilir: anahtar
+       sırası farklı ama içeriği aynı iki kayıt gövdeye iki kez girmez. Eski
+       `JSON.stringify` imzası anahtar sırasına duyarlıydı; aynı kayıt her turda
+       "yeni" görünüp gövdeyi şişiriyordu.
+     - Sıra deterministiktir: en yeni `tarih` başta; eşitlikte `id`, sonra
+       kanonik imza — iki cihaz aynı birleşim için aynı sırayı üretir.
+     - Gövde sınırı aşılırsa `tasma: true` döner; kayıtlar SESSİZCE KIRPILMAZ. */
+  function denetimBirlestir(yerelListe, uzakListe) {
+    var birlesik = [];
+    var gorulen = {};
+    function ekle(kayit) {
+      var imza = kanonikMetin(kayit);
+      var nesne = !!kayit && typeof kayit === 'object' && !Array.isArray(kayit);
+      var anahtar = (nesne && kayit.id) ? 'i:' + String(kayit.id) : 'j:' + imza;
+      if (gorulen[anahtar]) { return; }
+      gorulen[anahtar] = true;
+      birlesik.push({ kayit: kayit, imza: imza });
+    }
+    (Array.isArray(yerelListe) ? yerelListe : []).forEach(ekle);
+    (Array.isArray(uzakListe) ? uzakListe : []).forEach(ekle);
+    birlesik.sort(function (a, b) {
+      var ka = a.kayit;
+      var kb = b.kayit;
+      var ta = (ka && typeof ka === 'object' && ka.tarih) ? String(ka.tarih) : '';
+      var tb = (kb && typeof kb === 'object' && kb.tarih) ? String(kb.tarih) : '';
+      if (ta !== tb) { return ta < tb ? 1 : -1; }
+      var ia = (ka && typeof ka === 'object' && ka.id) ? String(ka.id) : '';
+      var ib = (kb && typeof kb === 'object' && kb.id) ? String(kb.id) : '';
+      if (ia !== ib) { return ia < ib ? -1 : 1; }
+      if (a.imza === b.imza) { return 0; }
+      return a.imza < b.imza ? -1 : 1;
+    });
+    var liste = birlesik.map(function (oge) { return oge.kayit; });
+    return { liste: liste, tasma: liste.length > DENETIM_GOVDE_SINIRI };
+  }
+
+  /* Yazmadan hemen önce güncel satırı getirir ve doğrular.
+     `bilinen`: AYNI turda tamCek() tarafından okunmuş ve doğrulanmış satır. Bu
+     durumda yeni GET açılmaz (tek turda tek gövde isteği kuralı korunur; CAS
+     zaten o damgaya bağlanır). Önceki turlardan kalan bir tampon ASLA
+     kullanılmaz: değer argümanla taşınır, modülde saklanmaz. */
+  function yazmaOncesiSatir(bilinen) {
+    if (bilinen) { return Promise.resolve(yazmaSatiriniDogrula(bilinen)); }
+    return istek(yazmaYolu()).then(function (gelen) {
+      var satirlar = govdeDizisi(gelen);
+      /* Yanıt okunamadı ya da satır yok: yazma yapılmaz (fail-closed). */
+      if (!satirlar || satirlar.length === 0) { return null; }
+      return yazmaSatiriniDogrula(satirlar[0]);
+    });
   }
 
   /* ---------- İlk yükleme (P0-2) ----------
@@ -1163,7 +1376,7 @@
           hataDurumu(yerelHata('Bulutta eszamanli degisiklik var; tekrar deneyin.'), sessiz);
           return false;
         }
-        return cek(true).then(function () {
+        return cek(true, yeniDeneme).then(function () {
           return durum.kirli ? ilkYuklemeYap(sessiz, yeniDeneme) : true;
         });
       }
@@ -1196,7 +1409,7 @@
           hataDurumu(hata, sessiz);
           return false;
         }
-        return cek(true).then(function () {
+        return cek(true, tekrar).then(function () {
           return durum.kirli ? ilkYuklemeYap(sessiz, tekrar) : true;
         });
       }
@@ -1231,7 +1444,9 @@
     });
   }
 
-  function gonder(elle, cakismaDenemesi) {
+  /* `bilinenSatir`: aynı turda tamCek() tarafından okunmuş/doğrulanmış satır
+     (varsa yazma öncesi ikinci GET açılmaz; CAS yine tek yetkilidir). */
+  function gonder(elle, cakismaDenemesi, bilinenSatir) {
     if (!hazirMi()) { return Promise.resolve(false); }
 
     /* F-2 ÖN DENETİM (U-15'in genişletilmiş hâli): yazma yetkisi yoksa istek
@@ -1253,18 +1468,116 @@
        bulutun boş olduğu KANITLANIR ve gerekiyorsa kullanıcı onayı alınır. */
     if (!durum.sonUzakZaman) { return ilkYuklemeYap(!elle, cakismaDenemesi); }
 
-    /* H.8-B: gövde ve damga kilit ALINMADAN hazırlanır. `gonderiGovdesi()`
+    /* H.8-B: gövde istek kilidi ALINMADAN hazırlanır. `gonderiGovdesi()`
        beklenmedik bir hatayla düşerse (bozuk/döngüsel veri) `istekSuruyor`
-       açık kalmamalı; aksi hâlde kilit sonsuza dek true kalır ve eşitleme
-       kilitlenir (`boslugaBekle` hiç boşalmaz). */
-    var zaman = new Date().toISOString();
-    var govde = gonderiGovdesi();
-    var gonderilenSurum = durum.degisiklikNo;
-    /* Satirin bizde gorulen son damgasi: kosullu yazmanin referansi. */
-    var gorulen = durum.sonUzakZaman;
+       açık kalmaz; aksi hâlde kilit sonsuza dek true kalır ve eşitleme
+       kilitlenir (`boslugaBekle` hiç boşalmaz). Gövde yazma öncesi okumadan
+       sonra yalnız `denetim` alanı için güncellenir. */
+    var govdeTaslak = null;
+    try {
+      govdeTaslak = gonderiGovdesi();
+    } catch (hata) {
+      hataDurumu(hata, !elle);
+      return Promise.resolve(false);
+    }
 
     istekSuruyor = true;
     asama('senkron');
+
+    /* MC-3 Faz 0-B — YAZMA ÖNCESİ GÜNCEL SATIR. Gövde yerel depodan üretildiği
+       için başka cihazların bulut izi ezilebilirdi: satır yazmadan hemen önce
+       okunur/doğrulanır ve uzak iz YALNIZ giden gövdede yerel izle birleştirilir.
+       Kapılardan biri geçilmezse eski/doğrulanmamış gövde gönderilmez. */
+    var onYazma = null;
+    try {
+      onYazma = yazmaOncesiSatir(bilinenSatir);
+    } catch (hata) {
+      istekSuruyor = false;
+      hataDurumu(hata, !elle);
+      return Promise.resolve(false);
+    }
+    return onYazma.then(function (dogrulanan) {
+      if (!dogrulanan) {
+        /* Satır okunamadı, oda uyuşmuyor, şema ya da zaman damgası geçersiz:
+           doğrulanmamış gövdeyle yazma yapılmaz (fail-closed); yerel veri durur. */
+        istekSuruyor = false;
+        cekimAyarla('bozuk_kayit',
+          'Ortak kayıttaki güncel kayıt doğrulanamadı (oda/şema/zaman damgası); ' +
+          'hiçbir veri yazılmadı.');
+        asama('hazir');
+        return false;
+      }
+      return kosulluYaz(dogrulanan, elle, cakismaDenemesi, govdeTaslak);
+    }, function (hata) {
+      /* Yazma öncesi GET başarısız: hiçbir yazma yapılmaz, yerel veri korunur. */
+      istekSuruyor = false;
+      hataDurumu(hata, !elle);
+      return false;
+    });
+  }
+
+  /* Koşullu yazma (CAS): gövde, doğrulanmış uzak iz ile yerel izin birleşimini
+     taşır. `istekSuruyor` kilidi burada AÇIK kalır; her hata yolu kilidi bırakır
+     (aksi hâlde eşitleme kilitlenir ve `boslugaBekle` hiç boşalmaz). */
+  function kosulluYaz(dogrulanan, elle, cakismaDenemesi, govdeTaslak) {
+    var gonderilenSurum = durum.degisiklikNo;
+    /* Yeni damga, doğrulanan damgadan KESİNLİKLE sonradır (aynı milisaniyeye
+       iki yazma düşerse damga ilerlemez ve eşitleme "yazdım ama damga
+       değişmedi" kısır turuna girer). */
+    var zaman = yeniZamanDamgasi(dogrulanan && dogrulanan.guncelleme);
+    var govde = (govdeTaslak && typeof govdeTaslak === 'object') ? govdeTaslak : null;
+    var birlesim = null;
+    try {
+      if (!govde) { govde = gonderiGovdesi(); }
+      var yerelVeri = (ISG.depo && typeof ISG.depo.al === 'function') ? ISG.depo.al() : null;
+      /* Yerel iz + son doğrulanmış bulut izi: başka cihazların iz kayıtları
+         silinmez. Uzak kayıtlar yerel depoya YAZILMAZ (yalnız gövdeye girer). */
+      birlesim = denetimBirlestir(yerelVeri && yerelVeri.denetim,
+        dogrulanan.denetim);
+    } catch (hata) {
+      istekSuruyor = false;
+      hataDurumu(hata, !elle);
+      return Promise.resolve(false);
+    }
+    if (!birlesim || !Array.isArray(birlesim.liste)) {
+      /* Birleşim üretilemedi (beklenmeyen durum): sessizce boş/eksik iz
+         yazmak yerine hiç yazılmaz. */
+      istekSuruyor = false;
+      hataDurumu(yerelHata('Denetim izi birleştirilemedi; hiçbir veri yazılmadı.'), !elle);
+      return Promise.resolve(false);
+    }
+    if (birlesim.tasma) {
+      /* SESSİZ KIRPMA YOK. Eski davranış gövdeyi `slice(0, DENETIM_GOVDE_SINIRI)`
+         ile kırpıyordu: en eski iz kayıtları kullanıcıya hiçbir uyarı olmadan
+         kayboluyordu. Artık açık kapasite hatası verilir: istek GÖNDERİLMEZ,
+         yerel veri ve doğrulanmış damga korunur. */
+      istekSuruyor = false;
+      cekimAyarla('denetim_siniri',
+        'Ortak denetim izi gövde sınırını (' + DENETIM_GOVDE_SINIRI + ' kayıt) aşıyor; ' +
+        'kayıtlar sessizce kırpılmadı, hiçbir veri yazılmadı.');
+      asama('hazir');
+      return Promise.resolve(false);
+    }
+    govde.denetim = birlesim.liste;
+    /* CAS referansı: yerel gövdenin DAYANDIĞI sürüm (`durum.sonUzakZaman`).
+       DİKKAT — taze okunan `dogrulanan.guncelleme` referans olarak KULLANILAMAZ:
+       yerel gövde yalnız yerel değişiklikleri taşır, başka cihazın `isyerleri`
+       değişikliğini taşımaz. Taze damgayla koşullu yazma her zaman 1 satır
+       döndürür ve başka cihazın kaydı sessizce EZİLİR (lost update).
+       Bayat referansın 0 satır döndürmesi bir HATA DEĞİL, koruma mekanizmasının
+       çalışmasıdır: istemci çekip birleştirir ve gövdeyi yeniden kurar.
+       Damga geçerli ISO değilse koşullu yazma kurulmaz (fail-closed). */
+    var gorulen = durum.sonUzakZaman;
+    if (!ISO_ZAMAN_KALIBI.test(String(gorulen || ''))) {
+      istekSuruyor = false;
+      durum.kirli = true;
+      kaydetDurum();
+      cekimAyarla('bozuk_kayit',
+        'Yerel gövdenin dayandığı bulut sürümü doğrulanamadı (zaman damgası geçersiz); ' +
+        'hiçbir veri yazılmadı.');
+      asama('hazir');
+      return Promise.resolve(false);
+    }
     /* KOSULLU YAZMA (compare-and-swap): satir yalnizca bizdeki damga henuz
        yerindeyse guncellenir. Bizim gormedigimiz bir baska cihaz yazdiysa
        sunucu sifir satir dondurur; boylece onun kayitlari ustumuze yazilmaz. */
@@ -1303,7 +1616,16 @@
           hataDurumu(yerelHata('Bulutta eszamanli degisiklik var; tekrar deneyin.'), !elle);
           return false;
         }
-        return cek(true).then(function () {
+        /* Çakışma sayacı çekme boyunca TAŞINIR: çek → yeniden yaz zinciri
+           sayacı sıfırlarsa CAKISMA_DENEME sınırı işlevsiz kalır (sınırsız
+           PATCH turu). */
+        /* TUR İÇİ ÇİFT YAZMA YOK: tamCek, doğrulanmış satırı gövdeye katarak
+           yazmayı kendisi dener. O deneme yapıldıysa burada ikinci bir
+           gonder() açılmaz; açılırsa her seviye bir kez daha yazar ve deneme
+           bütçesi ikiye katlanır (aynı bayat gövde için iki kat istek). */
+        cekimdeYazmaDenendi = false;
+        return cek(true, deneme).then(function (cekimSonucu) {
+          if (cekimdeYazmaDenendi) { return cekimSonucu; }
           return durum.kirli ? gonder(elle, deneme) : true;
         });
       }
@@ -1365,15 +1687,17 @@
   }
 
   /* Buluttaki kaydi cekip yerelle birlestirir. `sessiz` true iken once yalnizca
-     damga yoklanir; degisiklik yoksa buyuk govde indirilmez. */
-  function cek(sessiz) {
+     damga yoklanir; degisiklik yoksa buyuk govde indirilmez.
+     `cakismaDenemesi`: çakışma turu sayacı — çekme sonrası yeniden yazma
+     denemesi bu sayacı DEVAM ETTİRİR (sayaç sıfırlanırsa deneme sınırsız olur). */
+  function cek(sessiz, cakismaDenemesi) {
     if (!hazirMi()) { return Promise.resolve(false); }
     if (istekSuruyor) { return Promise.resolve(false); }
 
     /* Yerel degisiklik beklersek birlestirme icin govdeye muhtaciz; ayrica
        elle yapilan istekte icerik hemen tazelenir. */
     var yoklanabilir = sessiz && !durum.kirli && !!durum.sonUzakZaman;
-    if (!yoklanabilir) { return tamCek(sessiz); }
+    if (!yoklanabilir) { return tamCek(sessiz, cakismaDenemesi); }
 
     var gorulen = durum.sonUzakZaman;
     istekSuruyor = true;
@@ -1382,16 +1706,21 @@
       var satirlar = govdeDizisi(gelen);
       /* Damga yanıtı okunamadıysa "değişiklik yok" DENEMEZ: sessiz tur,
          durumu doğrulamak için tam çekmeye devam eder. */
-      if (!satirlar) { return tamCek(sessiz); }
+      if (!satirlar) { return tamCek(sessiz, cakismaDenemesi); }
       var satir = satirlar[0] || null;
       var uzak = satir ? String(satir.guncelleme || '') : '';
-      if (uzak && uzak === gorulen) {
+      /* Damga karşılaştırması AN duyarlıdır: sunucu aynı anı farklı yazımla
+         döndürebilir (`.123Z` ↔ `.123000+00:00`); ham metin eşitliği bu
+         durumda her turda gereksiz tam gövde indiriyordu. */
+      if (zamanEsitMi(uzak, gorulen)) {
         /* Bulut zaten bizim surumde: govde indirilmez, pille dostu tur biter.
            Basarili yoklama satirin VAR oldugunu kanitlar: onceki gecici sonuc
            (ag hatasi, bosluk dogrulanamadi, onay bekliyor...) artik gecerli
            degildir. Yoksa arayuz duzelen baglantidan sonra da eski hatayi
            gostermeye devam ederdi. */
         durum.sonCekme = new Date().toISOString();
+        /* Sunucunun HAM damgası saklanır: CAS referansı birebir aynı metin olsun. */
+        if (uzak) { durum.sonUzakZaman = uzak; }
         if (GECICI_CEKIM[durum.cekim]) {
           durum.cekim = 'veri_var';
           durum.cekimMesaj = '';
@@ -1401,7 +1730,7 @@
         kaydetDurum();
         return false;
       }
-      return tamCek(sessiz);
+      return tamCek(sessiz, cakismaDenemesi);
     }).catch(function (hata) {
       istekSuruyor = false;
       hataDurumu(hata, sessiz);
@@ -1409,7 +1738,7 @@
     });
   }
 
-  function tamCek(sessiz) {
+  function tamCek(sessiz, cakismaDenemesi) {
     if (!hazirMi()) { return Promise.resolve(false); }
     if (istekSuruyor) { return Promise.resolve(false); }
 
@@ -1445,26 +1774,28 @@
           asama('hazir');
           return false;
         }
-        return gonder(!sessiz);
+        /* Yazma bu turda denendi: çağıran aynı tur için ikinci bir yazma
+           turu açmaz (deneme bütçesi ikiye katlanmaz). */
+        cekimdeYazmaDenendi = true;
+        return gonder(!sessiz, cakismaDenemesi);
       }
 
       var uzak = String(satir.guncelleme || '');
 
-      /* Satır var ama gövdesi okunamıyor: üzerine KÖRLEMESİNE yazılmaz.
-         Damga biliniyorsa koşullu yazma (CAS) güvenlidir: yalnızca bu damga
-         hâlâ geçerliyse yazar; değilse çakışma akışı devreye girer. */
+      /* Satır var ama gövdesi okunamıyor. P2-2: OTOMATİK ONARIM YOK.
+         Eskiden damga benimsenip koşullu yazma deneniyordu; bu, okunamayan
+         kaydı körlemesine ezen bir "onarım" turu açıyor ve her yoklamada yeni
+         bir yazma denemesi üretiyordu (bozuk kayıt + kirli yerel veri =
+         durmayan PATCH döngüsü). Artık tur burada biter: bulut kaydına
+         dokunulmaz, yerel veri korunur, damga BENİMSENMEZ (sonraki turlar da
+         bu kaydı "doğrulanmış" sanıp yazmaya kalkmaz) ve durum açıkça yazılır. */
       if (!satir.veri || typeof satir.veri !== 'object') {
-        if (!uzak) {
-          cekimAyarla('bozuk_kayit',
-            'Ortak kayıtta okunamayan bir kayıt var ve damgası yok; hiçbir veri yazılmadı.');
-          asama('hazir');
-          return false;
-        }
-        durum.sonUzakZaman = uzak;
         cekimAyarla('bozuk_kayit',
-          'Ortak kayıttaki kayıt okunamadı; koşullu yazmayla onarılacak.');
-        if (!durum.kirli && !yerelVeriVarMi()) { return false; }
-        return gonder(!sessiz);
+          'Ortak kayıttaki kayıt okunamadı (gövde geçersiz); otomatik onarım ' +
+          'yapılmaz, hiçbir veri yazılmadı. Ortak kaydı elle denetleyin.');
+        asama('hazir');
+        kaydetDurum();
+        return false;
       }
       /* Sağlıklı bir kayıt okundu: önceki geçici sonuç (boş doğrulanamadı,
          onay bekliyor, bozuk yanıt...) artık geçerli değildir. */
@@ -1473,7 +1804,7 @@
         durum.cekimMesaj = '';
       }
       kanitBasarisiz = false;
-      if (!durum.kirli && uzak && uzak === durum.sonUzakZaman) {
+      if (!durum.kirli && zamanEsitMi(uzak, durum.sonUzakZaman)) {
         asama('hazir');
         kaydetDurum();
         return false;
@@ -1489,7 +1820,12 @@
       if (!sonuc) {
         /* Birleştirme yoksa (eski depo) güvenli tarafta kal: kirli yerel veri
            buluta yazılır, temiz cihaz uzak veriyi alır. */
-        if (durum.kirli) { return gonder(!sessiz); }
+        if (durum.kirli) {
+          /* Bu çekme turu yazmayı ÜSTLENDİ (bkz. diğer yazma yolları):
+             çağıran aynı tur için ikinci bir yazma açmaz. */
+          cekimdeYazmaDenendi = true;
+          return gonder(!sessiz, cakismaDenemesi);
+        }
         uygula(satir.veri, uzak, sessiz);
         asama('hazir');
         kaydetDurum();
@@ -1549,7 +1885,13 @@
             'Ortak kayıttaki kaydın damgası okunamadı; hiçbir veri yazılmadı.');
           return false;
         }
-        return gonder(!sessiz);
+        /* Bu turda OKUNMUŞ ve doğrulanmış satır yazma adımına taşınır: giden
+           gövde onun iz kayıtlarıyla birleştirilir, ikinci bir GET açılmaz.
+           Çakışma sayacı da taşınır (çek → yaz zinciri sayacı sıfırlamamalı).
+           `cekimdeYazmaDenendi`: bu çekme turu yazmayı ÜSTLENDİ; çağıran aynı
+           tur için ikinci bir yazma açmaz. */
+        cekimdeYazmaDenendi = true;
+        return gonder(!sessiz, cakismaDenemesi, satir);
       }
       return sonuc.uzakFazla;
     }).catch(function (hata) {
@@ -1905,7 +2247,8 @@
     /* Son çekme/yazma turunun sınıflandırılmış sonucu (teşhis ve test için):
        veri_var | bos | bos_dogrulanamadi | onay_bekliyor | onay_verilmedi |
        yetki_yok | bozuk_yanit | bozuk_kayit | yazma_basarili |
-       yazma_belirsiz | yazma_yok */
+       yazma_belirsiz | yazma_yok | http_hatasi | ag_hatasi | zaman_asimi |
+       destek_yok | denetim_siniri */
     cekimDurumu: function () {
       return { cekim: durum.cekim || '', mesaj: durum.cekimMesaj || '' };
     },

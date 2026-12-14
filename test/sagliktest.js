@@ -64,19 +64,26 @@ const goruntuleyici = {
   id: 'u-gozetmen', adSoyad: 'Gozetmen Ali Kaya', eposta: 'gozetmen@site.local', sifre: '1234',
   gorev: 'Destek personeli', rol: 'goruntuleyici', isyerleri: ['isyeri-A', 'isyeri-B'], aktiv: true
 };
+/* B3 fikstürü: kurum çapında salt okunur OSGB Müdürü hesabı. Kapsamı VARDIR
+   (kendi kurumunun iki işyeri) ama sağlık verisi erişimi merkezi yetkilendirmede
+   kapalıdır; bu ayrım B3 testlerinin dayanağıdır. Hesap sentetiktir. */
+const osgbMudur = {
+  id: 'u-osgb', adSoyad: 'OSGB Muduru', eposta: 'osgb@site.local', sifre: '1234',
+  gorev: 'OSGB müdürü', rol: 'osgbMuduru', kurumId: 'kur-test', isyerleri: [], aktiv: true
+};
 const baslangic = ISG.BOS_VERI();
 baslangic.anaHat = 'test';
 baslangic.ayarlar.kurum = 'Test Kurumu';
 baslangic.isyerleri = [
-  { id: 'isyeri-A', ad: 'A Tesisi', kod: 'A', tehlikeSinifi: 'Tehlikeli', aktiv: true },
-  { id: 'isyeri-B', ad: 'B Tesisi', kod: 'B', tehlikeSinifi: 'Az Tehlikeli', aktiv: true }
+  { id: 'isyeri-A', ad: 'A Tesisi', kod: 'A', tehlikeSinifi: 'Tehlikeli', kurumId: 'kur-test', aktiv: true },
+  { id: 'isyeri-B', ad: 'B Tesisi', kod: 'B', tehlikeSinifi: 'Az Tehlikeli', kurumId: 'kur-test', aktiv: true }
 ];
 baslangic.personel = [
   { id: 'p1', sicil: 'S-001', adSoyad: 'Ayşe Demir', isyeriId: 'isyeri-A', gorev: 'Operatör', aktiv: true },
   { id: 'p2', sicil: 'S-002', adSoyad: 'Fatma Şeker', isyeriId: 'isyeri-A', gorev: 'Kalite kontrol', aktiv: true },
   { id: 'p3', sicil: 'S-003', adSoyad: 'Murat Çelik', isyeriId: 'isyeri-B', gorev: 'Depo görevlisi', aktiv: true }
 ];
-baslangic.kullanicilar = [yonetici, yetkili, goruntuleyici];
+baslangic.kullanicilar = [yonetici, yetkili, goruntuleyici, osgbMudur];
 baslangic.denetim = [];
 ISG.depo.geriYukle(baslangic);
 
@@ -284,16 +291,71 @@ function girisYap(kullanici) {
   ok(!dugme('saglik-sil'), 'yetkili silme düğmesi göremez');
   ok(satirlar().length === 0 && govde().indexOf('Yönetici onayı gerekli') >= 0, 'onaysız yetkili sağlık verisini göremez');
 
+  /* 11b) B3 (S2): OSGB Müdürü sağlık verisine hiçbir yoldan erişemez.
+     Kurum çapında salt okunur izleme rolüdür; yönetici onaylı erişim talebi
+     bile okuma açmaz. Denenen yollar: liste, detay (kayıt kimliğiyle), doğrudan
+     depo (liste/arama/sayım), çalışma kitabı (depo + servis) ve ekran. Bütün
+     hesaplar ve kayıtlar sentetiktir; gerçek sağlık verisi kullanılmaz. */
+  console.log('\n11b) B3: OSGB Müdürü sağlık verisi kapsamı dışında');
+  girisYap(osgbMudur);
+  ok(ISG.yetki.kapsam().length === 2 && ISG.yetki.kapsam().indexOf('isyeri-A') > -1,
+    'OSGB Müdürü kendi kurumunun işyerlerini kapsar', ISG.yetki.kapsam().join(','));
+  ok(ISG.yetki.rolTanimi('osgbMuduru').saltOkunur === true, 'OSGB Müdürü salt okunur rol');
+  ok(!saglikFormu() && !dugme('saglik-sil') && !dugme('saglik-disa-aktar'),
+    'OSGB Müdürüne yazma/aktarma düğmesi basılmıyor');
+  ok(ISG.yetki.saglikGoruntule() === false, 'B3: sağlık görüntüleme izni kapalı (onaysız)');
+  tikla('saglik-erisim-talep');
+  girisYap(yonetici);
+  ok(!!dugme('saglik-erisim-onay'), 'yönetici OSGB Müdürünün erişim talebini görür');
+  tikla('saglik-erisim-onay');
+  const gizliKayit = ISG.depo.saglikTakipListe('', '')[0];
+  ok(!!gizliKayit, 'sağlık kaydı denetim için hazır (yönetici görüyor)');
+  girisYap(osgbMudur);
+  ok(ISG.depo.saglikErisimTalepleri().some((t) => t.durum === 'onaylandi'),
+    'B3: talep onaylandı (ret nedeni onay eksikliği değil)');
+  ok(ISG.yetki.saglikGoruntule() === false, 'B3: onaylı talebe rağmen görüntüleme izni yok');
+  let osgbListeHatasi = '';
+  try { ISG.saglikTakip.listele('', ''); } catch (hata) { osgbListeHatasi = hata.message; }
+  ok(/yönetici onayı/i.test(osgbListeHatasi), 'B3: sağlık listesi okunamıyor', osgbListeHatasi);
+  ok(ISG.depo.saglikTakipListe('', '').length === 0, 'B3: doğrudan depo listesi boş dönüyor',
+    String(ISG.depo.saglikTakipListe('', '').length));
+  ok(ISG.depo.saglikTakipBul(gizliKayit.id) === null, 'B3: kayıt kimliğiyle detay okunamıyor');
+  ok(ISG.depo.saglikTakipSay('p1') === 0 && ISG.depo.saglikTakipIsyeriSay('isyeri-A') === 0,
+    'B3: kişi/işyeri sağlık kaydı sayımı sıfır dönüyor');
+  ok(ISG.depo.saglikCalismaKitaplari().length === 0 && ISG.depo.saglikCalismaKitabiBul('isyeri-A') === null,
+    'B3: çalışma kitabı depo kapıları kapalı');
+  ok(ISG.saglikCalismaKitabi.kitap('isyeri-A') === null && ISG.saglikCalismaKitabi.ozetListe().length === 0,
+    'B3: çalışma kitabı servisi veri döndürmüyor');
+  ok(ISG.yetki.saglikIzin('ekle') === false && ISG.yetki.saglikIzin('disaAktar') === false,
+    'B3: sağlık yazma/dışa aktarma izni yok');
+  ok(satirlar().length === 0 && govde().indexOf('Yönetici onayı gerekli') >= 0,
+    'B3: ekranda hiçbir sağlık satırı basılmıyor');
+
+  /* 11c) B3 pozitif regresyon: onaylı Görüntüleyici okumaya devam eder.
+     `sagliktest.js` 280. satırdaki mevcut pozitif beklenti korunur; burada
+     depo katmanındaki karşılığı da doğrulanır. */
+  girisYap(goruntuleyici);
+  ok(ISG.yetki.saglikGoruntule() === true, 'B3: onaylı Görüntüleyici sağlık verisi görebiliyor');
+  ok(satirlar().length === 3, 'B3: Görüntüleyici listesi 3 satır (davranış korundu)', String(satirlar().length));
+  ok(ISG.depo.saglikTakipListe('', '').length === 3,
+    'B3: Görüntüleyici depodan kendi kapsamını okuyabiliyor', String(ISG.depo.saglikTakipListe('', '').length));
+  ok(!saglikFormu() && !dugme('saglik-sil'), 'B3: Görüntüleyici salt okunur kalıyor');
+
   /* 12) Silme yalnız yöneticide (onay kutusu üretim akışındaki gibi). */
   girisYap(yonetici);
   const onceki = ISG.saglikTakip.listele('', '').length;
   tikla('saglik-sil', k2.id);
   ok(ISG.saglikTakip.listele('', '').length === onceki - 1, 'yönetici kaydı sildi');
   ok(!kayitBul('p2'), 'silinen kayıt listede değil');
+  const kalanKayit = ISG.depo.saglikTakipListe('', '')[0];
   girisYap(yetkili);
   let reddedildi = false;
-  try { ISG.saglikTakip.sil(ISG.depo.saglikTakipListe('', '')[0].id); } catch (hata) { reddedildi = /yalnızca yönetici/i.test(hata.message); }
+  ok(ISG.depo.saglikTakipListe('', '').length === 0,
+    'K-03: yetkili doğrudan depo okumasıyla sağlık kaydı sayamıyor');
+  try { ISG.saglikTakip.sil(kalanKayit.id); } catch (hata) { reddedildi = /yalnızca yönetici/i.test(hata.message); }
   ok(reddedildi, 'yetkili kaydı silemez');
+  girisYap(yonetici);
+  ok(ISG.depo.saglikTakipBul(kalanKayit.id) !== null, 'reddedilen silme kaydı bozmadı');
 
   /* 13) Rapor metni sevk ve yasağı taşıyor. */
   girisYap(yonetici);

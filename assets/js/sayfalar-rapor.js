@@ -2101,7 +2101,12 @@
     var o = ISG.yetki ? ISG.yetki.oturum() : null;
     var rol = o && ISG.yetki ? ISG.yetki.rolTanimi(o.rol) : null;
     var onaylayabilir = !!(rol && rol.onaylar);
-    var saglikTalepleri = onaylayabilir && ISG.saglikTakip ? ISG.saglikTakip.erisimTalepleri().filter(function (t) { return t.durum === 'bekliyor'; }) : [];
+    /* P0 (K-03): sağlık erişim talebi satırları yalnız sağlık verisi kapsamı
+       olan yöneticilere açıktır. `onaylayabilir` sağlık dışı onay kuyruğunu da
+       yönettiği için DEĞİŞTİRİLMEZ; yalnız sağlık satırları sistem
+       yöneticisine kapatılır. */
+    var saglikKarari = onaylayabilir && !(rol && rol.sistem === true);
+    var saglikTalepleri = saglikKarari && ISG.saglikTakip ? ISG.saglikTakip.erisimTalepleri().filter(function (t) { return t.durum === 'bekliyor'; }) : [];
     var saglikSatirlari = saglikTalepleri.map(function (t) {
       return '<div class="onay-satir"><div class="onay-satir-bilgi"><strong>Sağlık verisi erişimi · ' + kacis(t.kullaniciAd || '') + '</strong><span>' + kacis(t.eposta || '') + ' · ' + kacis(ISG.yetki.rolTanimi(t.rol).ad) + '</span><span class="kucuk">Erişim onayı talep edildi. Sağlık satırları bu isteğe eklenmez.</span></div><div class="sag"><button type="button" class="dugme kucuk ikincil" data-islem="saglik-erisim-ret" data-id="' + kacis(t.id) + '">Reddet</button><button type="button" class="dugme kucuk birincil" data-islem="saglik-erisim-onay" data-id="' + kacis(t.id) + '">Erişim ver</button></div></div>';
     }).join('');

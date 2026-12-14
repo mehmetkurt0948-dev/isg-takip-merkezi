@@ -569,6 +569,11 @@ async function bolumD() {
   const gonderKod = jsYorumsuz(dosyaOku('assets/js/bulut.js')).split('function gonder(')[1] || '';
   ok(/var gorulen = durum\.sonUzakZaman;/.test(gonderKod),
     'D4: koşullu yazmanın referansı (gorulen) doğrudan satır damgasından alınıyor');
+  /* MC-3 Faz 0: referans HAM sunucu dizesidir ve geçerliliği denetlenir.
+     Geçersiz damgayla koşullu yazma KURULMAZ (fail-closed): aksi hâlde
+     `guncelleme=eq.` koşulu sunucuda hiçbir satırla eşleşmez/yanlış eşleşir. */
+  ok(/if \(!ISO_ZAMAN_KALIBI\.test\(String\(gorulen \|\| ''\)\)\)/.test(gonderKod),
+    'D4: CAS referansının ISO geçerliliği yazma öncesi denetleniyor (fail-closed)');
   ok(/if \(!durum\.sonUzakZaman\) \{ return ilkYuklemeYap\(/.test(gonderKod),
     'D4: damga bilinmiyorken KOŞULSUZ upsert YOK — yazma ilk yükleme akışına devredilir');
 

@@ -1327,6 +1327,24 @@
      JSON'una hiçbir zaman eklenmez. */
   ESITLEME_ANAHTARLARI = ESITLEME_ANAHTARLARI.filter(function (anahtar) { return anahtar !== 'saglikTakip'; });
 
+  /* Yerel-only alanlar: birleşimde GELEN kopyadan alınmaz, bu cihazdaki
+     kopya korunur. Denetim izi cihazın kendi işlem geçmişidir; başka cihazın
+     (ya da eski bir bulut kopyasının) kaydı bu cihazdaki izi silemez, ezemez,
+     çoğaltamaz (PAKET-BC-01 §9.2 K-2 = yerel-only, MC-3 Faz 0).
+     Yalnız BİRLEŞTİRME yönü kapatılır; buluttaki mevcut satır bu kararla
+     silinmez (bulut gövdesi ayrı fazın konusudur). */
+  var YEREL_ONLY_ANAHTARLARI = ['denetim'];
+
+  /* Karşılaştırma (esitlemeOzeti) kümesi: yerel-only alanlar dışarıda kalır.
+     İki cihazın kendi izleri tanımı gereği farklıdır; iz karşılaştırmaya
+     girseydi her turda "yazılacak yenilik" doğar, cihazlar birbirinin izini
+     buluta yazıp dururdu (senkron salınımı — PAKET-BC-01 §9.2.1 M3).
+     İz gönderilen gövdede kalır (Faz 1 konusu) ama tek başına yeniden yazma
+     tetiklemez; bu yüzden yerelFazla/uzakFazla bayrakları kararlıdır. */
+  var KARSILASTIRMA_ANAHTARLARI = ESITLEME_ANAHTARLARI.filter(function (anahtar) {
+    return YEREL_ONLY_ANAHTARLARI.indexOf(anahtar) === -1;
+  });
+
   /* Silinen kayıtların mezar taşları bu süre sonunda birleşimden düşer. */
   var MEZAR_OMRU_GUN = 120;
 
@@ -1771,11 +1789,48 @@
     }).join(',') + '}';
   }
 
+  /* Yerel-only bir alanın senkron defteri kodu (ör. 'denetim|dn-1'): bu
+     damgalar da karşılaştırma dışıdır. Yoksa iz değişikliği defterdeki damga
+     farkıyla yine "buluta yazılacak yenilik" sayılır ve salınım sürerdi. */
+  function yerelOnlyKodu(kod) {
+    return YEREL_ONLY_ANAHTARLARI.some(function (anahtar) {
+      return String(kod).indexOf(anahtar + '|') === 0;
+    });
+  }
+
+  /* Yerel-only alanları hedef veriye YEREL depodan geri koyar. Birleştirme,
+     yükleme ve içe aktarma yollarının hepsi bu TEK noktayı kullanır; aynı
+     koruma her yolda ayrı ayrı (ve tutarsız) yazılmaz (MC-3 Faz 0-A).
+     Kaynakta dizi yoksa boş dizi konur: alan hiçbir koşulda uzaktan gelmez. */
+  function yerelOnlyKoru(hedef, kaynak) {
+    YEREL_ONLY_ANAHTARLARI.forEach(function (anahtar) {
+      hedef[anahtar] = (kaynak && Array.isArray(kaynak[anahtar])) ? kaynak[anahtar] : [];
+    });
+    return hedef;
+  }
+
   function esitlemeOzeti(veri) {
     if (!veri) { return ''; }
     var kopya = {};
-    Object.keys(veri).forEach(function (anahtar) { kopya[anahtar] = veri[anahtar]; });
-    ESITLEME_ANAHTARLARI.forEach(function (anahtar) {
+    Object.keys(veri).forEach(function (anahtar) {
+      if (YEREL_ONLY_ANAHTARLARI.indexOf(anahtar) !== -1) { return; }
+      kopya[anahtar] = veri[anahtar];
+    });
+    /* Eski sürümlerin bıraktığı yerel-only damgaları da özetten ayıklanır. */
+    if (kopya.senkron && typeof kopya.senkron === 'object') {
+      var senkron = {};
+      Object.keys(kopya.senkron).forEach(function (alan) { senkron[alan] = kopya.senkron[alan]; });
+      ['kayit', 'silinen'].forEach(function (alan) {
+        if (!senkron[alan] || typeof senkron[alan] !== 'object') { return; }
+        var temiz = {};
+        Object.keys(senkron[alan]).forEach(function (kod) {
+          if (!yerelOnlyKodu(kod)) { temiz[kod] = senkron[alan][kod]; }
+        });
+        senkron[alan] = temiz;
+      });
+      kopya.senkron = senkron;
+    }
+    KARSILASTIRMA_ANAHTARLARI.forEach(function (anahtar) {
       kopya[anahtar] = (veri[anahtar] || []).slice().sort(function (a, b) {
         return String((a && a.id) || '') < String((b && b.id) || '') ? -1 : 1;
       });
@@ -1846,6 +1901,11 @@
     });
     sonuc.surum = uzak.surum || yerel.surum;
     veriTamamla(sonuc);
+    /* Yerel-only alanlar (denetim izi) en SONDA yerelden geri konur: yukarıda
+       senkronBirlestir() bir mezar taşını uygulayıp kaydı düşürebilir, kayıt
+       seçimi de bulut kopyasını kazanabilir. Bu cihazın izi her iki durumda da
+       korunur (PAKET-BC-01 §9.2 K-2 / MC-3 Faz 0). */
+    yerelOnlyKoru(sonuc, yerel);
 
     return {
       veri: sonuc,
@@ -1939,6 +1999,11 @@
       var veri = veriTamamla(girdi);
       /* Eski/uzak JSON içindeki sağlık satırları kasaya aktarılmaz. */
       veri.saglikTakip = [];
+      /* Yerel-only alanlar (denetim izi) ortak kayıttan gelmez: bu cihazda
+         üretilmiş iz korunur, buluttan gelen iz yüklenmez (PAKET-BC-01 §9.2
+         K-2 / MC-3 Faz 0). Bulut satırındaki kayıtlar SİLİNMEZ; yalnız bu
+         cihazın deposuna alınmaz. */
+      yerelOnlyKoru(veri, depoDurumu.veri);
       /* B3 (2.29.0): paylaşılan kayıttan gelen parola güvenilmez; varsayılan
          olarak yok sayılır ve cihazdaki kayıtlı parola korunur (bkz.
          sifreKuraliUygula). Kullanıcı güncelleme sonrası kilitlenmez. */
@@ -2011,6 +2076,13 @@
         throw new Error('Dosya biçimi tanınmadı: işyerleri ve personel dizileri gerekli.');
       }
       veriTamamla(veri);
+      /* MC-3 Faz 0-A: içe aktarılan verideki (yedek dosyası ya da bulut
+         yedeği) denetim izi bu cihazın deposuna AKTARILMAZ. Yerel iz korunur;
+         gelen alan boş, eksik ya da farklı olsa da yerel kayıtlar silinmez,
+         ezilmez, çoğaltılmaz (PAKET-BC-01 §9.2 K-2). Diğer alanların içe
+         aktarma davranışı DEĞİŞMEZ; koruma tek noktada (yerelOnlyKoru)
+         uygulanır, böylece yükle/birleştir/içe aktar aynı kuralı izler. */
+      yerelOnlyKoru(veri, depoDurumu.veri);
       depoDurumu.veri = veri;
       /* İçe aktarma bilinçli bir kullanıcı işlemidir: yedekteki kayıtlar bu
          cihazda yeni değişiklik sayılır ve bulut birleşiminde öne geçer.

@@ -681,12 +681,17 @@
        izni yoksa ekran kapanmaz, erişim talebi sunulur. */
     var saglikIzinleri = Y.saglikIzin ? Y.saglikIzin() : { goruntule: false, ekle: false, duzenle: false, sil: false };
     var yonetir = saglikIzinleri.ekle === true;
+    /* K-03: sistem yöneticisi sağlık verisi görmez; ekranda erişim talebi
+       düğmesi de sunulmaz (talep oluşturma kapısı da kapalıdır). */
+    var sistemRolu = rol.sistem === true;
     if (!saglikIzinleri.goruntule) {
       var kendiTalep = ISG.depo.saglikErisimTalepleri().filter(function (t) { return t.kullaniciId === o.kullaniciId; })[0];
-      var onaylayabilir = rol.yonetir === true;
+      /* P0 (K-03): `yonetir` tek başına erişim talebi listesini göstermez;
+         sistem yöneticisi sağlık erişim talebi akışının dışındadır. */
+      var onaylayabilir = rol.yonetir === true && !sistemRolu;
       var talepler = onaylayabilir ? ISG.saglikTakip.erisimTalepleri().filter(function (t) { return t.durum === 'bekliyor'; }) : [];
-      return '<section class="sayfa saglik-sayfa"><div class="sayfa-ust"><div class="sayfa-baslik"><span class="kurum">SAĞLIK TAKİBİ</span><h1>Yönetici onayı gerekli</h1><p>Sağlık bilgileri yalnızca yönetici tarafından erişim izni verilen hesaplara açılır.</p></div></div>' +
-        (onaylayabilir ? '<div class="kart"><h2>Bekleyen erişim talepleri</h2>' + (talepler.length ? talepler.map(function (t) { return '<div class="kullanici-satir"><strong>' + kacis(t.kullaniciAd) + '</strong><span>' + kacis(t.eposta) + '</span><button class="dugme ikincil" data-islem="saglik-erisim-ret" data-id="' + kacis(t.id) + '">Reddet</button><button class="dugme birincil" data-islem="saglik-erisim-onay" data-id="' + kacis(t.id) + '">Erişim ver</button></div>'; }).join('') : '<p>Bekleyen talep yok.</p>') + '</div>' : '<div class="kart"><h2>Sağlık verisi erişimi</h2><p>' + (kendiTalep && kendiTalep.durum === 'bekliyor' ? 'Erişim talebiniz yönetici onayı bekliyor.' : (kendiTalep && kendiTalep.durum === 'reddedildi' ? 'Talebiniz reddedildi. Yeniden erişim isteyebilirsiniz.' : 'Sağlık listesini ve kayıtlarını görüntülemek için erişim talep edin.')) + '</p>' + (kendiTalep && kendiTalep.durum === 'bekliyor' ? '' : '<button class="dugme birincil" data-islem="saglik-erisim-talep">Yönetici onayı iste</button>') + '</div>') + '</section>';
+      return '<section class="sayfa saglik-sayfa"><div class="sayfa-ust"><div class="sayfa-baslik"><span class="kurum">SAĞLIK TAKİBİ</span><h1>' + (sistemRolu ? 'Sağlık verisi bu rolde kapalı' : 'Yönetici onayı gerekli') + '</h1><p>' + (sistemRolu ? 'Sistem yöneticisi rolü sağlık verilerine erişemez ve sağlık verisi erişim talebi oluşturamaz. Sağlık kayıtları işyeri hekimi/yetkili ya da işyeri ataması bulunan yönetici hesabıyla yönetilir.' : 'Sağlık bilgileri yalnızca yönetici tarafından erişim izni verilen hesaplara açılır.') + '</p></div></div>' +
+        (onaylayabilir ? '<div class="kart"><h2>Bekleyen erişim talepleri</h2>' + (talepler.length ? talepler.map(function (t) { return '<div class="kullanici-satir"><strong>' + kacis(t.kullaniciAd) + '</strong><span>' + kacis(t.eposta) + '</span><button class="dugme ikincil" data-islem="saglik-erisim-ret" data-id="' + kacis(t.id) + '">Reddet</button><button class="dugme birincil" data-islem="saglik-erisim-onay" data-id="' + kacis(t.id) + '">Erişim ver</button></div>'; }).join('') : '<p>Bekleyen talep yok.</p>') + '</div>' : (sistemRolu ? '' : '<div class="kart"><h2>Sağlık verisi erişimi</h2><p>' + (kendiTalep && kendiTalep.durum === 'bekliyor' ? 'Erişim talebiniz yönetici onayı bekliyor.' : (kendiTalep && kendiTalep.durum === 'reddedildi' ? 'Talebiniz reddedildi. Yeniden erişim isteyebilirsiniz.' : 'Sağlık listesini ve kayıtlarını görüntülemek için erişim talep edin.')) + '</p>' + (kendiTalep && kendiTalep.durum === 'bekliyor' ? '' : '<button class="dugme birincil" data-islem="saglik-erisim-talep">Yönetici onayı iste</button>') + '</div>')) + '</section>';
     }
 
     /* Tek işyeri seçimi: üst çubuktaki kapsam seçici hem personel kadrosunu
@@ -826,7 +831,7 @@
       '<div class="kart-ic">' + saglikFormu(duzenlenen || yeniKayit, hesap) + '</div>' +
     '</details>' : '';
     var talepKart = '';
-    if (rol.yonetir) {
+    if (rol.yonetir && !sistemRolu) {
       var bekleyenler = ISG.saglikTakip.erisimTalepleri().filter(function (t) { return t.durum === 'bekliyor'; });
       if (bekleyenler.length) {
         talepKart = '<div class="kart"><h3>Bekleyen erişim talepleri</h3>' +

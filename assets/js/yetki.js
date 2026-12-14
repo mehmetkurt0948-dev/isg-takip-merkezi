@@ -1303,6 +1303,20 @@
     var o = oturum();
     if (!o) { return false; }
     var rol = rolTanimi(o.rol);
+    /* K-03: Sistem Yöneticisi sağlık verisi OKUYAMAZ. Bu rol sistem genelini
+       yönetir; sağlık verisi özel nitelikli kişisel veri olduğu için yönetim
+       yetkisi bu veriye dönüşmez. Rol kapsamı boş olsun olmasın sonuç aynıdır:
+       okuma, yazma, silme, dışa aktarma ve erişim talebi kapalıdır. */
+    if (rol.sistem === true) { return false; }
+    /* B3 (S2): OSGB Müdürü sağlık verisi OKUYAMAZ. Kurum çapında salt okunur
+       bir izleme rolüdür; sağlık verisi özel nitelikli kişisel veri olduğu için
+       kurum kapsamı okuma hakkına dönüşmez. Ret, yönetim ve onay dallarından
+       ÖNCE verilir; böylece yönetici onaylı erişim talebi (saglikYetkiliMi) bu
+       rol için hiçbir okuma yolunu açmaz: liste, detay, doğrudan depo ve
+       çalışma kitabı aynı kararı kullanır. Genel `saltOkunur` bayrağı tek
+       başına ret koşulu DEĞİLDİR: Görüntüleyici de salt okunurdur ve onaylı
+       görüntüleme hakkını korur. */
+    if (rol.id === 'osgbMuduru') { return false; }
     /* Yönetim rolü tek başına sağlık verisi okuma hakkı vermez: kapsamı boş
        olan (ataması bulunmayan) hesap sağlık verisi göremez. Sağlık verisi
        için işyeri ataması + görüntüleme yetkisi birlikte aranır. */
@@ -2154,12 +2168,23 @@
         saglikDenetim('Sağlık kaydı yazma denemesi reddedildi (' + ad + ')', '');
         throw new Error('Sağlık kayıtlarına yalnızca yönetici ve işyeri hekimi/yetkili erişebilir.');
       }
+      /* K-03: Sistem Yöneticisi sağlık kaydı yazamaz/silemez. Kapı burada,
+         `hedefIsyeri` hesaplanmadan önce kapanır: engellenen istek kasaya hiç
+         dokunmaz ve kayıt kimliği çözülmez. */
+      if (rol.sistem === true) {
+        saglikDenetim('Sistem yöneticisi sağlık kaydı işlemi reddedildi (' + ad + ')', '');
+        throw new Error('Sistem yöneticisi sağlık verilerini değiştiremez.');
+      }
       /* Hedef işyeri: yeni kayıtta kaydın işyeri, silmede silinecek kaydın
          işyeri. Kapsam dışı işyerine yazma/silme sessizce yapılmaz. */
       var hedefIsyeri = '';
       if (ad === 'saglikTakipSil') {
-        var mevcutKayit = typeof D.saglikTakipBul === 'function'
-          ? D.saglikTakipBul(String(args[0] || '')) : null;
+        /* Kapsam kararı HAM kayıttan verilir: okuma kapısı kapsam dışı kaydı
+           null döndürdüğü için sarmalayıcı sürüm kullanılırsa silme işlemi
+           kapsam denetimini atlayabilirdi. */
+        var hamBul = orijinal.saglikTakipBul || D.saglikTakipBul;
+        var mevcutKayit = typeof hamBul === 'function'
+          ? hamBul.call(D, String(args[0] || '')) : null;
         hedefIsyeri = mevcutKayit ? (mevcutKayit.isyeriId || '') : '';
       } else {
         hedefIsyeri = (args && args[0] && args[0].isyeriId) || '';
@@ -2178,6 +2203,241 @@
       return sonuc;
     };
   });
+  /* ---------- K-03: sağlık kasasına DOĞRUDAN erişim kapıları ----------
+     Sağlık kaydı yalnızca saglik-takip.js üzerinden değil, depo katmanından da
+     okunabiliyordu: `ISG.depo.saglikTakipListe/Bul/Kaydet/Sil`, çalışma kitabı
+     ve erişim talebi fonksiyonları oturum/kapsam sormadan veri döndürüyordu.
+     Yetki kararı tek yerde (yetki.js) tutulur ve depo yüzeyi burada sarmalanır.
+     Okuma kapıları HATA FIRLATMAZ, boş sonuç döndürür: silme onayı metni ve
+     kitap özeti gibi akışlar bozulmadan yalnız veri sızmaz, deneme denetim
+     izine yazılır. Yazma kapıları hata fırlatır ve kasaya hiç dokunmaz. */
+  function saglikOkumaVarMi() {
+    var o = oturum();
+    if (!o) { return false; }
+    return saglikGoruntule();
+  }
+
+  /* Kayıt oturumun işyeri kapsamında mı? İşyeri kimliği boş eski kayıtta
+     personelin işyeri kullanılır (saglik-takip.js ile aynı kural). */
+  function saglikKapsamdaMi(kayit) {
+    if (!kayit) { return false; }
+    var o = oturum();
+    if (!o) { return false; }
+    if (tumunuGorur(o)) { return true; }
+    var idler = kapsam();
+    var kayitIsyeri = String(kayit.isyeriId || '');
+    if (kayitIsyeri) { return idler.indexOf(kayitIsyeri) >= 0; }
+    if (!kayit.personelId) { return false; }
+    var kisi = (D.al().personel || []).filter(function (p) {
+      return p && p.id === kayit.personelId;
+    })[0];
+    return !!(kisi && kisi.isyeriId && idler.indexOf(String(kisi.isyeriId)) >= 0);
+  }
+
+  /* Okuma kapısı düştüğünde dönen boş değerler: çağıran akış (sayım, onay
+     metni, kitap özeti) çökmeden devam eder, veri görmez. */
+  var SAGLIK_OKUMA_BOS = {
+    saglikTakipListe: function () { return []; },
+    saglikTakipBul: function () { return null; },
+    saglikTakipSay: function () { return 0; },
+    saglikTakipIsyeriSay: function () { return 0; },
+    saglikCalismaKitaplari: function () { return []; },
+    saglikCalismaKitabiBul: function () { return null; },
+    saglikCalismaKitabiEski: function () { return null; }
+  };
+  Object.keys(SAGLIK_OKUMA_BOS).forEach(function (ad) {
+    var asil = D[ad];
+    if (typeof asil !== 'function' || orijinal[ad]) { return; }
+    orijinal[ad] = asil;
+    D[ad] = function () {
+      var args = Array.prototype.slice.call(arguments);
+      if (!saglikOkumaVarMi()) {
+        saglikDenetim('Sağlık kasası okuma denemesi reddedildi (' + ad + ')',
+          String((ad === 'saglikTakipListe' && args[0]) || ''));
+        return SAGLIK_OKUMA_BOS[ad]();
+      }
+      if (ad === 'saglikTakipListe' || ad === 'saglikCalismaKitaplari') {
+        return (asil.apply(D, args) || []).filter(saglikKapsamdaMi);
+      }
+      if (ad === 'saglikTakipBul') {
+        var kayit = asil.apply(D, args);
+        if (!saglikKapsamdaMi(kayit)) {
+          if (kayit) {
+            saglikDenetim('Kapsam dışı sağlık kaydı okuma denemesi reddedildi',
+              String(kayit.isyeriId || ''));
+          }
+          return null;
+        }
+        return kayit;
+      }
+      if (ad === 'saglikCalismaKitabiBul') {
+        var hedef = String(args[0] === null || args[0] === undefined ? '' : args[0]).trim();
+        if (hedef && !saglikKapsamdaMi({ isyeriId: hedef })) {
+          saglikDenetim('Kapsam dışı sağlık çalışma kitabı okuma denemesi reddedildi', hedef);
+          return null;
+        }
+        return asil.apply(D, args);
+      }
+      if (ad === 'saglikTakipSay') {
+        var sayKisi = String(args[0] || '');
+        var kisi = (D.al().personel || []).filter(function (p) { return p && p.id === sayKisi; })[0];
+        if (!kisi || !saglikKapsamdaMi({ personelId: sayKisi, isyeriId: kisi.isyeriId })) {
+          saglikDenetim('Kapsam dışı sağlık kaydı sayımı reddedildi', (kisi && kisi.isyeriId) || '');
+          return 0;
+        }
+        return asil.apply(D, args);
+      }
+      if (ad === 'saglikTakipIsyeriSay') {
+        var sayIsyeri = String(args[0] || '');
+        if (sayIsyeri && !saglikKapsamdaMi({ isyeriId: sayIsyeri })) {
+          saglikDenetim('Kapsam dışı işyeri sağlık kaydı sayımı reddedildi', sayIsyeri);
+          return 0;
+        }
+        return asil.apply(D, args);
+      }
+      return asil.apply(D, args);
+    };
+  });
+
+  /* Çalışma kitabı yazmaları: yönetici yazma izni + işyeri kapsamı aranır.
+     Kitap satırları tanı metni taşır; yükleme/silme kapsam dışı işyerine
+     yapılamaz. Eski tek-kitap kaydının temizliği yönetim yetkisindedir. */
+  var SAGLIK_KITAP_YAZMA = {
+    saglikCalismaKitabiKaydet: 'ekle',
+    saglikCalismaKitabiSil: 'sil',
+    saglikCalismaKitabiEskiTemizle: 'sil'
+  };
+  Object.keys(SAGLIK_KITAP_YAZMA).forEach(function (ad) {
+    var asil = D[ad];
+    if (typeof asil !== 'function' || orijinal[ad]) { return; }
+    orijinal[ad] = asil;
+    D[ad] = function () {
+      var args = Array.prototype.slice.call(arguments);
+      var o = oturum();
+      if (!o) { throw new Error('Oturum bulunamadı, lütfen yeniden giriş yapın.'); }
+      var rol = rolTanimi(o.rol);
+      if (rol.sistem === true) {
+        saglikDenetim('Sistem yöneticisi sağlık çalışma kitabı işlemi reddedildi (' + ad + ')', '');
+        throw new Error('Sistem yöneticisi sağlık verilerini değiştiremez.');
+      }
+      if (!saglikIzin(SAGLIK_KITAP_YAZMA[ad])) {
+        saglikDenetim('Yetkisiz sağlık çalışma kitabı işlemi reddedildi (' + ad + ')', '');
+        throw new Error('Sağlık çalışma kitabını yalnızca yetkili yönetici değiştirebilir.');
+      }
+      var hedef = ad === 'saglikCalismaKitabiEskiTemizle'
+        ? '' : String(args[0] === null || args[0] === undefined ? '' : args[0]).trim();
+      if (hedef && !saglikKapsamdaMi({ isyeriId: hedef })) {
+        saglikDenetim('Kapsam dışı sağlık çalışma kitabı işlemi reddedildi (' + ad + ')', hedef);
+        throw new Error('Bu işyeri yetki kapsamınızda değil.');
+      }
+      var sonuc = asil.apply(D, args);
+      D.denetimEkle({
+        tur: 'yazma', islem: ad, kullaniciId: o.kullaniciId, kullaniciAd: o.adSoyad,
+        isyeriId: hedef, ozet: 'Sağlık çalışma kitabı güncellendi (' + (hedef || 'eski kayıt') + ')'
+      });
+      return sonuc;
+    };
+  });
+
+  /* Erişim talepleri: talep OTURUM SAHİBİ adına açılır (kimlik istemciden
+     gelmez), sistem yöneticisi talep oluşturamaz. Talepler yalnız yönetime
+     tümüyle görünür; diğer hesaplar YALNIZ kendi talebini okur. Karar yalnız
+     yönetimindir ve kimse KENDİ talebine karar veremez: erişim talebini kendi
+     kendine onaylayarak sağlık verisi açmanın yolu kapatılır.
+     P0 (K-03) — Nekko bulgusu: bu akış `yonetir` yetkisine dayanıyordu ve
+     sistem yöneticisi de `yonetir` taşıdığı için talepleri görebiliyor, başka
+     hesabın talebine karar vererek sağlık erişimi AÇABİLİYORDU. Depo katmanı
+     artık `sistem` rolünü ayrıca reddeder: liste HATA FIRLATMAZ (ekran
+     çağrıları bozulmaz) ve boş döner, karar hata fırlatır ve kasaya hiç
+     dokunmaz. Denetim izine talep içeriği (ad, e-posta) yazılmaz. */
+  var hamTalepKaydet = D.saglikErisimTalepKaydet;
+  if (typeof hamTalepKaydet === 'function' && !orijinal.saglikErisimTalepKaydet) {
+    orijinal.saglikErisimTalepKaydet = hamTalepKaydet;
+    D.saglikErisimTalepKaydet = function (talep) {
+      var o = oturum();
+      if (!o) { throw new Error('Oturum bulunamadı, lütfen yeniden giriş yapın.'); }
+      if (rolTanimi(o.rol).sistem === true) {
+        saglikDenetim('Sistem yöneticisi sağlık erişim talebi reddedildi', '');
+        throw new Error('Sistem yöneticisi sağlık verisi erişimi talep edemez; bu rol sağlık verisi kapsamı dışındadır.');
+      }
+      var girdi = {};
+      Object.keys(talep || {}).forEach(function (alan) { girdi[alan] = talep[alan]; });
+      girdi.kullaniciId = o.kullaniciId;
+      girdi.kullaniciAd = o.adSoyad || girdi.kullaniciAd || '';
+      girdi.eposta = o.eposta || girdi.eposta || '';
+      girdi.rol = o.rol;
+      return hamTalepKaydet.call(D, girdi);
+    };
+  }
+
+  var hamTalepler = D.saglikErisimTalepleri;
+  if (typeof hamTalepler === 'function' && !orijinal.saglikErisimTalepleri) {
+    orijinal.saglikErisimTalepleri = hamTalepler;
+    D.saglikErisimTalepleri = function () {
+      var o = oturum();
+      if (!o) { return []; }
+      if (rolTanimi(o.rol).sistem === true) {
+        saglikDenetim('Sistem yöneticisi sağlık erişim talebi listesi okuma denemesi reddedildi', '');
+        return [];
+      }
+      var tumu = hamTalepler.apply(D, arguments) || [];
+      if (rolTanimi(o.rol).yonetir) { return tumu; }
+      return tumu.filter(function (t) {
+        return !!t && kullaniciIdEsit(t.kullaniciId, o.kullaniciId);
+      });
+    };
+  }
+
+  var hamKarar = D.saglikErisimKarar;
+  if (typeof hamKarar === 'function' && !orijinal.saglikErisimKarar) {
+    orijinal.saglikErisimKarar = hamKarar;
+    D.saglikErisimKarar = function (id, onay) {
+      var o = oturum();
+      if (!o) { throw new Error('Oturum bulunamadı, lütfen yeniden giriş yapın.'); }
+      /* Sistem yöneticisi karar veremez: kontrol talep aramasından ÖNCE
+         yapılır, böylece talep içeriği okunmaz ve durum değişmez. */
+      if (rolTanimi(o.rol).sistem === true) {
+        saglikDenetim('Sistem yöneticisi sağlık erişim kararı verme denemesi reddedildi', '');
+        throw new Error('Sistem yöneticisi sağlık erişim taleplerine karar veremez.');
+      }
+      if (!rolTanimi(o.rol).yonetir) {
+        saglikDenetim('Yetkisiz sağlık erişim kararı reddedildi', '');
+        throw new Error('Erişim kararını yalnızca yönetici verebilir.');
+      }
+      var talep = (hamTalepler ? (hamTalepler.apply(D) || []) : []).filter(function (t) {
+        return !!t && t.id === id;
+      })[0] || null;
+      if (talep && kullaniciIdEsit(talep.kullaniciId, o.kullaniciId)) {
+        saglikDenetim('Kendi sağlık erişim talebine karar verme denemesi reddedildi', '');
+        throw new Error('Kendi sağlık erişim talebinize karar veremezsiniz.');
+      }
+      var sonuc = hamKarar.apply(D, arguments);
+      /* Denetim izine talep sahibinin adı/e-postası ve sağlık alanları
+         yazılmaz: yalnız talep kimliği ve karar sonucu saklanır. */
+      denetimYaz('saglikErisimKarar', [{
+        id: (talep && talep.id) || String(id || ''),
+        durum: onay ? 'onaylandi' : 'reddedildi'
+      }], o);
+      return sonuc;
+    };
+  }
+
+  /* Sağlık erişim durumu sorgusu: başka hesabın onay durumu yalnız yönetime
+     açıktır; diğer hesaplar kimlik numaralandırarak bilgi toplayamaz. Sistem
+     yöneticisi bu sorgudan da veri almaz (sağlık erişimi yoktur). */
+  var hamYetkiliMi = D.saglikYetkiliMi;
+  if (typeof hamYetkiliMi === 'function' && !orijinal.saglikYetkiliMi) {
+    orijinal.saglikYetkiliMi = hamYetkiliMi;
+    D.saglikYetkiliMi = function (kullaniciId) {
+      var o = oturum();
+      if (!o) { return false; }
+      var rol = rolTanimi(o.rol);
+      if (rol.sistem === true) { return false; }
+      if (!rol.yonetir && !kullaniciIdEsit(kullaniciId, o.kullaniciId)) { return false; }
+      return !!hamYetkiliMi.apply(D, arguments);
+    };
+  }
+
   ISG.yetki = {
     ROLLER: ROLLER,
     rolCoz: rolCoz,

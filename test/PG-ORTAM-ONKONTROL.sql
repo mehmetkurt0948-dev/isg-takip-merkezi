@@ -13,16 +13,22 @@
 --      yalnız SON sorgunun sonuç kümesini gösterir: bölümleri TEK TEK
 --      çalıştırıp her çıktıyı kaydedin. Hepsini birden çalıştırmak hata
 --      vermez, fakat BÖLÜM 1–10 çıktısı ekranda GÖRÜNMEZ.
---   3) BÖLÜM 12 (TAM SAYIM) ayrı çalıştırılır ve YALNIZ ilgili tablolar
---      mevcutsa anlamlıdır; tablo yoksa hata verir (bilinçli olarak ayrı tutuldu).
+--   3) BÖLÜM 12 (TAM SAYIM) ayrı çalıştırılır. 12.1 YALNIZ public.isg_veri'yi
+--      sayar (P-2a: bu tablo başlangıçta VAR ve BOŞ olmalıdır). Diğer bloklar
+--      yalnız ilgili tablo mevcutsa anlamlıdır; tablo yoksa 42P01 hatası verir
+--      (bilinçli olarak yorumda tutuldu).
 --   4) Sonuçlar test/pg-sonuc-<tarih>.txt dosyasına kopyalanır
 --      (parola/JWT/anahtar YAZILMAZ).
 --
 -- CANLI PROJE YASAĞI
 --   Bu betik liosxpgtdbtpharkirmt (canlı) projesinde ÇALIŞTIRILMAZ.
 --
--- BEKLENEN BAŞLANGIÇ DURUMU (boş test projesi)
---   · public.isg_veri / isg_oda / isg_uyelik : YOK (henüz migration uygulanmadı)
+-- BEKLENEN BAŞLANGIÇ DURUMU (test projesi; şema genel olarak boş — isg_veri istisnası)
+--   · public.isg_veri    : VAR — migration DIŞI, kullanıcı onaylı MANUEL kurulum
+--                          (kaynak: KURULUM-BULUT.md:52-59; D-2-C-4-2 K-1/K-2)
+--                          Beklenen: BOŞ (0 satır) + RLS AÇIK → P-2a
+--   · public.isg_oda     : YOK (henüz migration uygulanmadı — 20261111 kurar)
+--   · public.isg_uyelik  : YOK (henüz migration uygulanmadı — 20261108/20261111)
 --   · auth.users                             : VAR (Supabase varsayılanı)
 --   · public.* rol fonksiyonları              : YOK
 --   · auth.users satır sayısı                 : 0 veya yalnız sentetik hesaplar
@@ -53,26 +59,34 @@ select n.nspname                     as sema,
 
 -- ======================= BÖLÜM 3) NESNE VARLIĞI ============================
 -- mevcut = false ise ilgili migration'ın ön koşulu HENÜZ karşılanmamıştır.
---   public.isg_veri     : 20261112'nin zorunlu ön koşulu (politika bölümü
---                         bu tabloya dokunur). PLAN-R4-SUPABASE.md'de §2.4
---                         YOK — bu atıf GEÇERSİZdir. isg_veri DDL'i repoda yok;
---                         "elle kurulum" kararı hiçbir belgede yazılı değil →
---                         kullanıcı kararı bekliyor (T-6).
+--   public.isg_veri     : VAR — migration DIŞI manuel kurulum (kaynak:
+--                         KURULUM-BULUT.md:52-59; D-2-C-4-2 K-1/K-2).
+--                         20261112'nin zorunlu ön koşulu (politika bölümü bu
+--                         tabloya dokunur). supabase/migrations/ içinde
+--                         isg_veri CREATE TABLE'ı YOKTUR → tabloyu migration
+--                         KURMAZ; manuel kurulmuş olması gerekir.
+--                         Ayrı konu: PLAN-R4-SUPABASE.md'de §2.4 YOKTUR → o
+--                         atıf GEÇERSİZdir ve manuel kurulum kararından
+--                         BAĞIMSIZDIR (T-6).
 --   public.isg_oda      : 20261111 kurar.
 --   public.isg_uyelik   : 20261108 veya 20261111 kurar.
 --   auth.users          : Supabase'de her zaman vardır; yoksa yanlış ortam.
 --   isg_oda_sahip / _uyelik : Model-1 kalıntısı (20261110 uygulanmışsa var).
 --
--- NOT (T-6): PLAN-R4-SUPABASE.md'de §2.4 YOK — atıf GEÇERSİZdir.
---   Aşağıdaki SELECT'teki string sabiti kullanıcı onayıyla değiştirildi:
---   'YOK (elle kurulum — belge kararı bekliyor)'. Bu yalnız envanter
---   açıklamasını düzeltir; kurulum KANITLANMADI (DDL repoda yok → belirsiz).
+-- NOT (T-6): İki konu AYRIDIR, birbirine karıştırılmamalıdır:
+--   (a) MANUEL KURULUM KARARI kayıtlıdır → KURULUM-BULUT.md:52-59
+--       (create table if not exists + enable row level security) ve
+--       D-2-C-4-2 K-1/K-2. supabase/migrations/ içinde CREATE TABLE yoktur →
+--       kurulum migration dışıdır.
+--   (b) PLAN-R4-SUPABASE.md'de §2.4 YOKTUR → o atıf GEÇERSİZdir.
+--   Aşağıdaki SELECT'teki `beklenen` string sabiti P-2a ile uyumludur; gerçek
+--   VAR/YOK değeri to_regclass() ile ÖLÇÜLÜR (sabit metin kanıt değildir).
 select v.ad                                as nesne,
        to_regclass(v.ad)                   as regclass,
        (to_regclass(v.ad) is not null)     as mevcut,
        v.beklenen                          as beklenen
   from (values
-          ('public.isg_veri',    'YOK (elle kurulum — belge kararı bekliyor)'),
+          ('public.isg_veri',    'VAR (0 satır beklenir — P-2a)'),
           ('public.isg_oda',     'YOK'),
           ('public.isg_uyelik',  'YOK'),
           ('auth.users',         'VAR'),
@@ -145,7 +159,11 @@ select i.schemaname   as sema,
  order by i.tablename, i.indexname;
 
 -- ======================= BÖLÜM 7) RLS DURUMU ===============================
--- Beklenen (migration sonrası): üç tabloda da rls_acik = true.
+-- Beklenen:
+--   isg_veri            : rls_acik = true BAŞLANGIÇTA DA (manuel kurulum
+--                         KURULUM-BULUT.md:58 ile RLS açar) → P-2a.
+--   isg_oda / isg_uyelik: rls_acik = true beklentisi MIGRATION SONRASI
+--                         geçerlidir (20261111 / 20261112).
 -- isg_oda'da politika YOKTUR (RLS açık + politika yok = erişim yok).
 select cl.relname                        as tablo,
        cl.relrowsecurity                 as rls_acik,
@@ -245,12 +263,16 @@ select count(*)                                                 as auth_kullanic
   from auth.users u;
 
 -- ======================= BÖLÜM 12) TAM SAYIM (AYRI ÇALIŞTIR) ===============
--- UYARI: bu bloklar yalnız ilgili tablo(lar) MEVCUTKEN çalıştırılmalıdır.
--- BÖLÜM 3'te mevcut = false ise bu bölümü ATLAYIN (tablo yoksa hata verir).
+-- UYARI: 12.1 dışındaki bloklar yalnız ilgili tablo(lar) MEVCUTKEN çalıştırılmalıdır.
+-- BÖLÜM 3'te mevcut = false ise o blokları ATLAYIN (tablo yoksa 42P01 hatası verir).
+-- 12.1 yalnız public.isg_veri'yi sayar: P-2a gereği bu tablo başlangıçta VAR olmalıdır.
 --
--- 12.1 Satır sayıları
--- select 'isg_veri' as tablo, count(*) as satir from public.isg_veri
--- union all
+-- 12.1 Satır sayısı — YALNIZ public.isg_veri (P-2a: 0 satır beklenir)
+--      Dönen tek değer satır SAYISIDIR; sağlık verisi içeriği seçilmez/gösterilmez.
+select 'isg_veri' as tablo, count(*) as satir from public.isg_veri;
+--
+-- isg_oda ve isg_uyelik başlangıçta YOKTUR → sayımları yalnız migration
+-- uygulandıktan sonra (tablolar mevcutken) açılmalıdır:
 -- select 'isg_oda', count(*) from public.isg_oda
 -- union all
 -- select 'isg_uyelik', count(*) from public.isg_uyelik
@@ -296,10 +318,12 @@ select count(*)                                                 as auth_kullanic
 -- Çıktıyı yorumlarken bakılacak eşleşmeler:
 --
 --   BÖLÜM 3  auth.users mevcut değil     → YANLIŞ ORTAM, dur.
---   BÖLÜM 3  isg_veri yok                → PLAN-R4-SUPABASE.md'de §2.4 YOK
---                                          (atıf GEÇERSİZ). isg_veri DDL'i repoda
---                                          yok; "elle kurulum" kararı yazılı
---                                          değil → kullanıcı kararı bekliyor.
+--   BÖLÜM 3  isg_veri yok                → NORMAL BAŞLANGIÇ DEĞİLDİR. Beklenen:
+--                                          tablo VAR (migration dışı MANUEL
+--                                          kurulum — KURULUM-BULUT.md:52-59;
+--                                          D-2-C-4-2 K-1/K-2) + RLS AÇIK.
+--                                          Yoksa P-2a SAĞLANMADI olarak
+--                                          işaretlenir ve inceleme DURDURULUR;
 --                                          20261112 politika bölümü hata verir.
 --   BÖLÜM 4  isg_uyelik.kullanici_id yok → 20261111_b3_p2_sema_onarim.sql
 --                                          0) ÖN KOŞULLAR koşulu sağlanmazsa
@@ -308,13 +332,20 @@ select count(*)                                                 as auth_kullanic
 --   BÖLÜM 5  dogrulanmis = false         → NOT VALID; PG8.4 beklentisiyle uyumlu.
 --   BÖLÜM 5  f kısıtı (auth.users) yok   → FK bağımlılığı kurulmamış; PG8.1
 --                                          "başarılı ekleme" beklentisi geçersiz.
---   BÖLÜM 7  rls_acik = false            → 20261111/20261112 uygulanmamış.
---   BÖLÜM 8  isg_veri_anon yok           → PG9 "anon AÇIK" senaryosu
---                                          kurulamaz; önce o politika gerekir.
+--   BÖLÜM 7  isg_veri rls_acik = false   → P-2a SAĞLANMADI: manuel kurulum adımı
+--                                          (KURULUM-BULUT.md:58) eksik → dur.
+--   BÖLÜM 7  oda/üyelik rls_acik = false → 20261111/20261112 uygulanmamış.
+--   BÖLÜM 8  isg_veri_anon yok           → PG9 "anon AÇIK" senaryosu KURULAMAZ.
+--                                          Bu betik politika OLUŞTURMAZ/DEĞİŞTİRMEZ
+--                                          (P-2c: mevcut durum yalnız kaydedilir);
+--                                          PG9'un UPDATE yazma adımı ayrı yazılı
+--                                          onay gerektirir (P-7 kapsamı DIŞINDA).
 --   BÖLÜM 8  eski `for all` politikası var → PG3 FAIL; daraltma GÜVENİLİR DEĞİL.
---   BÖLÜM 10 authenticated'da silme izni → 20261112_b3_p3_rls_tek_model.sql
---                                          5) TABLO İZİNLERİ uygulanmamış;
---                                          PG7 FAIL.
+--   BÖLÜM 10 authenticated'da silme izni → mevcut izin durumu KAYDEDİLİR (P-2c).
+--                                          Bu bir BAŞLANGIÇ KAPISI DEĞİLDİR;
+--                                          hedef davranış (authenticated'da
+--                                          DELETE izni YOK) MIGRATION SONRASI
+--                                          ayrıca doğrulanır (PG7).
 --   BÖLÜM 11 auth_kullanici_sayisi = 0   → sentetik Auth kullanıcıları
 --                                          oluşturulmamış (PLAN-R4-SUPABASE.md
 --                                          §3 "Aşamalar" / "Aşama 0 — Envanter

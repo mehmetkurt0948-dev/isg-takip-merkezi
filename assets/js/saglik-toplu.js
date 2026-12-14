@@ -422,7 +422,16 @@
     }];
   }
 
+  /* Sağlık verisi dışa aktarma: Excel çıktısı da yetkiye bağlıdır. Liste
+     yetkisiz elde edilemese bile fonksiyon doğrudan çağrılarak dosya
+     üretilemiyordu; kapı burada da aranır (K-03). */
   function disaAktar(dosyaAdi, liste, personel) {
+    if (!ISG.yetki || typeof ISG.yetki.saglikIzin !== 'function' || !ISG.yetki.saglikIzin('disaAktar')) {
+      if (ISG.yetki && typeof ISG.yetki.saglikDenetim === 'function') {
+        ISG.yetki.saglikDenetim('Sağlık verisi dışa aktarma denemesi reddedildi (toplu çıktı)', '');
+      }
+      throw new Error('Sağlık verilerini dışa aktarma yetkiniz yok.');
+    }
     if (!ISG.excel || typeof ISG.excel.indir !== 'function') {
       throw new Error('Excel modülü yüklenmediği için dosya oluşturulamadı.');
     }

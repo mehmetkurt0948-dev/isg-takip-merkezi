@@ -19,7 +19,7 @@ birleşmediğini ve `auth.uid()`'in politika içinde ne döndürdüğünü **kan
 
 | Gereksinim | Değer / kural |
 |---|---|
-| Proje | **Ayrı** Supabase projesi (canlı değil), boş veritabanı |
+| Proje | **Ayrı** Supabase projesi (canlı değil); şema genel olarak boş — **istisna:** `public.isg_veri` mevcut ve boş olmalıdır (manuel kurulum, §2) |
 | Bölge | Canlıdan farklı olması tercih edilir; zorunlu değil |
 | Anahtarlar | Yalnız `anon public` + `service_role` (yalnız kurulum adımında, koda yazılmaz) |
 | Gerçek veri | **YOK.** Yalnız sentetik: `@test.local` adresler, uydurma oda kodları |
@@ -34,15 +34,35 @@ verisi, `service_role` anahtarının istemci paketine yazılması.
 
 ## 2. Ön koşullar (sıra zorunlu)
 
-1. Boş test projesi; `auth.users` mevcut (Supabase varsayılanı).
+1. **Ayrı** test projesi; `auth.users` mevcut (Supabase varsayılanı). Genel şema
+   boş olabilir — **tek istisna:** `public.isg_veri` **mevcut ve boş** olmalıdır
+   (madde 4).
 2. Supabase Studio → SQL Editor erişimi.
 3. Sentetik Auth kullanıcıları oluşturulur (Authentication → Users veya
    `auth.users` insert script'i). Kimlikler KAYDEDİLİR.
-4. `isg_veri` tablosu canlıdaki şemayla aynı biçimde oluşturulur:
-   `oda text primary key, veri jsonb, guncelleme timestamptz`.
-5. **G1 senaryosu** için: `20261108_r4_auth_rls.sql` HAZIRLIK bölümü uygulanmış
-   sayılır (eski rol CHECK'i ve eski politikalar mevcut).
-6. **G2 senaryosu** için: hiçbir R4 betiği uygulanmamış temiz proje.
+4. `public.isg_veri` **manuel kurulumla** hazır olmalıdır. Kaynak:
+   `KURULUM-BULUT.md:52-59` → `oda text primary key, veri jsonb,
+   guncelleme timestamptz` + `alter table … enable row level security`.
+   Migration dosyalarında (`supabase/migrations/`) bu tablonun **`CREATE TABLE`'ı
+   yoktur**; migration'lar tabloyu **kurmaz** — eksikse `CREATE TABLE` migration'a
+   **eklenmez**.
+   - Tablo **varsa:** kolon adları/türü, PK (`oda`), **RLS açık** olması ve
+     **0 satır** olması doğrulanır (P-2a).
+   - Tablo **yoksa:** manuel kurulum kaynağı (`KURULUM-BULUT.md:52-59`)
+     gösterilir ve durum **eksik ön koşul** olarak işaretlenir; ölçüme geçilmez.
+   - `guncelleme` sütununun **gerçek türü** (`timestamp` ↔ `timestamptz`
+     uyuşmazlığı) **DOĞRULANMAMIŞTIR**; `information_schema.columns` metadata
+     ölçümü bekleyen konudur ve bu planda hükme bağlanmaz.
+5. **G1 ve G2 AYRI başlangıç koşullarıdır; aynı projede sıralı
+   çalıştırılabilecekleri VARSAYILMAZ.**
+   - **G1:** `20261108_r4_auth_rls.sql` HAZIRLIK bölümü uygulanmış başlangıç
+     (eski rol CHECK'i ve eski politikalar mevcut).
+   - **G2:** hiçbir R4 betiği uygulanmamış temiz başlangıç.
+   - İki senaryoyu aynı projede arka arkaya koşturmanın gerektirdiği **geri alma
+     prosedürü kanıtlanmamıştır**; bu nedenle aynı projede yürütülmeleri
+     **onaylanmış sayılmaz**. Tercih (**ikinci proje** veya **kontrollü yeniden
+     kurulum**) **kullanıcı kararıdır**; **A-5 AÇIKTIR**. Gerçekleşmemiş bir
+     migration uygulaması raporda "uygulandı" olarak yazılmaz.
 
 > `20261110_b3_anon_kapatma.sql` **UYGULANMAZ** (karar: ayrı aşama, Model-1).
 
@@ -210,16 +230,36 @@ select conname, convalidated from pg_constraint
 8.3 **yetki genişletmesi değil**, bilinen operasyonel tuzaktır: dönüşüm (§9.A)
 yapılmadan bu satırlar güncellenemez.
 
-### PG9 — Anon erişiminin HÂLÂ AÇIK olduğunun kanıtı
+### PG9 — Anon erişiminin HÂLÂ AÇIK olduğunun kanıtı — **KURULAMADI (yazma adımı kapsam dışı)**
+
+**Durum:** PG9 bugünkü **salt okunur** turda **ÇALIŞTIRILMAZ**. Gerekçe:
+
+- TEST projesinde `isg_veri_anon` politikası ve `anon` tablo izinleri **henüz
+  doğrulanmamıştır** (P-2c: mevcut durum yalnız **kaydedilir**); bu nedenle
+  senaryo TEST ortamında **kurulamaz**.
+- Senaryonun `update` adımı bir **yazma** işlemidir ve **WP-03B.1 salt okunur
+  kapsamına GİRMEZ** (P-7). Ayrı **yazılı onay** gerektirir.
+
+**Yetki ölçümü ile kayıt sayımı AYRIDIR:**
+
+- "Anon erişimi açık mı?" sorusunun kanıtı **yetki/politika** ölçümüdür:
+  `pg_policies` (PG2) ve `information_schema.role_table_grants` (izni envanteri).
+- `count(*) > 0` **yetki kanıtı DEĞİLDİR**: tablo boşken `0` döner, dolu olsa
+  bile yetki yoksa hata verir. Sonuç, yetkiyi değil **satır sayısını** gösterir;
+  bu nedenle PG9'un yetki iddiası `count(*)` ile kanıtlanmaz.
 
 ```sql
-set role anon;
-select count(*) from public.isg_veri;              -- beklenen: > 0  (AÇIK)
-update public.isg_veri set guncelleme = now();     -- beklenen: başarılı (AÇIK)
-reset role;
+-- YALNIZ AYRI YAZILI ONAYLA, ayrı tur (BUGÜNKÜ SALT OKUNUR TURDA ÇALIŞTIRILMAZ):
+-- begin;
+--   set local role anon;
+--   update public.isg_veri set guncelleme = now();   -- beklenen (onaylıysa): başarılı (AÇIK)
+-- rollback;
 ```
 Bu bir hata değil, **bilinçli karardır** (anon kesimi ayrı aşama). Raporda
-"ANON ERİŞİMİ AÇIK" olarak yazılır; PASS sayılmaz.
+"ANON ERİŞİMİ AÇIK" olarak yazılır; PASS sayılmaz. **`isg_veri_anon` politikasını
+oluşturma veya `GRANT`/`REVOKE` bu planın kapsamında DEĞİLDİR.** `begin/rollback`
+yazma adımını "güvenli" kılmaz (yan etkili/geri alınamayan durumlar için güvence
+değildir); yazma adımı yalnız ayrı onayla ve ayrı turda denenir.
 
 ### PG10 — Gerçek PG'de karşılığı OLMAYAN (istemci sözleşmesi) maddeler
 
@@ -241,8 +281,10 @@ Bu bir hata değil, **bilinçli karardır** (anon kesimi ayrı aşama). Raporda
    gerekmez.
 3. Sentetik Auth kullanıcıları silinir (Authentication → Users) **veya** proje
    tamamen silinir.
-4. `isg_veri` içine senaryo sırasında yazıldıysa (PG9 gibi), satırlar
-   `delete` yerine `rollback` ile geri alınır; canlıya hiçbir veri taşınmaz.
+4. PG9'un yazma adımı **bu salt okunur turda çalıştırılmaz**; ayrı yazılı onayla
+   ve ayrı turda denenirse `isg_veri` içine yazılan satır `delete` yerine
+   `rollback` ile geri alınır; canlıya hiçbir veri taşınmaz. (Yazma adımı
+   gerçekleşmediyse bu madde UYGULANMAZ — tur kaydında "yazma yapılmadı" yazılır.)
 5. Test çıktısı dosyası (`test/pg-sonuc-<tarih>.txt`) saklanır; içinde parola,
    JWT veya `service_role` anahtarı BULUNMAZ.
 
@@ -252,7 +294,11 @@ Bu bir hata değil, **bilinçli karardır** (anon kesimi ayrı aşama). Raporda
 
 ```
 Proje: <test-proje-adı>   Bölge: <bölge>   Tarih: <tarih>
-Uygulanan dosyalar: 20261109, 20261111, 20261112
+Başlangıç senaryosu: G1 / G2 (AYRI proje veya kontrollü yeniden kurulum — A-5 AÇIK;
+                     aynı projede sıralı koşu ONAYLI DEĞİL)
+Uygulanan dosyalar: <gerçekten uygulananlar — ör. G1: 20261108(HAZIRLIK) →
+                    20261109, 20261111, 20261112; G2: 20261109, 20261111, 20261112.
+                    Gerçekleşmemiş migration "uygulandı" yazılmaz.>
 Tur 1: PASS/FAIL   Tur 2 (tekrar): PASS/FAIL
 PG1 idempotency            : PASS / FAIL  (hata metni: ...)
 PG2 pg_policies envanteri  : PASS / FAIL  (fazla/eksik politika: ...)
@@ -262,7 +308,7 @@ PG5 pasif/NULL üyelik      : PASS / FAIL
 PG6 kurum + oda izolasyonu : PASS / FAIL
 PG7 CRUD matrisi / DELETE  : PASS / FAIL
 PG8 CHECK davranışı        : PASS / FAIL  (VALIDATE durumu: ...)
-PG9 anon AÇIK kanıtı       : KAYIT (beklenen açık — PASS/FAIL değil)
+PG9 anon AÇIK kanıtı       : KURULAMADI / KAYIT (yazma adımı ayrı onay ister — PASS/FAIL değil)
 Temizleme                  : tamam / eksik
 ```
 
@@ -275,5 +321,27 @@ Gerçek PG turu BAŞARISIZ ise **P5/P6 kesimine geçilmez**. Ayrıca:
 - Anon kesimi ayrı ve yazılı onaylı bir aşamadır.
 - Bu plan Supabase projesi oluşturma veya bağlantı bilgisi isteme yetkisi
   VERMEZ; test ortamı ancak kullanıcı onayıyla dışarıda hazırlanır.
+
+---
+
+## 8. Revizyon kaydı
+
+**Revizyon R2 (08.12.2026 — WP-03B.0-R2 tutarlılık turu):**
+
+- §2 ön koşullar: `public.isg_veri` **mevcut ve boş** olarak **beklenen başlangıç**
+  sayıldı (manuel kurulum; kaynak `KURULUM-BULUT.md:52-59`, D-2-C-4-2 K-1/K-2).
+  Bu tablonun varlığı bir ortam hatası **değildir**.
+- G1/G2 **ayrı başlangıç koşulları** olarak yazıldı; aynı projede sıralı koşu
+  **onaylı değildir** (**A-5 AÇIK**). G1/G2 için **ayrı proje** veya
+  **kontrollü yeniden kurulum** gerekir (kullanıcı kararı).
+- §6 rapor şablonu: yalnız **gerçekten uygulanan** migration dosyaları yazılır;
+  gerçekleşmemiş migration "uygulandı" olarak kaydedilmez.
+- PG9: **anon AÇIK** kanıtı bir **yazma adımı** gerektirdiği için bu planda
+  `KURULAMADI / KAYIT` olarak işaretlendi; **PASS/FAIL değildir** ve yazma adımı
+  **ayrı yazılı onay** olmadan çalıştırılmaz (`update` satırı yorumdadır).
+
+**Bu revizyonda hiçbir SQL/DB işlemi, test koşusu veya bağlantı yapılmadı.**
+Rapor bölümü (MODERN WEB GUIDANCE v1.0.3) için bkz.
+`test/WP-03B-0-TEST-ORTAMI-ON-DOGRULAMA.md` → "MODERN WEB GUIDANCE v1.0.3".
 
 

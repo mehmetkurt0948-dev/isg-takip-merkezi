@@ -3007,14 +3007,29 @@
             ciz();
           });
         break;
+      /* P0 (K-03): erişim talebi akışı servis/depo katmanında yetki denetimi
+         yapar. Düğme sistem yöneticisine sunulmaz; yine de doğrudan bir
+         tetikleme olursa hata kullanıcıya bildirilir, ekran bozulmaz. */
       case 'saglik-erisim-talep':
-        ISG.saglikTakip.erisimTalepEt(); B.bildir('Erişim talebi kaydedildi. Yönetici aynı cihazdaki sağlık bölümünde değerlendirebilir.', 'basari'); ciz();
+        try {
+          ISG.saglikTakip.erisimTalepEt();
+          B.bildir('Erişim talebi kaydedildi. Yönetici aynı cihazdaki sağlık bölümünde değerlendirebilir.', 'basari');
+          ciz();
+        } catch (hata) { B.bildir(hata.message || 'Erişim talebi oluşturulamadı.', 'hata'); }
         break;
       case 'saglik-erisim-onay':
-        ISG.saglikTakip.erisimKarar(id, true); B.bildir('Sağlık verisi erişimi onaylandı.', 'basari'); ciz();
+        try {
+          ISG.saglikTakip.erisimKarar(id, true);
+          B.bildir('Sağlık verisi erişimi onaylandı.', 'basari');
+          ciz();
+        } catch (hata) { B.bildir(hata.message || 'Erişim kararı verilemedi.', 'hata'); }
         break;
       case 'saglik-erisim-ret':
-        ISG.saglikTakip.erisimKarar(id, false); B.bildir('Erişim talebi reddedildi.', 'bilgi'); ciz();
+        try {
+          ISG.saglikTakip.erisimKarar(id, false);
+          B.bildir('Erişim talebi reddedildi.', 'bilgi');
+          ciz();
+        } catch (hata) { B.bildir(hata.message || 'Erişim kararı verilemedi.', 'hata'); }
         break;
       case 'saglik-xlsx-yukle':
         if (el('saglikXlsxGirdi')) { el('saglikXlsxGirdi').click(); }
@@ -3812,7 +3827,12 @@
       var bilgi = ISG.bulut.ozet();
       bulutDurumYaz(bilgi);
       kayitDurumuCiz();
-      if (bilgi.asama === 'hata') {
+      /* B-2 (ek): kapı `hata` bayrağıdır, aşama değil. Gövde iz sınırı
+         aşıldığında yazma DURUR ama aşama 'hazir' kalır (`bulut.js` `ozet()`,
+         `kosulluYaz` taşma dalı). Eski koşul yüzünden uyarı hiç açılmıyor,
+         diyalog kapanıyor ve hiçbir veri yazılmadığı hâlde "Bulut bağlandı"
+         bildirimi gösteriliyordu (sessiz veri kaybı algısı). */
+      if (bilgi.hata) {
         uyariGoster('bulutUyari', bilgi.ayrinti || 'Bulut bağlantısı kurulamadı.');
         return;
       }
@@ -3835,7 +3855,11 @@
       var bilgi = ISG.bulut.ozet();
       bulutDurumYaz(bilgi);
       kayitDurumuCiz();
-      if (bilgi.asama === 'hata') {
+      /* B-2: yalnız 'hata' aşaması değil, `hata: true` döndüren her durum
+         kalıcı uyarı kutusuna yazılır. Gövde iz sınırı (`denetim_siniri`)
+         yazmayı durdurur ama aşama 'hazir' kalır; eski koşul yüzünden uyarı
+         hiç açılmıyor ve kullanıcı eşitlemenin başarılı olduğunu sanıyordu. */
+      if (bilgi.hata) {
         uyariGoster('bulutUyari', bilgi.ayrinti || 'Eşitleme tamamlanamadı.');
         return;
       }
@@ -4425,6 +4449,16 @@
 
   function saglikExcel() {
     try {
+      /* K-03: Excel çıktısı yalnız dışa aktarma izni olan (kapsamı bulunan
+         yönetici) hesapta üretilir. Liste ayrıca okuma kapısında süzülür; bu
+         kapı dosyanın hiç oluşturulmamasını garanti eder. */
+      if (typeof ISG.yetki.saglikIzin === 'function' && !ISG.yetki.saglikIzin('disaAktar')) {
+        if (typeof ISG.yetki.saglikDenetim === 'function') {
+          ISG.yetki.saglikDenetim('Sağlık verisi dışa aktarma denemesi reddedildi (Excel)', UI.kapsam || '');
+        }
+        B.bildir('Sağlık verilerini Excel dosyasına yalnızca yetkili yönetici aktarabilir.', 'hata');
+        return;
+      }
       /* Çıktı, ekranda seçili işyerinin kapsamındadır ve yetki süzgeci sorgu
          katmanında yeniden uygulanır: yetkisiz işyerinin satırı dosyaya girmez. */
       var liste = ISG.saglikTakip.listele(UI.kapsam || '', '');
