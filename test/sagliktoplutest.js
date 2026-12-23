@@ -49,6 +49,14 @@ const belge = pencere.document;
 /* Kurulum hesabi kapsamsiz gelir (2.26.0); fikstur acik yetki verir. */
 const yonetici = ISG.YONETICI_HESAP()[0];
 yonetici.tumIsyerleri = true;
+/* P0-B.2b (K-02=A): sağlık yazma/silme/dışa aktarma yalnız geçerli belgeli
+   işyeri hekimine açıktır. Niteliksiz `yonetici` fikstürü DEĞİŞTİRİLMEZ;
+   test akışı bu ayrı sentetik hekim fikstürüyle koşar. */
+const hekim = {
+  id: 'u-hekim', adSoyad: 'İşyeri Hekimi Dr. Deniz', eposta: 'hekim@site.local', sifre: '1234',
+  gorev: 'İşyeri hekimi', rol: 'yonetici', nitelik: 'isyeriHekimi', hekimBelge: 'HK-TEST',
+  belgeBitis: '2099-12-31', isyerleri: ['iy1'], tumIsyerleri: false, aktiv: true
+};
 const baslangic = ISG.BOS_VERI();
 baslangic.anaHat = 'saglik-toplu-test';
 baslangic.ayarlar.kurum = 'Test Kurumu';
@@ -58,14 +66,14 @@ baslangic.personel = [
   { id: 'p2', sicil: '2', adSoyad: 'Fatma Şeker', isyeriId: 'iy1', gorev: 'Kalite kontrol', aktiv: true },
   { id: 'p3', sicil: '3', adSoyad: 'Murat Çelik', isyeriId: 'iy1', gorev: 'Depo görevlisi', aktiv: true }
 ];
-baslangic.kullanicilar = [yonetici];
+baslangic.kullanicilar = [yonetici, hekim];
 baslangic.denetim = [];
 ISG.depo.geriYukle(baslangic);
 
 function giris() {
   if (ISG.yetki.oturum()) { ISG.yetki.oturumKapat(); }
   pencere.location.hash = '#saglik';
-  ISG.yetki.oturumAc(yonetici);
+  ISG.yetki.oturumAc(hekim);
   ISG.uygulama.girisSonrasi();
 }
 const sayfa = () => belge.querySelector('.saglik-sayfa');

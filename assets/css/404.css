@@ -1,0 +1,12 @@
+/* İSG Takip Merkezi — 404 (sayfa bulunamadı) ekranı.
+   P0-B.4b: `404.html` içindeki inline `<style>` bloğu buraya taşındı.
+   Kural gövdeleri birebir korunur; yalnız taşıma yapıldı. Böylece 404
+   sayfası `style-src 'self'` politikasıyla da (inline stil olmadan) çizilir.
+   Renk değişkenleri (--ink, --ink-soft) ve `.dugme` sınıfları style.css'ten
+   gelir; bu dosya style.css'ten SONRA yüklenir. */
+
+.yok-sayfa { min-height: 100vh; display: grid; place-content: center; gap: 14px; padding: 32px 20px; text-align: center; }
+.yok-sayfa img { width: 64px; height: 64px; border-radius: 16px; margin: 0 auto; }
+.yok-sayfa h1 { margin: 0; font-size: 24px; color: var(--ink); }
+.yok-sayfa p { margin: 0; max-width: 46ch; color: var(--ink-soft); line-height: 1.6; }
+.yok-sayfa .dugme { justify-self: center; margin-top: 6px; text-decoration: none; }

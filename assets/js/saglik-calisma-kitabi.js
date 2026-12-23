@@ -5,30 +5,61 @@
 (function (global) {
   'use strict';
   var ISG = global.ISG;
-  var XLSX_CDN = 'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js';
-  var SEKME_ADLARI = ['TAM LİSTE', 'YÜKSEK RİSKLİ MESLEKLER', 'ÇALIŞMASI UYGUN DEĞİLDİR', 'SAĞLIK TARAMALARI EKSİK OLANLAR', 'MALULİYETİ OLANLAR'];
+  /* P0-B.4 (YE-108): XLSX modülü CDN'den DEĞİL, paketle birlikte gelen yerel
+     kopyadan yüklenir: `assets/js/vendor/xlsx.full.min.js` (xlsx@0.18.5,
+     Apache-2.0; SHA-256: c9506197caf809a075b6dee1da0d36fb19da7158ffe8a88e7b0c96c5d8623c99).
+     Böylece CSP'de `script-src 'self'` yeterlidir ve çalışma anında dışarıdan
+     betik enjekte edilemez. Modül 880 KB olduğu için yalnız gerektiğinde
+     (kitap okuma) yüklenir; ilk açılışın kritik yoluna girmez. */
+  var XLSX_YEREL = 'assets/js/vendor/xlsx.full.min.js';
+  var modulSozu = null;
   function moduluYukle() {
     if (global.XLSX) { return Promise.resolve(global.XLSX); }
-    return new Promise(function (resolve, reject) {
-      var s = document.createElement('script'); s.src = XLSX_CDN;
-      s.onload = function () { resolve(global.XLSX); };
-      s.onerror = function () { reject(new Error('Excel dosyası açılamadı. İnternet bağlantısını denetleyin.')); };
+    if (modulSozu) { return modulSozu; }
+    modulSozu = new Promise(function (resolve, reject) {
+      var s = document.createElement('script');
+      s.src = XLSX_YEREL;
+      s.onload = function () {
+        if (global.XLSX) { resolve(global.XLSX); return; }
+        modulSozu = null;
+        reject(new Error('Excel modülü yüklenemedi. Sayfayı yenileyip tekrar deneyin.'));
+      };
+      s.onerror = function () {
+        modulSozu = null;
+        reject(new Error('Excel modülü yüklenemedi. Sayfayı yenileyip tekrar deneyin.'));
+      };
       document.head.appendChild(s);
     });
+    return modulSozu;
   }
-  /* Yükleme izni: görüntüleme yetmez, yazma izni ve işyeri kapsamı gerekir.
-     İşyeri boşsa yükleme reddedilir; işyeri bağı olmayan kitap satırları
-     başka işyerinin görünümünde okunabildiği için bu kapı zorunludur. */
+  /* P0-B.2c — YÜKLEME İZNİ TEK KARAR NOKTASINA BAĞLIDIR (`saglikKarar`).
+     Burada eskiden iki ayrı kapı vardı: `saglikGoruntule()` ve hedefsiz
+     `saglikIzin('ekle')`. Hedef işyeri karara hiç verilmediği için
+     (a) K-01=C kapsamındaki İSG Uzmanı sınıf/görevlendirme/erişim koşullarını
+     sağlasa bile hedefsiz `ekle` kararı false döndüğünden Excel yükleyemiyordu,
+     (b) karar ile işyeri kapsamı iki ayrı yerden okunuyordu. Artık hedef işyeri
+     karardan ÖNCE çözülür ve tek soru `saglikKarar('ekle', hedef)` olur:
+       - K-02=A geçerli belgeli işyeri hekimi → kapsam içindeki işyerinde izinli
+       - K-01=C isgUzmani → uzman sınıfı eşiği + aktif görevlendirme + açık
+         işyeri erişimi + hedef işyeri kapsamda ise izinli (yalnız `ekle`)
+       - niteliksiz yönetici, DSP, niteliksiz yetkili, görüntüleyici → ret
+       - K-03 (sistemYöneticisi, osgbMuduru) → her eylemde ret
+     Hedef işyeri boşsa yükleme reddedilir; işyeri bağı olmayan kitap satırları
+     başka işyerinin görünümünde okunabildiği için bu kapı zorunludur. Kapsamı
+     tek işyerinden oluşan hesap da hedefi açıkça seçer (uygulama.js yükleme
+     girdisi işyeri seçici boşken dosyayı hiç okumaz). Kapsam dışı hedefi de
+     karar kendi içinde arar ve reddeder; ret mesajı tektir, rol/kapsam ayrımı
+     dışarı sızdırılmaz. */
   function yuklemeIzni(isyeriId) {
     var o = ISG.yetki.oturum();
     if (!o) { throw new Error('Oturum bulunamadı, lütfen yeniden giriş yapın.'); }
-    if (!ISG.yetki.saglikGoruntule()) { throw new Error('Excel sağlık listesi için yönetici onayı gerekir.'); }
-    if (!ISG.yetki.saglikIzin('ekle')) { throw new Error('Excel sağlık listesini yalnızca yönetici yükleyebilir.'); }
     var hedef = String(isyeriId === null || isyeriId === undefined ? '' : isyeriId).trim();
     if (!hedef) {
       throw new Error('Çalışma kitabı bir işyerine bağlanır: yüklemeden önce işyeri seçicisinden işyerini seçin.');
     }
-    if (!ISG.yetki.kapsamda(hedef)) { throw new Error('Bu işyeri yetki kapsamınızda değil.'); }
+    if (!ISG.yetki.saglikKarar('ekle', hedef)) {
+      throw new Error('Excel sağlık listesini yalnızca yetkili işyeri hekimi yükleyebilir; yönetici onayı bu işlem için yetki vermez.');
+    }
     return { kullanici: o, isyeriId: hedef };
   }
 
@@ -74,7 +105,11 @@
           dosyaAdi: dosya && dosya.name,
           yuklemeTarihi: new Date().toISOString(),
           yukleyen: izin.kullanici.kullaniciId,
-          sifreli: ISG.saglikTakip.sifrele(JSON.stringify(sekmeler))
+          /* P0-B.2c: şifreleme kararı da AYNI hedef işyeri için sorulur
+             (saglik-takip.js kaydiSifrele ile aynı P0-B.2b deseni). Hedefsiz
+             çağrı K-01=C isgUzmani yazmasını fail-closed kapatırdı; hedef
+             yuklemeIzni'nde zaten çözülmüş ve doğrulanmıştır. */
+          sifreli: ISG.saglikTakip.sifrele(JSON.stringify(sekmeler), izin.isyeriId)
         });
         return sekmeler;
       });

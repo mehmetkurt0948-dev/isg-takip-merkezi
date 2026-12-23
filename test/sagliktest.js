@@ -64,6 +64,15 @@ const goruntuleyici = {
   id: 'u-gozetmen', adSoyad: 'Gozetmen Ali Kaya', eposta: 'gozetmen@site.local', sifre: '1234',
   gorev: 'Destek personeli', rol: 'goruntuleyici', isyerleri: ['isyeri-A', 'isyeri-B'], aktiv: true
 };
+/* P0-B.2b (K-02=A): sağlık yazma/silme/dışa aktarma/karar yalnız geçerli
+   belgeli İŞYERİ HEKİMİNE açıktır. Niteliksiz `yonetici` fikstürü okuma ve
+   yönetim akışları için DEĞİŞTİRİLMEZ; sağlık yazma akışları bu ayrı sentetik
+   hekim fikstürüyle sınanır (nitelik + gelecek tarihli belge bitişi). */
+const hekim = {
+  id: 'u-hekim', adSoyad: 'İşyeri Hekimi Dr. Deniz', eposta: 'hekim@site.local', sifre: '1234',
+  gorev: 'İşyeri hekimi', rol: 'yonetici', nitelik: 'isyeriHekimi', hekimBelge: 'HK-TEST',
+  belgeBitis: '2099-12-31', isyerleri: ['isyeri-A', 'isyeri-B'], tumIsyerleri: false, aktiv: true
+};
 /* B3 fikstürü: kurum çapında salt okunur OSGB Müdürü hesabı. Kapsamı VARDIR
    (kendi kurumunun iki işyeri) ama sağlık verisi erişimi merkezi yetkilendirmede
    kapalıdır; bu ayrım B3 testlerinin dayanağıdır. Hesap sentetiktir. */
@@ -83,7 +92,7 @@ baslangic.personel = [
   { id: 'p2', sicil: 'S-002', adSoyad: 'Fatma Şeker', isyeriId: 'isyeri-A', gorev: 'Kalite kontrol', aktiv: true },
   { id: 'p3', sicil: 'S-003', adSoyad: 'Murat Çelik', isyeriId: 'isyeri-B', gorev: 'Depo görevlisi', aktiv: true }
 ];
-baslangic.kullanicilar = [yonetici, yetkili, goruntuleyici, osgbMudur];
+baslangic.kullanicilar = [yonetici, hekim, yetkili, goruntuleyici, osgbMudur];
 baslangic.denetim = [];
 ISG.depo.geriYukle(baslangic);
 
@@ -143,9 +152,9 @@ function girisYap(kullanici) {
   ISG.uygulama.girisSonrasi();
 }
 
-/* 3) Yönetici girisi ve sayfa açilisi. */
+/* 3) İşyeri hekimi girisi ve sayfa açilisi (K-02=A: sağlık yazma yetkisi). */
 (async function main() {
-  girisYap(yonetici);
+  girisYap(hekim);
   ok(!!sayfa(), 'saglik sayfasi render ediliyor');
   /* Çalışma kitabı işyeri bazındadır: işyeri seçilmeden hiçbir satır basılmaz,
      yalnız hangi işyerinde kitap olduğunu söyleyen özet gösterilir. */
@@ -161,6 +170,27 @@ function girisYap(kullanici) {
   ok(!!saglikFormu(), 'yönetime kayıt formu basılıyor');
   const personnelSecim = saglikFormu() && saglikFormu().elements.personelId;
   ok(!!personnelSecim, 'formda Personel alanı var');
+
+  /* 3b) K-02=A: niteliksiz yönetici sağlık verisini OKUR ama yazamaz/silemez/
+     karar veremez; arayüzde yazma formu/düğmesi görmez. Kanıt aynı fikstürle
+     (nitelik: '') sınanır; hekim niteliği bu fikstüre EKLENMEZ. */
+  girisYap(yonetici);
+  ok(!!sayfa(), 'K-02=A: niteliksiz yönetici sağlık ekranını açabiliyor');
+  ok(ISG.yetki.saglikIzin('ekle') === false && ISG.yetki.saglikIzin('duzenle') === false &&
+    ISG.yetki.saglikIzin('sil') === false && ISG.yetki.saglikIzin('disaAktar') === false &&
+    ISG.yetki.saglikIzin('karar') === false,
+    'K-02=A: niteliksiz yöneticinin sağlık yazma/silme/dışa aktarma/karar izni yok');
+  ok(!saglikFormu() && !dugme('saglik-yeni') && !dugme('saglik-disa-aktar'),
+    'K-02=A: niteliksiz yöneticiye yazma formu ve düğmeleri basılmıyor');
+  let yonRed = '';
+  try {
+    ISG.saglikTakip.kaydet({
+      personelId: 'p1', isyeriId: 'isyeri-A', tarih: '2026-09-09', doktor: 'Dr. Test', sonMuayene: 'Elverişli'
+    });
+  } catch (hata) { yonRed = hata.message; }
+  ok(/yetkili işyeri hekimi/i.test(yonRed), 'K-02=A: niteliksiz yönetici sağlık kaydı ekleyemiyor', yonRed);
+  girisYap(hekim);
+  ok(!kayitBul('p1'), 'K-02=A: reddedilen yazma kasaya işlemedi');
 
   /* 4) Formdan sevkli kayıt (çalışma yasağı boş). */
   kayitGonder({
@@ -280,8 +310,8 @@ function girisYap(kullanici) {
   ok(!dugme('saglik-sil'), 'görüntüleyici sil düğmesi göremez');
   ok(satirlar().length === 0 && govde().indexOf('Yönetici onayı gerekli') >= 0, 'onaysız görüntüleyici sağlık verisini göremez');
   tikla('saglik-erisim-talep');
-  girisYap(yonetici);
-  ok(!!dugme('saglik-erisim-onay'), 'yönetici bekleyen erişim talebini görür');
+  girisYap(hekim);
+  ok(!!dugme('saglik-erisim-onay'), 'işyeri hekimi bekleyen erişim talebini görür');
   tikla('saglik-erisim-onay');
   girisYap(goruntuleyici);
   ok(satirlar().length === 3, 'yönetici onayından sonra görüntüleyici listeyi okuyabilir');
@@ -305,11 +335,11 @@ function girisYap(kullanici) {
     'OSGB Müdürüne yazma/aktarma düğmesi basılmıyor');
   ok(ISG.yetki.saglikGoruntule() === false, 'B3: sağlık görüntüleme izni kapalı (onaysız)');
   tikla('saglik-erisim-talep');
-  girisYap(yonetici);
-  ok(!!dugme('saglik-erisim-onay'), 'yönetici OSGB Müdürünün erişim talebini görür');
+  girisYap(hekim);
+  ok(!!dugme('saglik-erisim-onay'), 'işyeri hekimi OSGB Müdürünün erişim talebini görür');
   tikla('saglik-erisim-onay');
   const gizliKayit = ISG.depo.saglikTakipListe('', '')[0];
-  ok(!!gizliKayit, 'sağlık kaydı denetim için hazır (yönetici görüyor)');
+  ok(!!gizliKayit, 'sağlık kaydı denetim için hazır (hekim görüyor)');
   girisYap(osgbMudur);
   ok(ISG.depo.saglikErisimTalepleri().some((t) => t.durum === 'onaylandi'),
     'B3: talep onaylandı (ret nedeni onay eksikliği değil)');
@@ -341,18 +371,19 @@ function girisYap(kullanici) {
     'B3: Görüntüleyici depodan kendi kapsamını okuyabiliyor', String(ISG.depo.saglikTakipListe('', '').length));
   ok(!saglikFormu() && !dugme('saglik-sil'), 'B3: Görüntüleyici salt okunur kalıyor');
 
-  /* 12) Silme yalnız yöneticide (onay kutusu üretim akışındaki gibi). */
-  girisYap(yonetici);
+  /* 12) Silme yalnız yetkili işyeri hekiminde (K-02=A; onay kutusu üretim
+     akışındaki gibi). */
+  girisYap(hekim);
   const onceki = ISG.saglikTakip.listele('', '').length;
   tikla('saglik-sil', k2.id);
-  ok(ISG.saglikTakip.listele('', '').length === onceki - 1, 'yönetici kaydı sildi');
+  ok(ISG.saglikTakip.listele('', '').length === onceki - 1, 'işyeri hekimi kaydı sildi');
   ok(!kayitBul('p2'), 'silinen kayıt listede değil');
   const kalanKayit = ISG.depo.saglikTakipListe('', '')[0];
   girisYap(yetkili);
   let reddedildi = false;
   ok(ISG.depo.saglikTakipListe('', '').length === 0,
     'K-03: yetkili doğrudan depo okumasıyla sağlık kaydı sayamıyor');
-  try { ISG.saglikTakip.sil(kalanKayit.id); } catch (hata) { reddedildi = /yalnızca yönetici/i.test(hata.message); }
+  try { ISG.saglikTakip.sil(kalanKayit.id); } catch (hata) { reddedildi = /yetkili işyeri hekimi/i.test(hata.message); }
   ok(reddedildi, 'yetkili kaydı silemez');
   girisYap(yonetici);
   ok(ISG.depo.saglikTakipBul(kalanKayit.id) !== null, 'reddedilen silme kaydı bozmadı');

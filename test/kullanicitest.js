@@ -222,10 +222,15 @@ const izleyici = ISG.depo.kullaniciKaydet({
   rol: 'goruntuleyici', aktif: true, isyerleri: ['isyeri-A'], tumIsyerleri: false
 });
 ISG.yetki.oturumAc(izleyici);
+/* OP-SEC-04: güvenlik kuralı değişti. Eskiden yönetici olmayan hesap #ekip
+   listesini (ad, e-posta, rol) görebiliyordu; artık liste yalnızca yönetim
+   yetkisi olan hesaba açıktır. Ekran doğrudan çağrıda da sabit "Erişim yok"
+   görünümü döner; "Yeni kullanıcı" düğmesi ve kullanıcı kayıtları basılmaz. */
 const izleyiciHtml = ISG.sayfalar.ekip(ISG.depo.al());
-ok(!/kullanici-yeni/.test(izleyiciHtml) && /ba.vurun/i.test(izleyiciHtml),
-  'Yonetici olmayan "Yeni kullanici" dugmesini goremez');
-ok(/Test Kullan/.test(izleyiciHtml), 'Yonetici olmayan ekip listesini goruntuleyebilir');
+ok(!/kullanici-yeni/.test(izleyiciHtml) && /Erişim yok/.test(izleyiciHtml),
+  'Yonetici olmayan "Yeni kullanici" dugmesini goremez (erisim yok ekrani)');
+ok(!/Test Kullan/.test(izleyiciHtml) && !/izleyici@site\.local/.test(izleyiciHtml),
+  'Yonetici olmayan ekip listesini goremez (OP-SEC-04)');
 ISG.yetki.oturumAc(yonetici);
 
 /* 6) Benzersiz e-posta kontrolu (buyuk/kucuk harf farkiyla da engellenir) */

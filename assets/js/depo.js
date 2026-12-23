@@ -47,6 +47,53 @@
     return kod + ' sınıfı';
   };
 
+  /* Hesap kaydındaki mesleki NİTELİK (P0-B.1). Rol ile karıştırılmaz: rol ne
+     yapılabileceğini (yetki), nitelik hangi İSG görevinde bulunulduğunu
+     (iş güvenliği uzmanı / işyeri hekimi / diğer sağlık personeli) söyler.
+     `kod` kayıtta saklanan KANONİK değerdir; boş değer "seçilmedi"dir (uydurma
+     nitelik atanmaz). */
+  ISG.NITELIKLER = [
+    { kod: 'isgUzmani', ad: 'İSG Uzmanı' },
+    { kod: 'isyeriHekimi', ad: 'İşyeri Hekimi' },
+    { kod: 'dsp', ad: 'Diğer Sağlık Personeli' }
+  ];
+
+  /* Nitelik tek biçime indirilir: 'ISGUZMANI', ' İSG Uzmanı ' → 'isgUzmani'.
+     Hem kanonik kod hem görünen ad kabul edilir (içe aktarılan yedeklerde ad
+     yazılmış olabilir). Tanınmayan değer boş döner; `kullaniciKaydet` bu boş
+     dönüşü hata olarak yükseltir (sessiz boşaltma yasağı, uzman sınıfındaki
+     desenin aynısı). Boş/`null`/`undefined` "seçilmedi" demektir. */
+  ISG.nitelikKodu = function (deger) {
+    var metin = String(deger === null || deger === undefined ? '' : deger)
+      .replace(/\s+/g, ' ').trim().toLocaleLowerCase('tr-TR')
+      .replace(/ı/g, 'i');
+    if (!metin) { return ''; }
+    for (var i = 0; i < ISG.NITELIKLER.length; i += 1) {
+      var kayit = ISG.NITELIKLER[i];
+      var kod = kayit.kod.toLocaleLowerCase('tr-TR').replace(/ı/g, 'i');
+      var ad = kayit.ad.toLocaleLowerCase('tr-TR').replace(/ı/g, 'i');
+      if (metin === kod || metin === ad) { return kayit.kod; }
+    }
+    return '';
+  };
+
+  ISG.nitelikAdi = function (deger) {
+    var kod = ISG.nitelikKodu(deger);
+    if (!kod) { return 'Belirtilmedi'; }
+    for (var i = 0; i < ISG.NITELIKLER.length; i += 1) {
+      if (ISG.NITELIKLER[i].kod === kod) { return ISG.NITELIKLER[i].ad; }
+    }
+    return kod;
+  };
+
+  /* Belge bitiş tarihi boş bırakılabilir; doluysa gerçek takvime uyan ISO
+     tarih (YYYY-AA-GG) olmalıdır. 2026-02-31 gibi tarihler geçersizdir. */
+  ISG.belgeBitisGecerliMi = function (deger) {
+    var metin = String(deger === null || deger === undefined ? '' : deger).trim();
+    if (!metin) { return true; }
+    return ISG.tarihGecerliMi(metin);
+  };
+
   /* Uygulama içi onay yetkisi eşiği: işyerinin tehlike sınıfına göre çok uzmanlı
      işyerinde onay verebilecek en düşük uzman sınıfları. Bu tablo MEVZUATIN
      GÖREVLENDİRME ŞARTI DEĞİLDİR; uygulamanın kendi değişiklik onayı kuralıdır.
@@ -1080,6 +1127,43 @@
     return rakam.slice(0, 3) + '******' + rakam.slice(-2);
   };
 
+  /* ---------- P0-B.3: kişisel veri (PII) maskeleme ----------
+     T.C. kimlik no, anne adı ve kişisel adres; görüntü, önizleme, uyarı, onay
+     fark tablosu ve dışa aktarma çıktılarında HAM gösterilmez. Tek karar
+     noktası `ISG.piiMaskele`'dir: tür bilinmiyorsa bile değer gizlenir
+     (fail-safe). Boş/null/undefined değer çökme üretmez, '' döner. */
+  ISG.piiMaskele = function (tur, deger) {
+    var metin = String(deger === null || typeof deger === 'undefined' ? '' : deger).trim();
+    if (!metin) { return ''; }
+    var anahtar = String(tur || '').toLowerCase();
+    if (anahtar === 'tc') {
+      var rakam = metin.replace(/\D/g, '');
+      if (!rakam) { return '****'; }
+      if (rakam.length < 5) { return '*****'; }
+      return rakam.slice(0, 3) + '******' + rakam.slice(-2);
+    }
+    if (anahtar === 'anneadi') {
+      /* Yalnız ilk harf görünür: "Ayşe" → "A****". Kısa değer de maskelenir. */
+      return metin.charAt(0) + '****';
+    }
+    if (anahtar === 'adres') {
+      /* Sokak/kapı/daire bilgisi hiçbir koşulda sızmaz: sabit maske döner. */
+      return '****';
+    }
+    return '****';
+  };
+
+  /* Görüntü kararı: VARSAYILAN maskelidir. Açık değer yalnız çağıran açıkça
+     `{ tam: true }` verdiğinde döner; bu bayrağı vermek çağıranın sorumluluğudur
+     (ör. yetkili rol denetimi kendi kapısında yapılmış olmalıdır). */
+  ISG.piiGoster = function (tur, deger, secenek) {
+    var sec = secenek || {};
+    if (sec.tam === true) {
+      return deger === null || typeof deger === 'undefined' ? '' : String(deger);
+    }
+    return ISG.piiMaskele(tur, deger);
+  };
+
   ISG.tcGoster = function (tc) {
     if (!tc) { return ''; }
     var yonetici = false;
@@ -1087,7 +1171,9 @@
       var o = ISG.yetki && typeof ISG.yetki.oturum === 'function' ? ISG.yetki.oturum() : null;
       yonetici = !!(o && ISG.yetki.rolTanimi(o.rol).yonetir);
     } catch (hata) { yonetici = false; }
-    return yonetici ? String(tc) : ISG.tcMaskele(tc);
+    /* Geriye dönük uyum: yönetici tam değeri görür, diğerleri maskeli.
+       Maskeleme kuralı tek yerde (piiMaskele) kalır. */
+    return ISG.piiGoster('tc', tc, { tam: yonetici });
   };
 
   /* ---------- Görev motoru ---------- */
@@ -1538,6 +1624,17 @@
     veri.personel = Array.isArray(veri.personel) ? veri.personel : [];
     veri.ayarlar = veri.ayarlar || {};
 
+    /* P0-B.3: kişisel alanlar isteğe bağlıdır (`anneAdi`, kişisel `adres`).
+       Eski kayıtlarda ve içe aktarılan yedeklerde hiç yoktur; sessizce boş
+       metinle tamamlanır, mevcut personel akışı kırılmaz. DİKKAT: buradaki
+       `adres` KİŞİNİN adresidir; işyeri kaydındaki `adres` alanına dokunulmaz
+       (işyeri adresi ayrı kayıttır ve maskelenmez). */
+    veri.personel.forEach(function (kisi) {
+      if (!kisi || typeof kisi !== 'object') { return; }
+      kisi.anneAdi = kisi.anneAdi === null || typeof kisi.anneAdi === 'undefined' ? '' : String(kisi.anneAdi);
+      kisi.adres = kisi.adres === null || typeof kisi.adres === 'undefined' ? '' : String(kisi.adres);
+    });
+
     /* v10: kurum varlığı. Önce yalnızca `ayarlar.kurum` serbest metni vardı;
        OSGB Müdürünün kurum kapsamı ve kurum bazlı raporlama için gerçek kayıt
        gerekir. Göç tek yönlüdür ve veri silmez: metin doluysa tek kurum kaydı
@@ -1590,6 +1687,15 @@
     (veri.kullanicilar || []).forEach(function (kullanici) {
       if (!kullanici || typeof kullanici !== 'object') { return; }
       kullanici.uzmanSinifi = ISG.uzmanSinifiKodu(kullanici.uzmanSinifi);
+      /* P0-B.1: nitelik ve belge alanları eski kayıtlarda hiç yoktur; burada
+         boş değerle tamamlanır. Tanınmayan nitelik/geçersiz tarih sessizce
+         boşaltılır (import edilen bozuk yedek motoru kilitlemez), ancak
+         `kullaniciKaydet` aynı değerleri hata olarak reddeder. */
+      kullanici.nitelik = ISG.nitelikKodu(kullanici.nitelik);
+      kullanici.hekimBelge = kullanici.nitelik === 'isyeriHekimi' ? String(kullanici.hekimBelge || '') : '';
+      kullanici.dspBelge = kullanici.nitelik === 'dsp' ? String(kullanici.dspBelge || '') : '';
+      kullanici.belgeBitis = ISG.belgeBitisGecerliMi(kullanici.belgeBitis)
+        ? String(kullanici.belgeBitis || '').trim() : '';
       kullanici.kurumId = String(kullanici.kurumId || (tekKurum || ''));
       /* R0 (2.28.0): şifresi olmayan hesap "ilk kurulum bekliyor" demektir ve
          giriş ekranı bu hesapta oturum açmaz. Bayrak şifreden TÜRETİLİR, böylece
@@ -3159,6 +3265,52 @@
       throw new Error('Uzman sınıfı A, B ya da C olmalıdır. Girilen değer: ' + hamSinif);
     }
     kayit.uzmanSinifi = sinifKodu;
+    /* P0-B.1: NİTELİK VE BELGE ALANLARI (uzman sınıfı deseninin eşi).
+       - `nitelik` rolden bağımsızdır: '' (seçilmedi) | 'isgUzmani' |
+         'isyeriHekimi' | 'dsp'.
+       - Tanınmayan değer SESSİZCE boşaltılmaz: hata verir.
+       - Alan hiç gönderilmezse (kısmi güncelleme) mevcut kaydın değeri korunur.
+       - Belgeler niteliğe bağlıdır: `hekimBelge` yalnız
+         `nitelik === 'isyeriHekimi'`, `dspBelge` yalnız `nitelik === 'dsp'` iken
+         saklanır. Nitelik değişince öteki belge temizlenir; yanlış niteliğe ait
+         belge kaydı kalmaz.
+       - `belgeBitis` boş bırakılabilir; doluysa gerçek takvime uyan ISO tarih
+         (YYYY-AA-GG) olmalıdır, değilse hata verir. */
+    if (kayit.nitelik === undefined) {
+      kayit.nitelik = mevcutHesap ? mevcutHesap.nitelik : '';
+    }
+    var hamNitelik = String(kayit.nitelik === null ? '' : kayit.nitelik).trim();
+    var nitelikKodu = ISG.nitelikKodu(hamNitelik);
+    if (hamNitelik && !nitelikKodu) {
+      throw new Error('Nitelik İSG Uzmanı, İşyeri Hekimi ya da Diğer Sağlık Personeli (DSP) olmalıdır. Girilen değer: ' + hamNitelik);
+    }
+    kayit.nitelik = nitelikKodu;
+
+    if (kayit.hekimBelge === undefined) {
+      kayit.hekimBelge = mevcutHesap ? mevcutHesap.hekimBelge : '';
+    }
+    if (kayit.dspBelge === undefined) {
+      kayit.dspBelge = mevcutHesap ? mevcutHesap.dspBelge : '';
+    }
+    kayit.hekimBelge = nitelikKodu === 'isyeriHekimi'
+      ? String(kayit.hekimBelge === null ? '' : kayit.hekimBelge).trim() : '';
+    kayit.dspBelge = nitelikKodu === 'dsp'
+      ? String(kayit.dspBelge === null ? '' : kayit.dspBelge).trim() : '';
+
+    if (kayit.belgeBitis === undefined) {
+      kayit.belgeBitis = mevcutHesap ? mevcutHesap.belgeBitis : '';
+    }
+    var hamBitis = String(kayit.belgeBitis === null ? '' : kayit.belgeBitis).trim();
+    if (!ISG.belgeBitisGecerliMi(hamBitis)) {
+      throw new Error('Belge bitiş tarihi YYYY-AA-GG biçiminde geçerli bir tarih olmalıdır. Girilen değer: ' + hamBitis);
+    }
+    /* P0-B.2 (P0-B.1 açık karar #1): belge bitiş tarihi yalnız İşyeri Hekimi
+       ve DSP niteliğinde anlamlıdır. Nitelik boş bırakılır ya da İSG Uzmanı
+       seçilirse tarih TEMİZLENİR; niteliği olmayan hesapta kalan bir tarih
+       sağlık yetki kararında artık veri bırakmaz (fail-closed). Biçim
+       denetimi temizlemeden ÖNCE yapılır: geçersiz tarih sessizce yutulmaz. */
+    kayit.belgeBitis = (nitelikKodu === 'isyeriHekimi' || nitelikKodu === 'dsp')
+      ? hamBitis : '';
     /* Giriş hesabı e-posta ile bulunur: aynı adrese ikinci hesap açılırsa
        hangisinin kullanılacağı belirsizleşir ve kullanıcı "bulunamadı" görür.
        Yalnızca yeni kayıtta denetlenir; var olan hesap düzenlenebilir. */
@@ -3179,6 +3331,75 @@
     if (!depo.kaydet()) {
       throw new Error('Hesap bu cihazın kayıtlarına yazılamadı; depolama alanı dolmuş olabilir. ' +
         'Yedek alıp eski kayıtları temizledikten sonra yeniden deneyin.');
+    }
+    return sonuc;
+  };
+
+  /* ---------- Pilot Supabase Auth yansıması (FAZ-1) ----------
+
+     Pilot modda giriş Supabase Auth + `public.isg_uyelik` üzerinden doğrulanır
+     (bkz. assets/js/giris.js `pilotOturumAc`). Oturum modeli (`yetki.oturum`)
+     YEREL hesap kaydına dayandığı için, sunucuda doğrulanmış kullanıcı cihaza
+     salt okunur bir YANSIMA olarak yazılır:
+       · `pilot: true` + `pilotUserId` (auth.users.id) ile işaretlenir; kimlik
+         `pilot-<auth.users.id>` biçimindedir ve tekildir.
+       · Parola ASLA yazılmaz (`sifre` boş kalır). `giris.js` `pilot` işaretli
+         hesabı yerel parola ile REDDEDER; bu kayıt yerel giriş için kullanılamaz.
+       · Yetki kararı bu kayıttan VERİLMEZ: rol/nitelik/OSGB her girişte
+         sunucudan (RLS korumalı `isg_uyelik`) yeniden okunur ve burada tazelenir.
+       · Alanlar AÇIK LİSTEDEN kopyalanır; çağırandan gelen fazladan alan
+         (ör. `sifre`) kayda geçmez.
+       · Rol beyaz listesi burada da uygulanır: tanınmayan rol hata verir
+         (sessizce görüntüleyiciye düşürülmez; sunucu CHECK'i zaten daraltır).
+       · Kapsam (`isyerleri` / `tumIsyerleri`) bu fazda BOŞ'tur: işyeri erişimi
+         F2'de `isg_uyelik_isyeri` tablosundan beslenecektir. Boş kapsam
+         fail-closed'dur (kayıt görünmez), yetki genişlemesi üretmez. */
+  var PILOT_ROLLER = ['sistemYoneticisi', 'osgbMuduru', 'yonetici', 'yetkili', 'goruntuleyici'];
+
+  ISG.depo.pilotKullaniciKaydet = function (kayit) {
+    var girdi = (kayit && typeof kayit === 'object') ? kayit : {};
+    var pilotUserId = String(girdi.pilotUserId || '').trim();
+    var eposta = String(girdi.eposta || '').trim().toLowerCase();
+    if (!pilotUserId || !eposta) {
+      throw new Error('Pilot kullanıcı kaydı için kimlik ve e-posta zorunludur.');
+    }
+    var rol = String(girdi.rol || '').trim();
+    if (PILOT_ROLLER.indexOf(rol) < 0) {
+      throw new Error('Pilot kullanıcı kaydı tanınmayan rol taşıyor: ' + rol);
+    }
+    var veri = depo.al();
+    var adSoyad = String(girdi.adSoyad || '').trim().slice(0, 120) || eposta;
+    var osgbId = String(girdi.osgbId || '').trim();
+    var belgeBitis = ISG.belgeBitisGecerliMi(girdi.belgeBitis) ? String(girdi.belgeBitis || '').trim() : '';
+    var nitelik = ISG.nitelikKodu(girdi.nitelik);
+    var simdi = new Date().toISOString();
+    var yeni = {
+      id: 'pilot-' + pilotUserId,
+      pilot: true,
+      pilotUserId: pilotUserId,
+      eposta: eposta,
+      adSoyad: adSoyad,
+      gorev: String(girdi.gorev || '').trim().slice(0, 120),
+      rol: rol,
+      kurumId: osgbId,
+      osgbId: osgbId,
+      nitelik: nitelik,
+      uzmanSinifi: ISG.uzmanSinifiKodu(girdi.uzmanSinifi),
+      belgeBitis: (nitelik === 'isyeriHekimi' || nitelik === 'dsp') ? belgeBitis : '',
+      hekimBelge: '',
+      dspBelge: '',
+      isyerleri: [],
+      tumIsyerleri: false,
+      aktif: true,
+      /* Parola YOK: bu hesap yerel parola ile giriş yapamaz. */
+      sifre: '',
+      ilkKurulum: false,
+      sonGiris: simdi,
+      guncelleme: simdi
+    };
+    var sonuc = kaydetListede(veri.kullanicilar, yeni, 'u');
+    if (!depo.kaydet()) {
+      throw new Error('Hesap bu cihazın kayıtlarına yazılamadı; depolama alanı dolmuş olabilir.');
     }
     return sonuc;
   };
@@ -3383,11 +3604,59 @@
 
   /* ---------- Denetim izi ---------- */
 
+  /* P0-B.5: denetim izine HAM kişisel veri yazılmaz. Önceki sürüm yalnız ÜST
+     DÜZEY `tc`, `anneAdi`, `adres` alanlarını temizliyordu; çağıran iç içe
+     nesne/dizi gönderdiğinde (ör. `{ eskiKayit: { tc: '…' } }`) ham değer iz
+     kaydına düşüyordu. Aşağıdaki yardımcı ağacın tamamını gezer:
+       - PII anahtarı bulunan her düğümde değer `alanMaskeli` alanına çevrilir,
+       - `modul`/`islem`/`ozet`/`tur` gibi iz alanlarına DOKUNULMAZ,
+       - döngüsel referans ve aşırı derinlik maskeyle kapatılır (fail-closed),
+       - girdi nesnesi DEĞİŞTİRİLMEZ (çağıranın elindeki kayıt bozulmaz). */
+  var DENETIM_PII_ALANLARI = { tc: 'tc', anneAdi: 'anneAdi', adres: 'adres' };
+  var DENETIM_PII_DERINLIK = 8;
+
+  /* Düz nesne denetimi REALM GÜVENLİ olmalıdır: test ya da ayrı bir pencere
+     gibi başka bir realm'de üretilen nesnenin prototipi bu pencerenin
+     Object.prototype'ı değildir; prototip kimliği karşılaştırması böyle bir
+     nesneyi "özel nesne" sanıp PII temizliğinden kaçırırdı. toString etiketi
+     tüm realm'lerde aynıdır ('[object Object]'). */
+  function duzNesneMi(deger) {
+    return Object.prototype.toString.call(deger) === '[object Object]';
+  }
+
+  function denetimPiiTemizle(deger, atalar, derinlik) {
+    if (deger === null || typeof deger !== 'object') { return deger; }
+    var der = derinlik || 0;
+    if (der > DENETIM_PII_DERINLIK) { return '****'; }
+    var zincir = atalar || [];
+    if (zincir.indexOf(deger) !== -1) { return '****'; }
+    zincir.push(deger);
+    var sonuc;
+    if (Array.isArray(deger)) {
+      sonuc = deger.map(function (uye) { return denetimPiiTemizle(uye, zincir, der + 1); });
+    } else if (!duzNesneMi(deger)) {
+      /* Date/RegExp gibi özel nesneler PII anahtarı taşımaz; olduğu gibi kalır. */
+      sonuc = deger;
+    } else {
+      sonuc = {};
+      Object.keys(deger).forEach(function (alan) {
+        if (Object.prototype.hasOwnProperty.call(DENETIM_PII_ALANLARI, alan)) {
+          sonuc[alan + 'Maskeli'] = ISG.piiMaskele(DENETIM_PII_ALANLARI[alan], deger[alan]);
+          return;
+        }
+        sonuc[alan] = denetimPiiTemizle(deger[alan], zincir, der + 1);
+      });
+    }
+    zincir.pop();
+    return sonuc;
+  }
+
   ISG.depo.denetimEkle = function (kayit) {
     var veri = depo.al();
-    var girdi = kayit || {};
-    girdi.id = girdi.id || ISG.yeniId('dn');
-    girdi.tarih = girdi.tarih || new Date().toISOString();
+    var ham = kayit || {};
+    ham.id = ham.id || ISG.yeniId('dn');
+    ham.tarih = ham.tarih || new Date().toISOString();
+    var girdi = denetimPiiTemizle(ham) || {};
     veri.denetim = veri.denetim || [];
     veri.denetim.unshift(girdi);
     if (veri.denetim.length > 400) { veri.denetim = veri.denetim.slice(0, 400); }

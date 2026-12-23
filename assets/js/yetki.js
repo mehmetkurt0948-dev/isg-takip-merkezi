@@ -180,6 +180,8 @@
       oturumYaz(null);
       return null;
     }
+    var nitelikKodu = typeof ISG.nitelikKodu === 'function'
+      ? ISG.nitelikKodu(kullanici.nitelik) : String(kullanici.nitelik || '');
     return {
       kullaniciId: kullanici.id,
       adSoyad: kullanici.adSoyad || '',
@@ -191,6 +193,14 @@
       kurumId: kullanici.kurumId || '',
       uzmanSinifi: typeof ISG.uzmanSinifiKodu === 'function'
         ? ISG.uzmanSinifiKodu(kullanici.uzmanSinifi) : (kullanici.uzmanSinifi || ''),
+      /* P0-B.1: nitelik ve belge alanları oturuma taşınır. Alanlar eski
+         kayıtlarda yoktur; boş değer döner (uygulama hatasız açılır).
+         Belgeler fail-closed okunur: niteliği tutmayan belge oturuma çıkmaz.
+         Bu alanlar yalnız bilgi taşır; erişim kararı bu pakette DEĞİŞMEZ. */
+      nitelik: nitelikKodu,
+      hekimBelge: nitelikKodu === 'isyeriHekimi' ? String(kullanici.hekimBelge || '') : '',
+      dspBelge: nitelikKodu === 'dsp' ? String(kullanici.dspBelge || '') : '',
+      belgeBitis: String(kullanici.belgeBitis || ''),
       giris: oturumKaydi.giris || ''
     };
   }
@@ -386,35 +396,44 @@
      işyeri, kullanıcı ve talep kayıtları. Kayıt verisi (personel, sağlık,
      dosya...) buradan beslenmez; onu `kapsamliVeri()` verir. */
   function yonetimVerisi() {
-    var veri = D.al();
     var y = yonetimKapsami();
     if (!y.yonetir) {
-      /* Yönetim yetkisi olmayan hesap yönetim listelerini görmez (#ekip menüsü
-         ve doğrudan adres zaten kapalıdır). Okuma amaçlı çağrıda kullanıcı
-         listesi eskisi gibi tam döner; yazma yetkisi yoktur. */
+      /* OP-SEC-04 (L1): yönetim yetkisi olmayan hesap (görüntüleyici, yetkili,
+         OSGB Müdürü) ve oturumsuz çağrı yönetim listelerini OKUMA yoluyla da
+         alamaz. Eskiden burada tam kullanıcı listesi (parola alanlarıyla
+         birlikte) dönüyordu; ekran kapalı olsa bile yetki katmanı veri
+         sızdırmamalıdır. `erisimYok` bayrağı reddi çağırana bildirir. */
       return {
-        yonetir: false, tum: false, kurumlar: [], isyerleri: [], talepler: [],
-        kullanicilar: (veri.kullanicilar || []).slice()
+        yonetir: false, tum: false, erisimYok: true,
+        kurumlar: [], isyerleri: [], talepler: [], kullanicilar: []
       };
     }
+    /* OP-SEC-04 (L1): depo yalnız yetkili çağrıda okunur. Yetkisiz dalda
+       (yukarıdaki erken dönüş) kullanıcı deposuna hiç dokunulmaz; yönetim
+       kapsamı da bu rolde depoyu okumadan hesaplanır (yonetimKapsami). */
+    var veri = D.al();
     if (y.tum) {
       return {
-        yonetir: true, tum: true,
+        yonetir: true, tum: true, erisimYok: false,
         kurumlar: (veri.kurumlar || []).slice(),
         isyerleri: (veri.isyerleri || []).slice(),
-        kullanicilar: (veri.kullanicilar || []).slice(),
+        /* OP-SEC-04 (L1): kayıtlar parola alanlarından arındırılmış özetle
+           döner. Ekranların okuduğu bütün alanlar kullaniciOzet içindedir. */
+        kullanicilar: (veri.kullanicilar || []).map(kullaniciOzet).filter(Boolean),
         talepler: (veri.talepler || []).slice()
       };
     }
     return {
-      yonetir: true, tum: false,
+      yonetir: true, tum: false, erisimYok: false,
       kurumlar: (veri.kurumlar || []).filter(function (kurum) {
         return kurum && y.kurumlar.indexOf(kurum.id) >= 0;
       }),
       isyerleri: (veri.isyerleri || []).filter(function (isyeri) {
         return isyeri && y.isyerleri.indexOf(isyeri.id) >= 0;
       }),
-      kullanicilar: (veri.kullanicilar || []).filter(kullaniciYonetimKapsaminda),
+      /* Scope süzgeci korunur (P5) ve kayıtlar özetlenir (OP-SEC-04). */
+      kullanicilar: (veri.kullanicilar || []).filter(kullaniciYonetimKapsaminda)
+        .map(kullaniciOzet).filter(Boolean),
       talepler: (veri.talepler || []).filter(function (talep) {
         return talep && y.isyerleri.indexOf(talep.isyeriId) >= 0;
       })
@@ -485,6 +504,10 @@
       tumIsyerleri: kullanici.tumIsyerleri === true,
       kurumId: kullanici.kurumId || '',
       uzmanSinifi: kullanici.uzmanSinifi || '',
+      /* P0-B.1: nitelik rolden bağımsız mesleki niteliktir; eski kayıtta alan
+         yoksa boş döner. Şifre/belge metni özete taşınmaz. */
+      nitelik: typeof ISG.nitelikKodu === 'function'
+        ? ISG.nitelikKodu(kullanici.nitelik) : String(kullanici.nitelik || ''),
       aktif: kullanici.aktif, sonGiris: kullanici.sonGiris || ''
     };
   }
@@ -597,6 +620,25 @@
     'riskEkipKaydet', 'acilPlanKaydet', 'riskEkipUyeEkle', 'riskEkipUyeSil',
     'acilEkipEkle', 'acilEkipSil'
   ];
+
+  /* OP-SEC-04 (F2-10 / R-1): ONAY KUYRUĞU BEYAZ LİSTESİ.
+     `talepKaydet` ile kuyruğa yazılan ve onaydan sonra `talepUygula` içinde
+     çalıştırılan eylem adı DOĞRULANMAMIŞ bir anahtardı: `orijinal[ad] ||
+     D[ad]` erişimi prototip zincirini de kapsadığı için kuyruğa konulabilen
+     her ad (yönetici işlemleri, şifre değiştirme, sağlık verisi yazan okuma/
+     yazma fonksiyonları, kuyruğun kendisi, depo geneli `kaydet`/`sifirla`)
+     onay ekranından tetiklenebiliyordu. Kuyruk artık YALNIZ yazma işlemlerini
+     kabul eder. Kural: liste `YAZMA_ISLEMLERI` ile TEK kaynaktan türetilir
+     (ayrı liste tutulmaz, ayrışamaz) ve ad `hasOwnProperty` ile aranır;
+     `__proto__`/`constructor` gibi kalıtılan adlar üye sayılmaz. Genişletme
+     gerekiyorsa ad önce `YAZMA_ISLEMLERI`'ne eklenir. */
+  var TALEP_BEYAZ_LISTE = {};
+  YAZMA_ISLEMLERI.forEach(function (eylemAdi) { TALEP_BEYAZ_LISTE[eylemAdi] = 1; });
+
+  function talepEylemiGecerliMi(ad) {
+    if (typeof ad !== 'string' || !ad) { return false; }
+    return Object.prototype.hasOwnProperty.call(TALEP_BEYAZ_LISTE, ad);
+  }
 
   var ETIKETLER = {
     personelKaydet: 'Personel kaydı', personelSil: 'Personel kaydı silme', personelTemizle: 'Personel listesi temizliği',
@@ -785,6 +827,33 @@
       String(b === null || b === undefined ? '' : b);
   }
 
+  /* OP-SEC-04 (F2-10): ONAY KARARI VEREN YOLLARIN İŞYERİ KİMLİĞİ KAPISI.
+     `izin('onayla' | 'talepKarar', ...)` ve `onayYetkisi()` işyeri kimliği
+     olmadan karar veremez (fail-closed). Boş metin, null, undefined, yalnız
+     boşluk ve metin DIŞI değer (sayı, dizi, nesne, mantıksal) geçersizdir.
+     Veri sözleşmesinde işyeri kimliği metindir (`ISG.yeniId('iy')`, tohum ve
+     içe aktarma kayıtları); bu yüzden String() dönüşümü YAPILMAZ — aksi hâlde
+     `String(['onay-a'])` ya da `String({})` bir kimlik doğrulaması üretirdi.
+     Geçerli kimlik kırpılmış metin olarak döner; karşılaştırmalar bununla
+     yapılır. Kapsam/rol kontrolleri bu kapıdan SONRA, eskisi gibi çalışır. */
+  function gecerliIsyeriId(deger) {
+    if (typeof deger !== 'string') { return ''; }
+    return deger.trim();
+  }
+
+  /* OP-SEC-04 (F2-10 / A-2): TALEP SAHİBİ KİMLİĞİ KAPISI.
+     Talep sahibi kimliği boş metin, null, undefined, yalnız boşluk ya da metin
+     DIŞI değer (sayı, dizi, nesne, mantıksal) ise talep SAHİPSİZ sayılır ve
+     hiçbir yol açık değildir: kendi işlemini onaylama yasağı bu tür talepte
+     "başka kullanıcının talebi" gibi değerlendirilmez, onay/ret/karar
+     reddedilir (fail-closed). İşyeri kapısıyla aynı gerekçe: String() dönüşümü
+     YAPILMAZ; aksi hâlde `String(['ub'])` ya da `String(0)` bir kimlik
+     doğrulaması üretirdi. Geçerli kimlik kırpılmış metin olarak döner. */
+  function gecerliKullaniciId(deger) {
+    if (typeof deger !== 'string') { return ''; }
+    return deger.trim();
+  }
+
   function kullaniciBulEsnek(id) {
     var hedef = String(id === null || id === undefined ? '' : id);
     if (!hedef) { return null; }
@@ -958,12 +1027,19 @@
         if (!gorevlendirme && String(kayit.kullaniciId) === String(uzman.id)) { gorevlendirme = kayit; }
       });
       var sinif = uzmanSinifKodu(uzman);
+      /* P0-B.1: mesleki nitelik (isgUzmani / isyeriHekimi / dsp / ''). Gösterim
+         amaçlıdır; eski kayıtta alan yoksa boş döner. */
+      var nitelik = typeof ISG.nitelikKodu === 'function'
+        ? ISG.nitelikKodu(uzman.nitelik) : String(uzman.nitelik || '');
       return {
         kullaniciId: String(uzman.id),
         adSoyad: uzman.adSoyad || uzman.eposta || String(uzman.id),
         uzmanSinifi: sinif,
         uzmanSinifiAdi: typeof ISG.uzmanSinifiAdi === 'function'
           ? ISG.uzmanSinifiAdi(sinif) : (sinif || ''),
+        nitelik: nitelik,
+        nitelikAdi: typeof ISG.nitelikAdi === 'function'
+          ? ISG.nitelikAdi(nitelik) : nitelik,
         gorevSinifi: (gorevlendirme && gorevlendirme.gorevSinifi) || '',
         baslangic: (gorevlendirme && gorevlendirme.baslangic) || '',
         kaynak: atama.mod,
@@ -1038,12 +1114,16 @@
        Ataması olup işyerini veri kapsamında görmeyen uzman "onay yetkilisi"
        görünse bile talebi göremez ve doğrudan yazamaz. Sessiz çelişki yerine
        TEK uyarı kaynağından açık uyarı üretilir; yönetici kullanıcı kartından
-       işyeri erişimini verir. Uyarı hiçbir koşulda erişim GENİŞLETMEZ. */
+       işyeri erişimini verir. Uyarı hiçbir koşulda erişim GENİŞLETMEZ.
+       OP-SEC-04 (F2-10 / A-1): uyarı üretmek YETMEZ; kapsam dışı uzman aşağıda
+       onay mercii listesinden de ÇIKARILIR (bkz. `onaylayanlar` süzgeci). */
+    var kapsamDisiOnayci = {};
     if (isyeriId) {
       uzmanlar.forEach(function (uzman) {
         var erisim = kapsamHesapla(uzman, rolTanimi(uzman.rol));
         var kapsamda = erisim.some(function (id) { return kullaniciIdEsit(id, isyeriId); });
         if (kapsamda) { return; }
+        kapsamDisiOnayci[String(uzman.id)] = true;
         uyarilar.push(uyari('atama-kapsam', 'uyari',
           (uzman.adSoyad || uzman.eposta || uzman.id) + ' bu işyerine görevlendirilmiş ancak ' +
           'işyeri veri erişim kapsamında değil; talebi göremez, doğrudan yazamaz. ' +
@@ -1103,6 +1183,18 @@
         }
       }
       onaylayanlar = yetkiliGecerli ? [yetkili] : [];
+    }
+
+    /* OP-SEC-04 (F2-10 / A-1): görevlendirme + uzmanlık onay yetkisi vermez;
+       işyeri VERİ ERİŞİMİ de gerekir. Kapsam dışı görevlendirilmiş uzman onay
+       mercii listesine girmez. Bu süzgeç yetki kararını burada VERMEZ; karar
+       `izin()` ve `onayYetkisi()` içinde ayrıca kapsam denetiminden geçer.
+       Amaç: `onaylayiciMi()`, menü/rozet ve kuyruk görünürlüğü de kapsam dışı
+       uzmanı "onay yetkilisi" saymasın (tek cevap, tek kaynak). */
+    if (isyeriId) {
+      onaylayanlar = onaylayanlar.filter(function (uzman) {
+        return !kapsamDisiOnayci[String(uzman && uzman.id)];
+      });
     }
 
     var mod = 'uzman-yok';
@@ -1183,15 +1275,27 @@
     }
     if (eylem === 'onayla' || eylem === 'talepKarar') {
       if (rol.saltOkunur || rol.id === 'goruntuleyici') { return false; }
+      /* OP-SEC-04 (F2-10): işyeri kimliği yoksa ya da geçersizse onay kararı
+         YOKTUR (fail-closed). Eskiden burada kimlik boşken `rol.onaylar`
+         için `true`, diğer roller için `onaylayiciMi()` dönüyordu: onaysız
+         fail-open. Karar artık daima somut bir işyerine bağlıdır. */
+      var onayIsyeriId = gecerliIsyeriId(isyeriId);
+      if (!onayIsyeriId) { return false; }
       /* 2.30.0: yönetici onay yetkisi de veri kapsamıyla sınırlıdır. Sınırlı
          yönetici, kapsamı dışındaki (başka OSGB/işyeri) talebe karar veremez;
-         talebi zaten göremez. Sistem geneli yetkili sınırsız kalır. */
+         talebi zaten göremez. Sistem geneli yetkili, geçerli her işyeri
+         kimliği için sınırsız kalır (kapsamı tüm var olan işyerleridir);
+         istisna ayrı bir kısayolla değil, kapsam kuralıyla işler. */
       if (rol.onaylar) {
-        if (!isyeriId) { return true; }
-        return kapsam().some(function (id) { return kullaniciIdEsit(id, isyeriId); });
+        return kapsam().some(function (id) { return kullaniciIdEsit(id, onayIsyeriId); });
       }
-      if (!isyeriId) { return onaylayiciMi(); }
-      var durum = onayDurumu(isyeriId);
+      /* OP-SEC-04 (F2-10 / A-1): onaylayıcı uzmanlık + aktif görevlendirme
+         yetmez; işyeri VERİ ERİŞİMİ de gerekir. Görevlendirilmiş ama işyerini
+         veri kapsamında görmeyen uzman bu işyerinde karar izni ALMAZ. */
+      if (!kapsam().some(function (id) { return kullaniciIdEsit(id, onayIsyeriId); })) {
+        return false;
+      }
+      var durum = onayDurumu(onayIsyeriId);
       /* Onay kararı, işyerinin fiilî onay yetkilisi listesiyle sınırlıdır
          (tek uzmanlı işyeri dahil). Boş liste → karar yetkisi yok. */
       return durum.onaylayanIdler.indexOf(String(o.kullaniciId)) >= 0;
@@ -1252,19 +1356,54 @@
      talebini ve kapsamı dışındaki talebi onaylayamaz. Tek uzmanlı işyerinde de
      (işyerinde başka bir yazarın talebi varsa) o uzman karar verebilir; aksi
      hâlde talep hiçbir zaman onaylanamaz hâlde kuyrukta kalırdı. */
+  /* Talebin GÜVENİLİR kaydını çözer: yetki kararı için çağıranın gönderdiği
+     nesneye değil, depodaki talebe bakılır. Kimliksiz nesne (birim testi /
+     sentetik çağrı) olduğu gibi değerlendirilir; kimlik taşıyıp depoda
+     bulunmayan nesne fail-closed davranır (null). */
+  function talepKaydiCoz(talep) {
+    if (!talep || typeof talep !== 'object') { return null; }
+    var id = (talep.id === null || talep.id === undefined) ? '' : String(talep.id);
+    if (!id) { return talep; }
+    return D.talepBul(id) || null;
+  }
+
   function onayYetkisi(talep) {
     var o = oturum();
     if (!o || !talep) { return false; }
     var rol = rolTanimi(o.rol);
     if (rol.saltOkunur || rol.id === 'goruntuleyici') { return false; }
-    if (talep.kullaniciId && kullaniciIdEsit(talep.kullaniciId, o.kullaniciId)) { return false; }
+    /* OP-SEC-04 (F2-10 / A-1): karar depodaki GERÇEK talep kaydı üzerinden
+       verilir; istemcinin uydurduğu isyeriId / kullaniciId ile yetki alınamaz.
+       Kimliği olup depoda bulunmayan talep için onay yolu yoktur. */
+    var gercek = talepKaydiCoz(talep);
+    if (!gercek) { return false; }
+    /* OP-SEC-04 (F2-10 / A-2): sahibi belirsiz talep için onay yolu YOKTUR.
+       Eskiden `talep.kullaniciId && ...` kısayolu boş sahipte kendi işlemini
+       onaylama yasağını atlatıyor ve talebi "başkasının talebi" sayıyordu. */
+    var sahip = gecerliKullaniciId(gercek.kullaniciId);
+    if (!sahip) { return false; }
+    if (kullaniciIdEsit(sahip, o.kullaniciId)) { return false; }
+    /* OP-SEC-04 (F2-10): işyeri kimliği yoksa ya da geçersizse talep
+       onaylanamaz (fail-closed). Eskiden boş kimlikte `rol.onaylar` koşulsuz
+       `true` alıyordu. Kapı, kapsam kontrolünden ÖNCE gelir: `kullaniciIdEsit`
+       iki boş değeri eşit saydığı için kapsam karşılaştırması tek başına
+       güvenli değildir. */
+    var talepIsyeriId = gecerliIsyeriId(gercek.isyeriId);
+    if (!talepIsyeriId) { return false; }
     /* 2.30.0: yönetici onayı veri kapsamıyla sınırlıdır. Kapsam dışı talebe
-       karar verilemez (talep zaten görünmez); sistem geneli yetkili sınırsız. */
+       karar verilemez (talep zaten görünmez); sistem geneli yetkili, geçerli
+       her işyeri kimliği için sınırsız kalır (kapsamı tüm var olan
+       işyerleridir); istisna ayrı bir kısayolla değil, kapsam kuralıyla işler. */
     if (rol.onaylar) {
-      if (!talep.isyeriId) { return true; }
-      return kapsam().some(function (id) { return kullaniciIdEsit(id, talep.isyeriId); });
+      return kapsam().some(function (id) { return kullaniciIdEsit(id, talepIsyeriId); });
     }
-    var durum = onayDurumu(talep.isyeriId);
+    /* OP-SEC-04 (F2-10 / A-1): görevlendirilmiş + uzmanlık niteliği yeterli
+       değildir; onaylayıcı uzmanın işyeri VERİ ERİŞİMİ de bulunmalıdır.
+       Görevlendirme tek başına erişim sağlamaz. */
+    if (!kapsam().some(function (id) { return kullaniciIdEsit(id, talepIsyeriId); })) {
+      return false;
+    }
+    var durum = onayDurumu(talepIsyeriId);
     if (!durum.onaylayanIdler.length) { return false; }
     return durum.onaylayanIdler.indexOf(String(o.kullaniciId)) >= 0;
   }
@@ -1299,50 +1438,123 @@
     return { tum: !!o && tumunuGorur(o), idler: idler, sozluk: sozluk };
   }
 
-  function saglikGoruntule() {
-    var o = oturum();
-    if (!o) { return false; }
-    var rol = rolTanimi(o.rol);
-    /* K-03: Sistem Yöneticisi sağlık verisi OKUYAMAZ. Bu rol sistem genelini
-       yönetir; sağlık verisi özel nitelikli kişisel veri olduğu için yönetim
-       yetkisi bu veriye dönüşmez. Rol kapsamı boş olsun olmasın sonuç aynıdır:
-       okuma, yazma, silme, dışa aktarma ve erişim talebi kapalıdır. */
-    if (rol.sistem === true) { return false; }
-    /* B3 (S2): OSGB Müdürü sağlık verisi OKUYAMAZ. Kurum çapında salt okunur
-       bir izleme rolüdür; sağlık verisi özel nitelikli kişisel veri olduğu için
-       kurum kapsamı okuma hakkına dönüşmez. Ret, yönetim ve onay dallarından
-       ÖNCE verilir; böylece yönetici onaylı erişim talebi (saglikYetkiliMi) bu
-       rol için hiçbir okuma yolunu açmaz: liste, detay, doğrudan depo ve
-       çalışma kitabı aynı kararı kullanır. Genel `saltOkunur` bayrağı tek
-       başına ret koşulu DEĞİLDİR: Görüntüleyici de salt okunurdur ve onaylı
-       görüntüleme hakkını korur. */
-    if (rol.id === 'osgbMuduru') { return false; }
-    /* Yönetim rolü tek başına sağlık verisi okuma hakkı vermez: kapsamı boş
-       olan (ataması bulunmayan) hesap sağlık verisi göremez. Sağlık verisi
-       için işyeri ataması + görüntüleme yetkisi birlikte aranır. */
-    if (rol.yonetir) { return kapsam().length > 0; }
-    return !!D.saglikYetkiliMi(o.kullaniciId);
+  /* P0-B.2: SAĞLIK KARARININ TEK KARAR NOKTASI. Bütün eylemler (okuma, ekleme,
+     düzenleme, silme, dışa aktarma, erişim kararı) aynı soruyu `saglikKarar`
+     fonksiyonuna sorar; liste, detay, depo kapıları, Excel çıktısı, çalışma
+     kitabı ve erişim kararı buradan ayrışamaz. Sıra bilinçlidir:
+       1) Oturum yoksa → false
+       2) K-03: Sistem Yöneticisi ve OSGB Müdürü → false (her eylemde; yönetim
+          ve onay dallarından ÖNCE gelir, onaylı erişim talebi de açmaz)
+       3) `goruntule` dışındaki eylemlerde salt okunur rol → false
+       4) `goruntule`: yönetim rolünde kapsam (ataması yoksa göremez); diğer
+          rollerde yönetici onaylı açık erişim talebi + işyeri kapsamı
+       5) `ekle / duzenle / sil / disaAktar / karar`:
+          a) İŞYERİ HEKİMİ (K-02=A): belgesi geçerli (bitiş tarihi boş ya da
+             bugünden önce değil) ve işyeri kapsamındaysa → true
+          b) İSG UZMANI (K-01=C, yalnız `ekle` / `duzenle`): uzman sınıfı
+             işyerinin tehlike sınıfı eşiğinde, aktif görevlendirmesi var,
+             işyeri açık erişimi ve hedef işyeri kapsamda → true
+          c) Diğer bütün durumlar (niteliksiz yönetici, DSP, niteliksiz
+             yetkili, görüntüleyici, boş hedef işyeri) → false (fail-closed)
+     DSP'nin yazma/silme/dışa aktarma/karar yetkisi ayrı kullanıcı onayı
+     olmadığı için ŞİMDİLİK kapalıdır. `hedefIsyeri` verilmemişse hekim dalı
+     kapsamın dolu olmasına bakar; K-01 uzman dalı hedefsiz HER ZAMAN false
+     döner (fail-closed). */
+  var SAGLIK_EYLEMLERI = {
+    goruntule: 1, ekle: 1, duzenle: 1, sil: 1, disaAktar: 1, karar: 1
+  };
+
+  /* Hekim belgesi: boş bitiş tarihi "süresiz" demektir; dolu tarih ise
+     gerçek takvime uyan ISO tarih olmalı ve bugünden önce olmamalıdır.
+     Biçimi bozuk ya da süresi geçmiş belge fail-closed RET üretir. */
+  function hekimBelgesiGecerliMi(bitis) {
+    var metin = String(bitis === null || bitis === undefined ? '' : bitis).trim();
+    if (!metin) { return true; }
+    var takvimGecerli = typeof ISG.belgeBitisGecerliMi === 'function'
+      ? ISG.belgeBitisGecerliMi(metin) : /^\d{4}-\d{2}-\d{2}$/.test(metin);
+    if (!takvimGecerli) { return false; }
+    var bugun = typeof ISG.bugunIso === 'function' ? ISG.bugunIso() : '';
+    if (!bugun) { return false; }
+    /* ISO tarihleri sözlük sırasında kronolojiktir: bugün geçerli, dün geçmiş. */
+    return metin >= bugun;
   }
 
-  function saglikYazarMi() {
-    var o = oturum();
-    if (!o) { return false; }
-    var rol = rolTanimi(o.rol);
-    return !!rol.yonetir && !rol.saltOkunur && rol.id !== 'goruntuleyici';
+  /* Aktif görevlendirme: işyeri kaydındaki (birleştirilmiş) görevlendirme
+     listesinde hesabın PASİF OLMAYAN kaydı bulunmalıdır. Görevlendirme veri
+     erişimi vermez; kapsam ayrıca `kapsam()` ile aranır. */
+  function aktifGorevlendirmeVarMi(isyeriId, kullaniciId) {
+    if (!isyeriId || !kullaniciId) { return false; }
+    var bilgi = isyeriAtamaBilgisi(isyeriId);
+    return (bilgi.atamalar || []).some(function (atama) {
+      return !!atama && atama.aktif !== false && kullaniciIdEsit(atama.kullaniciId, kullaniciId);
+    });
   }
 
-  function saglikIzin(eylem) {
-    var izinler = { goruntule: false, ekle: false, duzenle: false, sil: false, disaAktar: false, karar: false };
-    if (!saglikGoruntule()) { return eylem ? false : izinler; }
-    izinler.goruntule = true;
-    if (saglikYazarMi()) {
-      izinler.ekle = true;
-      izinler.duzenle = true;
-      izinler.sil = true;
-      izinler.disaAktar = true;
-      izinler.karar = true;
+  function saglikKarar(eylem, hedefIsyeri) {
+    var o = oturum();
+    if (!o) { return false; }
+    var islem = String(eylem === null || eylem === undefined ? '' : eylem);
+    if (!SAGLIK_EYLEMLERI[islem]) { return false; }
+    var rol = rolTanimi(o.rol);
+    /* K-03 + B3: Sistem Yöneticisi ve OSGB Müdürü sağlık verisine HİÇBİR
+       yoldan erişemez. Ret yönetim/onay dallarından önce verilir; böylece
+       onaylı erişim talebi (saglikYetkiliMi) bu roller için okuma açmaz,
+       kapsamları da karar üretmez. */
+    if (rol.sistem === true || rol.id === 'osgbMuduru') { return false; }
+    if (islem !== 'goruntule' && rol.saltOkunur) { return false; }
+    var idler = kapsam();
+    var hedefVar = !(hedefIsyeri === null || hedefIsyeri === undefined || hedefIsyeri === '');
+    var hedef = '';
+    if (hedefVar) {
+      /* Hedef verilmişse geçerli işyeri kimliği olmalı ve kapsamda bulunmalı. */
+      hedef = gecerliIsyeriId(hedefIsyeri);
+      if (!hedef || idler.indexOf(hedef) < 0) { return false; }
     }
-    if (eylem && Object.prototype.hasOwnProperty.call(izinler, eylem)) { return izinler[eylem]; }
+    if (islem === 'goruntule') {
+      /* Yönetim rolü tek başına okuma hakkı vermez: ataması olmayan (kapsamı
+         boş) hesap sağlık verisi göremez. Görüntüleyici ve yetkili gibi
+         roller yönetici onaylı açık erişim talebini ve kapsamı birlikte arar. */
+      if (rol.yonetir) { return idler.length > 0; }
+      return !!D.saglikYetkiliMi(o.kullaniciId) && idler.length > 0;
+    }
+    var nitelik = typeof ISG.nitelikKodu === 'function'
+      ? ISG.nitelikKodu(o.nitelik) : String(o.nitelik || '');
+    /* K-02=A: İşyeri Hekimi bütün yazma/silme/dışa aktarma/karar eylemlerini
+       yapabilir; belgesi geçerli olmak zorundadır. */
+    if (nitelik === 'isyeriHekimi') {
+      if (!hekimBelgesiGecerliMi(o.belgeBitis)) { return false; }
+      return hedefVar ? true : idler.length > 0;
+    }
+    /* K-01=C: İSG Uzmanı yalnız ekleme/düzenleme yapar ve yalnız kapsamı,
+       sınıfı, aktif görevlendirmesi ve açık işyeri erişimi olan işyerinde. */
+    if ((islem === 'ekle' || islem === 'duzenle') && nitelik === 'isgUzmani') {
+      if (!hedef) { return false; }
+      var isyeri = isyeriBul(hedef);
+      if (!isyeri) { return false; }
+      var esik = onayEsigi(isyeri.tehlikeSinifi || '');
+      var sinif = uzmanSinifKodu(o);
+      if (!sinif || esik.indexOf(sinif) < 0) { return false; }
+      return aktifGorevlendirmeVarMi(hedef, o.kullaniciId);
+    }
+    return false;
+  }
+
+  function saglikGoruntule() { return saglikKarar('goruntule'); }
+
+  /* Geriye dönük sözleşme: hedefsiz "yazabiliyor mu?" sorusu ekleme iznidir. */
+  function saglikYazarMi() { return saglikKarar('ekle'); }
+
+  /* `saglikIzin()` argümansız çağrıldığında mevcut izin objesi imzasını korur;
+     hedef verilirse her eylem o işyeri için değerlendirilir. Bilinmeyen eylem
+     fail-closed `false` döner. */
+  function saglikIzin(eylem, hedefIsyeri) {
+    var izinler = { goruntule: false, ekle: false, duzenle: false, sil: false, disaAktar: false, karar: false };
+    Object.keys(izinler).forEach(function (ad) {
+      izinler[ad] = saglikKarar(ad, hedefIsyeri);
+    });
+    if (eylem) {
+      return Object.prototype.hasOwnProperty.call(izinler, eylem) ? izinler[eylem] : false;
+    }
     return izinler;
   }
 
@@ -1441,7 +1653,13 @@
     if (toplu) { kayitId = ''; tur = toplu; }
     var mevcut = isyeriListe ? isyeriKayitBul(isyeriListe, kayitId || isyeriId) : (kayitId ? kayitBul(kayitId) : null);
     if (isyeriListe) { kayitId = kayitId || isyeriId; tur = mevcut ? 'guncelle' : 'ekle'; }
-    var talep = D.talepKaydet({
+    /* OP-SEC-04 (F2-10 / A-3): talep yazımı burada yetki kapısından geçmez;
+        bu noktaya gelinmesi için yazma sarmalayıcısı rol/kapsam/yazma modunu
+        zaten doğrulamıştır (bkz. YAZMA_ISLEMLERI sarmalayıcısı). HAM depo
+        fonksiyonu çağrılır: sahip daima çağıran oturumdur. */
+    var hamKaydet = typeof orijinal.talepKaydet === 'function' ? orijinal.talepKaydet : null;
+    if (!hamKaydet) { throw new Error('Talep kaydı bu sürümde kullanılamıyor.'); }
+    var talep = hamKaydet.call(D, {
       kullaniciId: o.kullaniciId,
       kullaniciAd: o.adSoyad,
       kullaniciRol: rolTanimi(o.rol).id,
@@ -1526,10 +1744,18 @@
      5 dakikadan eski kilit kendiliğinden çözülmüş sayılır. */
   function bayatKilCoz() {
     var simdi = Date.now();
+    /* OP-SEC-04 (F2-10 / A-3): kuyruk bakımı yetki kapısından geçmez; bu
+       yüzden HAM depo fonksiyonu (`orijinal.talepDurum`) çağrılır. Kapı
+       kurulmadıysa (beklenmeyen yükleme sırası) bayat kilit temizliği
+       yapılmaz: güvenli taraf, kapısız yazma yapmamaktır. */
+    var hamDurum = typeof orijinal.talepDurum === 'function' ? orijinal.talepDurum : null;
+    if (!hamDurum) { return; }
     (D.al().talepler || []).forEach(function (talep) {
       if (talep.durum !== 'uygulaniyor') { return; }
       var zaman = Date.parse(talep.durumTarihi || '');
-      if (isNaN(zaman) || simdi - zaman > 5 * 60 * 1000) { D.talepDurum(talep.id, 'bekliyor'); }
+      if (isNaN(zaman) || simdi - zaman > 5 * 60 * 1000) {
+        hamDurum.call(D, talep.id, 'bekliyor');
+      }
     });
   }
 
@@ -1551,8 +1777,20 @@
       });
     }
     if (!rol.onaylar) {
+      /* OP-SEC-04 (F2-10 / A-1): kapsam dışı talep sonuç kümesine GİRMEZ.
+         Uzman yalnız açıkça veri erişimi bulunan işyerlerinin taleplerini
+         görür; kendi talebi bile kapsam dışı bir işyerine aitse listelenmez.
+         İşyeri kimliği geçersiz (boş/boşluk/metin dışı) talep görünmez. */
+      var gorunurKapsam = kapsam();
       return liste.filter(function (talep) {
-        if (talep.kullaniciId === o.kullaniciId) { return true; }
+        if (!talep) { return false; }
+        var talepIsyeriId = gecerliIsyeriId(talep.isyeriId);
+        if (!talepIsyeriId) { return false; }
+        if (!gorunurKapsam.some(function (id) { return kullaniciIdEsit(id, talepIsyeriId); })) {
+          return false;
+        }
+        var sahip = gecerliKullaniciId(talep.kullaniciId);
+        if (sahip && kullaniciIdEsit(sahip, o.kullaniciId)) { return true; }
         return onayYetkisi(talep);
       });
     }
@@ -1575,16 +1813,39 @@
 
   /* Talebin kaydettiği eylemi yönetici kararından sonra asil depo üzerinden
      çalıştırır. Eylem bulunamazsa ya da hata verirse onay tamamlanmaz; böylece
-     "onaylandı" görünen ama veriye yazmamış talep kalmaz. */
+     "onaylandı" görünen ama veriye yazmamış talep kalmaz.
+
+     OP-SEC-04 (F2-10 / R-1): UYGULAMA ANI KAPISI.
+       1) BEYAZ LİSTE: `talep.eylem.ad` kuyruğa girebilen yazma işlemlerinden
+          biri değilse talep uygulanmaz. Eski `orijinal[ad] || D[ad]` çözümü
+          hem beyaz listeyi hem prototip zincirini açıyordu; `D[ad]` yedeği
+          KALDIRILDI, onay yolu depoya yalnız sarılmış yazma işlemleri
+          üzerinden erişir. Kuyrukta kalmış eski/bozuk kayıtlar artık
+          onaylanamaz; kuyruk tıkanmaz çünkü ret serbesttir (fail-closed).
+       2) HEDEF DOĞRULAMASI: eylemin KENDİ argümanlarından çözülen hedef işyeri
+          (`cozumlenmisHedefIsyeri`, fail-closed) talep kaydındaki işyeriyle
+          aynı olmalıdır. Böylece beyaz listedeki bir eylemle başka işyerinin
+          kaydının ezilmesi (A-4 düzeltmesinin kuyruk üzerinden geri alınması)
+          engellenir. Hedef çözülemiyorsa talep uygulanmaz. */
   function talepUygula(talep) {
     if (!talep || !talep.eylem || !talep.eylem.ad) {
       throw new Error('Talebin uygulanacak eylemi bulunamadı; talep uygulanmadı.');
     }
-    var asil = orijinal[talep.eylem.ad] || D[talep.eylem.ad];
-    if (typeof asil !== 'function') {
-      throw new Error('Talebin eylemi depoda tanımlı değil: ' + talep.eylem.ad);
+    var ad = talep.eylem.ad;
+    if (!talepEylemiGecerliMi(ad)) {
+      throw new Error('Bu eylem onay kuyruğuna konulamaz: ' + String(ad));
     }
-    var sonuc = asil.apply(D, talep.eylem.args || []);
+    var eylemArgs = Array.isArray(talep.eylem.args) ? talep.eylem.args : [];
+    var asil = orijinal[ad];
+    if (typeof asil !== 'function') {
+      throw new Error('Talebin eylemi depoda tanımlı değil: ' + ad);
+    }
+    var hedefIsyeriId = cozumlenmisHedefIsyeri(ad, eylemArgs).isyeriId;
+    var talepIsyeriId = gecerliIsyeriId(talep.isyeriId);
+    if (!talepIsyeriId || !kullaniciIdEsit(talepIsyeriId, hedefIsyeriId)) {
+      throw new Error('Talep kaydındaki işyeri ile eylemin hedefi uyuşmuyor; talep uygulanmadı.');
+    }
+    var sonuc = asil.apply(D, eylemArgs);
     return (sonuc && typeof sonuc === 'object') ? kopyala(sonuc) : true;
   }
 
@@ -1641,27 +1902,38 @@
     bayatKilCoz();
     var talep = D.talepBul(id);
     if (!talep) { throw new Error('Talep bulunamadı.'); }
+    /* OP-SEC-04 (F2-10 / A-2): talep sahibi kimliği boş / null / undefined /
+       yalnız boşluk / metin dışıysa talep onaylanamaz. Eskiden
+       `talep.kullaniciId && ...` kısayolu boş sahipte kendi işlemini onaylama
+       yasağını ATLIYORDU; eksik kimlik başka bir kullanıcıymış gibi
+       yorumlanmaz (fail-closed). */
+    var sahip = gecerliKullaniciId(talep.kullaniciId);
+    if (!sahip) {
+      throw new Error('Talebin sahibi kimliği geçersiz; talep onaylanamaz. Talebi reddedip yeniden oluşturun.');
+    }
     /* Kullanıcı kendi talebini onaylayamaz (yönetici olsa bile). Kontrol,
        onay yetkisi süzgecinden önce yapılır ki hata mesajı nedeni açıkça söylesin. */
-    if (talep.kullaniciId && kullaniciIdEsit(talep.kullaniciId, o.kullaniciId)) {
+    if (kullaniciIdEsit(sahip, o.kullaniciId)) {
       throw new Error('Kendi oluşturduğunuz talebi onaylayamazsınız; başka bir onay yetkilisi karar vermeli.');
     }
     if (!onayYetkisi(talep)) { throw new Error('Talepleri onaylama yetkiniz yok.'); }
     if (talep.durum !== 'bekliyor') { throw new Error('Bu talep zaten karara bağlanmış.'); }
     var uyari = surumDenetle(talep);
     /* Aynı talebin iki kez uygulanmasını engelleyen kilit. Uygulama hata verirse
-       talep yeniden "bekliyor" durumuna döner; yarım kalan kayıt onaylanmış sayılmaz. */
-    D.talepDurum(id, 'uygulaniyor');
+       talep yeniden "bekliyor" durumuna döner; yarım kalan kayıt onaylanmış sayılmaz.
+       Yetki kararı yukarıda verildi; kuyruk yazımları HAM depo fonksiyonuyla
+       yapılır (bkz. hamTalepIslemi). */
+    hamTalepIslemi('talepDurum').call(D, id, 'uygulaniyor');
     try {
       talepUygula(talep);
     } catch (hata) {
-      D.talepDurum(id, 'bekliyor');
+      hamTalepIslemi('talepDurum').call(D, id, 'bekliyor');
       throw hata;
     }
     /* Uyarı karar notuna işlenir: üzerine yazılan kayıtta "kimin değeri ezildi"
        sonradan okunabilsin. */
     var kararNotu = [not || '', uyari ? 'UYARI: ' + uyari : ''].filter(function (parca) { return parca; }).join(' — ');
-    var sonuc = D.talepKarar(id, 'onaylandi', o.adSoyad, kararNotu, o.kullaniciId);
+    var sonuc = hamTalepIslemi('talepKarar').call(D, id, 'onaylandi', o.adSoyad, kararNotu, o.kullaniciId);
     D.denetimEkle({
       tur: 'onay', islem: 'talepOnayla', kullaniciId: o.kullaniciId, kullaniciAd: o.adSoyad,
       isyeriId: talep.isyeriId, kayitId: talep.kayitId || '',
@@ -1679,11 +1951,14 @@
     var talep = D.talepBul(id);
     if (!talep) { throw new Error('Talep bulunamadı.'); }
     /* Kendi talebini geri çekmek serbesttir; başkasının talebini reddetmek
-       onay yetkisi ister. */
-    var kendiTalebi = !!talep.kullaniciId && kullaniciIdEsit(talep.kullaniciId, o.kullaniciId);
+       onay yetkisi ister. OP-SEC-04 (F2-10 / A-2): sahip kimliği geçersizse
+       "kendi talebi" sayılmaz ve onay yetkisi aranır (sahipsiz talep için
+       hiçbir yol açık değildir). */
+    var retSahip = gecerliKullaniciId(talep.kullaniciId);
+    var kendiTalebi = !!retSahip && kullaniciIdEsit(retSahip, o.kullaniciId);
     if (!kendiTalebi && !onayYetkisi(talep)) { throw new Error('Talepleri reddetme yetkiniz yok.'); }
     if (talep.durum !== 'bekliyor') { throw new Error('Bu talep zaten karara bağlanmış.'); }
-    var sonuc = D.talepKarar(id, 'reddedildi', o.adSoyad, not, o.kullaniciId);
+    var sonuc = hamTalepIslemi('talepKarar').call(D, id, 'reddedildi', o.adSoyad, not, o.kullaniciId);
     D.denetimEkle({
       tur: 'ret', islem: 'talepReddet', kullaniciId: o.kullaniciId, kullaniciAd: o.adSoyad,
       isyeriId: talep.isyeriId, kayitId: talep.kayitId || '',
@@ -2104,6 +2379,49 @@
     };
   })();
 
+  /* OP-SEC-04 (F2-10 / A-4): HEDEF İŞYERİ ÇÖZÜMLEMESİ (fail-closed).
+     Eski davranış iki yönden açıktı:
+       1) `hedefIsyeri()` boş döndüğünde kapsam denetimi `if (hedefKapsam && ...)`
+          kısayoluyla ATLANIYORDU; doğrudan yazan rol kaydı yazabiliyordu.
+       2) Güncelleme/silmede hedef kaydın GERÇEK işyeri kimliği depodaki mevcut
+          kayıttan okunmuyordu. Çağıran, başka işyerinin kaydının kimliğini ve
+          kendi işyeri kimliğini göndererek (`kaydetListede` kaydı bütünüyle
+          değiştirir) o kaydı ele geçirebiliyordu.
+     Yeni kural:
+       · Güncellenecek/silinecek kayıt depoda varsa gerçek işyeri O kayıttan
+         alınır; gönderilen kimlikle çelişiyorsa işlem reddedilir.
+       · Hedef işyeri kimliği boş, boşluk, null, undefined ya da metin dışıysa
+         ve kayıttan da çözülemiyorsa işlem REDDEDİLİR (fail-closed).
+       · Kapsam denetimi bu doğrulanmış kimlikle, yazmadan ÖNCE yapılır.
+     Karar tek yerde (burada) verilir; `kaydetListede` gibi bütün kaydı
+     değiştiren depo fonksiyonlarına ancak bu kapıdan geçilerek ulaşılır. */
+  function cozumlenmisHedefIsyeri(ad, args) {
+    var hedef = gecerliIsyeriId(hedefIsyeri(ad, args));
+    var ilk = args && args[0];
+    if (ilk && typeof ilk === 'object' && !Array.isArray(ilk)) {
+      var kayitId = (ilk.id === null || ilk.id === undefined) ? '' : String(ilk.id).trim();
+      var mevcut = kayitId ? kayitBul(kayitId) : null;
+      if (mevcut) {
+        var gercek = gecerliIsyeriId(kayitIsyeri(mevcut));
+        if (!gercek) {
+          throw new Error('Hedef kaydın işyeri doğrulanamadı, işlem yapılamadı.');
+        }
+        if (hedef && !kullaniciIdEsit(hedef, gercek)) {
+          throw new Error('Hedef kayıt başka bir işyerine ait, işlem yapılamadı.');
+        }
+        hedef = gercek;
+      }
+    }
+    if (!hedef) {
+      /* Mesaj her iki nedeni de adlandırır: çağıran işyeri seçmemiş olabilir
+         (ör. işyeri alanı boş bir toplu işlem) ya da kayıt depoda yoktur.
+         İkisi de fail-closed reddedilir; kullanıcıya gösterilen ifade depo
+         katmanının "işyeri seçilmedi" diliyle uyumludur. */
+      throw new Error('Hedef işyeri belirlenemedi: işyeri seçilmedi ya da kayıt bulunamadı; işlem yapılamadı.');
+    }
+    return { isyeriId: hedef };
+  }
+
   YAZMA_ISLEMLERI.forEach(function (ad) {
     var asil = D[ad];
     if (typeof asil !== 'function') { return; }
@@ -2115,11 +2433,14 @@
       var rol = rolTanimi(o.rol);
       if (rol.dogrudanYazar) {
         /* Doğrudan yazan rol (Yönetici, Sistem Yöneticisi) de atama sınırının
-           dışına yazamaz: hedef işyeri çözülebiliyorsa kapsam yeniden sınanır.
-           Böylece kayıt kimliği/işyeri kimliği bilinerek yapılan doğrudan
-           yazma denemesi kapsam dışında reddedilir. */
-        var hedefKapsam = hedefIsyeri(ad, args);
-        if (hedefKapsam && !tumunuGorur(o, rol) && kapsam().indexOf(hedefKapsam) < 0) {
+           dışına yazamaz: hedef işyeri FAIL-CLOSED çözülür (kayıt varsa gerçek
+           işyeri kayıttan alınır) ve kapsam yazmadan ÖNCE sınanır. Eskiden
+           hedef çözülemediğinde denetim atlanıyordu (A-4). */
+        var dogrudanHedef = cozumlenmisHedefIsyeri(ad, args);
+        var dogrudanKapsamda = kapsam().some(function (id) {
+          return kullaniciIdEsit(id, dogrudanHedef.isyeriId);
+        });
+        if (!tumunuGorur(o, rol) && !dogrudanKapsamda) {
           throw new Error('Bu işyeri yetki kapsamınızda değil.');
         }
         var sonuc = asil.apply(D, args);
@@ -2131,10 +2452,9 @@
           ? 'Görüntüleyici hesabıyla kayıt değiştirilemez.'
           : 'Salt okunur hesap kayıt değiştiremez.');
       }
-      var isyeriId = hedefIsyeri(ad, args);
-      if (!isyeriId) {
-        throw new Error('Kaydın işyeri belirlenemedi, işlem onaya gönderilemedi.');
-      }
+      /* A-4: hedef işyeri burada da fail-closed çözülür; çağıranın gönderdiği
+         işyeri kimliğine güvenilmez. */
+      var isyeriId = cozumlenmisHedefIsyeri(ad, args).isyeriId;
       /* Yazma yolu tek karar noktasından geçer: tek uzmanlı işyerinde kayıt
          doğrudan yazılır, çok uzmanlı işyerinde onaya gider, uygun sınıfta
          onay yetkilisi yoksa talep "yetkili eksik" durumunda bekler. */
@@ -2150,12 +2470,188 @@
     };
   });
 
+  /* ---------- OP-SEC-04 (F2-10 / A-3): ONAY KUYRUĞU DEPO KAPILARI ----------
+     `talepKaydet` / `talepKarar` / `talepDurum` / `talepSil` depoda hiçbir
+     oturum, rol, kapsam ya da sahiplik denetimi yapmıyordu (PB-B3 /
+     PAKET-BC-01). Konsoldan çağıran herkes kuyruğa talep yazabiliyor,
+     başkasının talebini "onaylandi" işaretleyebiliyor ya da silebiliyordu.
+     Karar tek yerde (burada) verilir; depo yüzeyi sarmalanır:
+       · talepKaydet → oturum + salt okunur rol reddi + sahip DAİMA oturum
+         sahibi (istemciden gelen kullaniciId başkasını gösteremez) + işyeri
+         kapsamı; talep daima 'bekliyor' doğar, var olan talep bu yolla ezilmez.
+       · talepKarar  → karar yalnız onay yetkisi olan hesapta (onayYetkisi);
+         sahip yalnız KENDİ talebini reddedebilir (geri çekme); kendi talebine
+         "onaylandi" yazamaz; karar veren kimliği oturumdan yazılır.
+       · talepDurum  → yalnız ara durum ('uygulaniyor' / 'bekliyor'); sahibi ya
+         da onay yetkilisi değiştirebilir; onay/ret kararı bu yolla verilemez.
+       · talepSil    → yalnız onay yetkisi olan hesap; sahipsiz talep için
+         hiçbir yol açık değildir.
+     İç akışlar (talepYaz, talepOnayla, talepReddet, bayatKilCoz) yetki kararını
+     ÇAĞRIDAN ÖNCE verir ve `hamTalepIslemi` ile doğrudan ham depo fonksiyonunu
+     çağırır; ikinci kez kapıya takılmaz. */
+  function hamTalepIslemi(ad) {
+    if (typeof orijinal[ad] === 'function') { return orijinal[ad]; }
+    throw new Error('Talep işlemi bu sürümde kullanılamıyor.');
+  }
 
-  /* ---------- Sağlık verileri erişim kontrolü ---------- */
-  /* Yalnızca yönetici ve işyeri hekimi/yetkili (işyeri kapsamında) sağlık kayıtlarını
-     oluşturabilir/silerebilir. Görüntüleyici erişemez. */
-  var SAGLIK_ISLEMLERI = ['saglikTakipKaydet', 'saglikTakipSil'];
-  SAGLIK_ISLEMLERI.forEach(function (ad) {
+  (function () {
+    var ad = 'talepKaydet';
+    var asil = D[ad];
+    if (typeof asil !== 'function' || orijinal[ad]) { return; }
+    orijinal[ad] = asil;
+    D[ad] = function (kayit) {
+      var o = oturum();
+      if (!o) { throw new Error('Talep oluşturmak için oturum gerekir.'); }
+      var rol = rolTanimi(o.rol);
+      if (rol.saltOkunur || rol.id === 'goruntuleyici') {
+        throw new Error('Salt okunur hesap talep oluşturamaz.');
+      }
+      if (!kayit || typeof kayit !== 'object' || Array.isArray(kayit)) {
+        throw new Error('Talep kaydı geçersiz.');
+      }
+      var sahip = gecerliKullaniciId(kayit.kullaniciId);
+      if (!sahip) { throw new Error('Talep sahibi kimliği geçersiz; talep oluşturulamaz.'); }
+      if (!kullaniciIdEsit(sahip, o.kullaniciId)) {
+        throw new Error('Talep yalnızca kendi hesabınız adına oluşturulabilir.');
+      }
+      var isyeriId = gecerliIsyeriId(kayit.isyeriId);
+      if (!isyeriId) { throw new Error('Talep için işyeri kimliği zorunludur.'); }
+      if (!kapsam().some(function (id) { return kullaniciIdEsit(id, isyeriId); })) {
+        throw new Error('Bu işyeri yetki kapsamınızda değil.');
+      }
+      if (kayit.id && D.talepBul(String(kayit.id))) {
+        throw new Error('Var olan talep bu yolla değiştirilemez.');
+      }
+      /* OP-SEC-04 (F2-10 / R-1): EYLEM KAPISI (yazım anı).
+         Kuyruğa yazılan eylem adı doğrulanmamış bir anahtardı; onaydan sonra
+         `talepUygula` bu anahtarı depoda fonksiyona çeviriyordu (bkz.
+         `talepEylemiGecerliMi`). Kapı oturum/rol/sahip/işyeri/kapsam/var olan
+         talep denetimlerinden SONRA konur: yetkisiz çağrıların mevcut hata
+         mesajları ve denetim sırası değişmez. */
+      var eylem = kayit.eylem;
+      if (!eylem || typeof eylem !== 'object' || Array.isArray(eylem)) {
+        throw new Error('Talep eylemi geçersiz; talep oluşturulamaz.');
+      }
+      if (!talepEylemiGecerliMi(eylem.ad)) {
+        throw new Error('Bu eylem onay talebine konulamaz: ' + String(eylem.ad));
+      }
+      if (!Array.isArray(eylem.args)) {
+        throw new Error('Talep eyleminin argümanları geçersiz; talep oluşturulamaz.');
+      }
+      var eylemArgs = eylem.args.slice();
+      var girdi = {};
+      Object.keys(kayit).forEach(function (alan) { girdi[alan] = kayit[alan]; });
+      delete girdi.kararTarihi; delete girdi.kararVeren;
+      delete girdi.kararVerenId; delete girdi.kararNotu; delete girdi.durumTarihi;
+      /* Tanıtıcı alanlar istemciden ALINMAZ; `talepYaz` ile aynı yardımcılardan
+         türetilir. Böylece onay ekranındaki etiket/özet/modül saldırgan metnini
+         göstermez. */
+      girdi.etiket = ETIKETLER[eylem.ad] || 'Değişiklik';
+      girdi.ozet = ozetUret(eylem.ad, eylemArgs);
+      girdi.modul = SAYFA_ESLEME[eylem.ad] || 'panel';
+      girdi.sayfa = girdi.modul;
+      girdi.islemTuru = islemTuru(eylem.ad, kayitKimligi(eylemArgs));
+      girdi.kayitId = kayitKimligi(eylemArgs);
+      girdi.kayitTur = (ISYERI_KAYIT_EYLEMLERI[eylem.ad] || ISYERI_TOPLU_EYLEMLER[eylem.ad])
+        ? 'isyeri' : 'kayit';
+      girdi.eylem = { ad: eylem.ad, args: eylemArgs };
+      girdi.kullaniciId = sahip;
+      girdi.kullaniciAd = o.adSoyad || girdi.kullaniciAd || '';
+      girdi.isyeriId = isyeriId;
+      girdi.durum = 'bekliyor';
+      return asil.call(D, girdi);
+    };
+  })();
+
+  (function () {
+    var ad = 'talepKarar';
+    var asil = D[ad];
+    if (typeof asil !== 'function' || orijinal[ad]) { return; }
+    orijinal[ad] = asil;
+    D[ad] = function (id, durum, kararVeren, not, kararVerenId) {
+      var o = oturum();
+      if (!o) { throw new Error('Talep kararı için oturum gerekir.'); }
+      var rol = rolTanimi(o.rol);
+      if (rol.saltOkunur || rol.id === 'goruntuleyici') {
+        throw new Error('Salt okunur hesap talep kararı veremez.');
+      }
+      var talep = D.talepBul(id);
+      if (!talep) { return null; }
+      var karar = String(durum === null || durum === undefined ? '' : durum);
+      if (karar !== 'onaylandi' && karar !== 'reddedildi') {
+        throw new Error('Geçersiz talep kararı.');
+      }
+      var sahip = gecerliKullaniciId(talep.kullaniciId);
+      if (!sahip) {
+        throw new Error('Talep sahibi kimliği geçersiz; talep karara bağlanamaz.');
+      }
+      if (kullaniciIdEsit(sahip, o.kullaniciId)) {
+        if (karar === 'onaylandi') {
+          throw new Error('Kendi oluşturduğunuz talebi onaylayamazsınız; başka bir onay yetkilisi karar vermeli.');
+        }
+      } else if (!onayYetkisi(talep)) {
+        throw new Error('Bu talep için karar verme yetkiniz yok.');
+      }
+      /* Karar veren kimliği istemciden alınmaz; oturum sahibinden yazılır. */
+      return asil.call(D, id, karar, o.adSoyad || '', not, o.kullaniciId);
+    };
+  })();
+
+  (function () {
+    var ad = 'talepDurum';
+    var asil = D[ad];
+    if (typeof asil !== 'function' || orijinal[ad]) { return; }
+    orijinal[ad] = asil;
+    D[ad] = function (id, durum) {
+      var o = oturum();
+      if (!o) { throw new Error('Talep durumu için oturum gerekir.'); }
+      var talep = D.talepBul(id);
+      if (!talep) { return null; }
+      var yeni = String(durum === null || durum === undefined ? '' : durum);
+      if (yeni !== 'uygulaniyor' && yeni !== 'bekliyor') {
+        throw new Error('Talep durumu yalnız ara durum olarak değiştirilebilir.');
+      }
+      var sahip = gecerliKullaniciId(talep.kullaniciId);
+      var kendi = !!sahip && kullaniciIdEsit(sahip, o.kullaniciId);
+      /* Sahip yalnız kendi talebinin ara durumunu değiştirebilir (kilidin
+         çözülmesi / geri alınması); başkasının talebi için onay yetkisi aranır.
+         Sahipsiz talepte iki yol da kapalıdır. */
+      if (!kendi && !onayYetkisi(talep)) {
+        throw new Error('Bu talep üzerinde işlem yapma yetkiniz yok.');
+      }
+      return asil.call(D, id, yeni);
+    };
+  })();
+
+  (function () {
+    var ad = 'talepSil';
+    var asil = D[ad];
+    if (typeof asil !== 'function' || orijinal[ad]) { return; }
+    orijinal[ad] = asil;
+    D[ad] = function (id) {
+      var o = oturum();
+      if (!o) { throw new Error('Talep silmek için oturum gerekir.'); }
+      var rol = rolTanimi(o.rol);
+      if (rol.saltOkunur || rol.id === 'goruntuleyici') {
+        throw new Error('Salt okunur hesap talep silemez.');
+      }
+      var talep = D.talepBul(id);
+      if (!talep) { return; }
+      if (!onayYetkisi(talep)) {
+        throw new Error('Bu talebi silme yetkiniz yok.');
+      }
+      return asil.call(D, id);
+    };
+  })();
+
+  /* ---------- Sağlık verileri erişim kontrolü (P0-B.2) ---------- */
+  /* Depo yüzeyindeki sağlık yazma/silme işlemleri `saglikKarar` dışında ikinci
+     bir rol kontrolü YAPMAZ: eski `yetkili` genel istisnası ve "yönetici ise
+     yazar" kısayolu kaldırıldı (K-02=A, K-01=C, YE-102). Karar yalnız
+     `saglikKarar` verir; ret hâlinde deneme denetim izine yazılır ve kasa hiç
+     değişmez. */
+  var SAGLIK_ISLEMLERI = { saglikTakipKaydet: 'ekle', saglikTakipSil: 'sil' };
+  Object.keys(SAGLIK_ISLEMLERI).forEach(function (ad) {
     var asil = D[ad];
     if (typeof asil !== 'function') { return; }
     orijinal[ad] = asil;
@@ -2163,40 +2659,33 @@
       var args = Array.prototype.slice.call(arguments);
       var o = oturum();
       if (!o) { throw new Error('Oturum bulunamadı, lütfen yeniden giriş yapın.'); }
-      var rol = rolTanimi(o.rol);
-      if (!rol.yonetir && rol.id !== 'yetkili') {
-        saglikDenetim('Sağlık kaydı yazma denemesi reddedildi (' + ad + ')', '');
-        throw new Error('Sağlık kayıtlarına yalnızca yönetici ve işyeri hekimi/yetkili erişebilir.');
-      }
-      /* K-03: Sistem Yöneticisi sağlık kaydı yazamaz/silemez. Kapı burada,
-         `hedefIsyeri` hesaplanmadan önce kapanır: engellenen istek kasaya hiç
-         dokunmaz ve kayıt kimliği çözülmez. */
-      if (rol.sistem === true) {
-        saglikDenetim('Sistem yöneticisi sağlık kaydı işlemi reddedildi (' + ad + ')', '');
-        throw new Error('Sistem yöneticisi sağlık verilerini değiştiremez.');
-      }
       /* Hedef işyeri: yeni kayıtta kaydın işyeri, silmede silinecek kaydın
-         işyeri. Kapsam dışı işyerine yazma/silme sessizce yapılmaz. */
+         işyeri. Kapsam kararı HAM kayıttan verilir: okuma kapısı kapsam dışı
+         kaydı null döndürdüğü için sarmalayıcı sürüm kullanılırsa silme işlemi
+         kapsam denetimini atlayabilirdi. İşyeri kimliği boş eski kayıtta
+         personelin işyeri kullanılır (saglik-takip.js ile aynı kural). */
       var hedefIsyeri = '';
       if (ad === 'saglikTakipSil') {
-        /* Kapsam kararı HAM kayıttan verilir: okuma kapısı kapsam dışı kaydı
-           null döndürdüğü için sarmalayıcı sürüm kullanılırsa silme işlemi
-           kapsam denetimini atlayabilirdi. */
         var hamBul = orijinal.saglikTakipBul || D.saglikTakipBul;
         var mevcutKayit = typeof hamBul === 'function'
           ? hamBul.call(D, String(args[0] || '')) : null;
         hedefIsyeri = mevcutKayit ? (mevcutKayit.isyeriId || '') : '';
+        if (!hedefIsyeri && mevcutKayit && mevcutKayit.personelId) {
+          var sahibi = (D.al().personel || []).filter(function (p) {
+            return p && p.id === mevcutKayit.personelId;
+          })[0];
+          hedefIsyeri = (sahibi && sahibi.isyeriId) || '';
+        }
       } else {
         hedefIsyeri = (args && args[0] && args[0].isyeriId) || '';
       }
-      if (rol.id === 'yetkili') {
-        if (!hedefIsyeri) { throw new Error('İşyeri belirlenemedi.'); }
-        var kapsamdaMi = (o.isyerleri || []).some(function (id) { return kullaniciIdEsit(id, hedefIsyeri); });
-        if (!kapsamdaMi) { throw new Error('Bu işyeri yetki kapsamınızda değil.'); }
-      }
-      if (hedefIsyeri && !tumunuGorur(o, rol) && kapsam().indexOf(hedefIsyeri) < 0) {
-        saglikDenetim('Kapsam dışı sağlık kaydı işlemi reddedildi (' + ad + ')', hedefIsyeri);
-        throw new Error('Bu işyeri yetki kapsamınızda değil.');
+      if (!saglikKarar(SAGLIK_ISLEMLERI[ad], hedefIsyeri)) {
+        saglikDenetim('Yetkisiz sağlık kaydı işlemi reddedildi (' + ad + ')', hedefIsyeri);
+        var rol = rolTanimi(o.rol);
+        /* K-03: rol adı yalnız RET MESAJINI netleştirir; karar vermez. */
+        if (rol.sistem === true) { throw new Error('Sistem yöneticisi sağlık verilerini değiştiremez.'); }
+        if (rol.id === 'osgbMuduru') { throw new Error('OSGB Müdürü sağlık verilerini değiştiremez.'); }
+        throw new Error('Sağlık kayıtlarına yalnızca yetkili işyeri hekimi erişebilir.');
       }
       var sonuc = asil.apply(D, args);
       denetimYaz(ad, args, o);
@@ -2299,9 +2788,9 @@
     };
   });
 
-  /* Çalışma kitabı yazmaları: yönetici yazma izni + işyeri kapsamı aranır.
-     Kitap satırları tanı metni taşır; yükleme/silme kapsam dışı işyerine
-     yapılamaz. Eski tek-kitap kaydının temizliği yönetim yetkisindedir. */
+  /* Çalışma kitabı yazmaları: karar `saglikKarar`dan gelir (P0-B.2). Kitap
+     satırları tanı metni taşır; yükleme/silme kapsam dışı işyerine yapılamaz.
+     Eski tek-kitap kaydının temizliği hedefsiz `sil` eylemidir. */
   var SAGLIK_KITAP_YAZMA = {
     saglikCalismaKitabiKaydet: 'ekle',
     saglikCalismaKitabiSil: 'sil',
@@ -2315,20 +2804,20 @@
       var args = Array.prototype.slice.call(arguments);
       var o = oturum();
       if (!o) { throw new Error('Oturum bulunamadı, lütfen yeniden giriş yapın.'); }
-      var rol = rolTanimi(o.rol);
-      if (rol.sistem === true) {
-        saglikDenetim('Sistem yöneticisi sağlık çalışma kitabı işlemi reddedildi (' + ad + ')', '');
-        throw new Error('Sistem yöneticisi sağlık verilerini değiştiremez.');
-      }
-      if (!saglikIzin(SAGLIK_KITAP_YAZMA[ad])) {
-        saglikDenetim('Yetkisiz sağlık çalışma kitabı işlemi reddedildi (' + ad + ')', '');
-        throw new Error('Sağlık çalışma kitabını yalnızca yetkili yönetici değiştirebilir.');
-      }
+      /* Hedef işyeri karardan ÖNCE çözülür: `saglikKarar` hedefi kapsam
+         içinde arar (K-01/K-02). Eski tek-kitap temizliği hedefsizdir. */
       var hedef = ad === 'saglikCalismaKitabiEskiTemizle'
         ? '' : String(args[0] === null || args[0] === undefined ? '' : args[0]).trim();
-      if (hedef && !saglikKapsamdaMi({ isyeriId: hedef })) {
-        saglikDenetim('Kapsam dışı sağlık çalışma kitabı işlemi reddedildi (' + ad + ')', hedef);
-        throw new Error('Bu işyeri yetki kapsamınızda değil.');
+      if (!saglikKarar(SAGLIK_KITAP_YAZMA[ad], hedef)) {
+        saglikDenetim('Yetkisiz sağlık çalışma kitabı işlemi reddedildi (' + ad + ')', hedef);
+        var rolKitap = rolTanimi(o.rol);
+        if (rolKitap.sistem === true) {
+          throw new Error('Sistem yöneticisi sağlık verilerini değiştiremez.');
+        }
+        if (rolKitap.id === 'osgbMuduru') {
+          throw new Error('OSGB Müdürü sağlık verilerini değiştiremez.');
+        }
+        throw new Error('Sağlık çalışma kitabını yalnızca yetkili yönetici değiştirebilir.');
       }
       var sonuc = asil.apply(D, args);
       D.denetimEkle({
@@ -2381,7 +2870,15 @@
         return [];
       }
       var tumu = hamTalepler.apply(D, arguments) || [];
-      if (rolTanimi(o.rol).yonetir) { return tumu; }
+      /* P0-B.2d: liste görünürlüğü `yonetir` bayrağına değil tek karar
+         noktasına (`saglikKarar('karar')`) bağlıdır. Talep listesi sahibin
+         adını ve e-postasını taşır; K-02=A gereği bu listeyi görmek yalnız
+         geçerli belgeli işyeri hekimine açıktır. Niteliksiz yönetici, DSP,
+         İSG uzmanı ve niteliksiz yetkili ham depo çağrısında da başkasının
+         talebini göremez; yalnız kendi talebini okur. Karar burada denetim
+         kaydı YAZMAZ (onay ekranı bu çağrıyı her çizimde yapar); ret hâlinde
+         veri dönmez ve bulut eşitlemesi tetiklenmez. */
+      if (saglikKarar('karar')) { return tumu; }
       return tumu.filter(function (t) {
         return !!t && kullaniciIdEsit(t.kullaniciId, o.kullaniciId);
       });
@@ -2400,9 +2897,13 @@
         saglikDenetim('Sistem yöneticisi sağlık erişim kararı verme denemesi reddedildi', '');
         throw new Error('Sistem yöneticisi sağlık erişim taleplerine karar veremez.');
       }
-      if (!rolTanimi(o.rol).yonetir) {
+      /* P0-B.2: karar da `saglikKarar('karar')` üzerinden verilir. Niteliksiz
+         yönetici, DSP, salt okunur roller ve K-03 kapsamındaki roller (OSGB
+         Müdürü) erişim talebine karar veremez. Talep henüz okunmadığı için
+         ret hâlinde kasa ve talep durumu değişmez. */
+      if (!saglikKarar('karar')) {
         saglikDenetim('Yetkisiz sağlık erişim kararı reddedildi', '');
-        throw new Error('Erişim kararını yalnızca yönetici verebilir.');
+        throw new Error('Erişim kararını yalnızca yetkili işyeri hekimi verebilir.');
       }
       var talep = (hamTalepler ? (hamTalepler.apply(D) || []) : []).filter(function (t) {
         return !!t && t.id === id;
@@ -2473,6 +2974,8 @@
     saglikGoruntule: saglikGoruntule,
     saglikYazarMi: saglikYazarMi,
     saglikIzin: saglikIzin,
+    /* P0-B.2: bütün sağlık eylemlerinin tek karar noktası. */
+    saglikKarar: saglikKarar,
     saglikDenetim: saglikDenetim,
     onayModeli: onayModeli,
     onayEsigi: onayEsigi,

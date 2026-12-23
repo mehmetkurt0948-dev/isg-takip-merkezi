@@ -88,6 +88,19 @@
     return String(deger === null || typeof deger === 'undefined' ? '' : deger).trim();
   }
 
+  /* P0-B.3: önizleme, mükerrer ve uyarı metinlerinde T.C. kimlik no HAM
+     yazılmaz. Kural tek yerde (ISG.piiMaskele); depo yüklenmemiş izole
+     kullanımda aynı biçim yerel olarak uygulanır. */
+  function tcMaskeli(deger) {
+    var s = metin(deger);
+    if (!s) { return ''; }
+    if (typeof ISG.piiMaskele === 'function') { return ISG.piiMaskele('tc', s); }
+    var rakam = s.replace(/\D/g, '');
+    if (!rakam) { return '****'; }
+    if (rakam.length < 5) { return '*****'; }
+    return rakam.slice(0, 3) + '******' + rakam.slice(-2);
+  }
+
   /* Türkçe başlık karşılaştırması: noktalama, İ/I ve boşluk farkları önemsizdir. */
   function norm(deger) {
     var s = String(deger === null || typeof deger === 'undefined' ? '' : deger);
@@ -197,7 +210,7 @@
     if (!kisi) { return 'mevcut kayıt'; }
     var parcalar = [metin(kisi.adSoyad) || 'adı boş'];
     if (metin(kisi.sicil)) { parcalar.push('sicil ' + metin(kisi.sicil)); }
-    if (metin(kisi.tc)) { parcalar.push('TC ' + metin(kisi.tc)); }
+    if (metin(kisi.tc)) { parcalar.push('TC ' + tcMaskeli(kisi.tc)); }
     return parcalar.join(' · ');
   }
 
@@ -306,7 +319,7 @@
 
       var tcRakam = tcknTemiz(ham.tc);
       if (ham.tc && !tcRakam) {
-        hatalar.push('T.C. Kimlik No okunamadı: "' + ham.tc + '".');
+        hatalar.push('T.C. Kimlik No okunamadı: "' + tcMaskeli(ham.tc) + '".');
       } else if (tcRakam) {
         if (tcRakam.length !== 11) {
           hatalar.push('T.C. Kimlik No 11 hane olmalı, ' + tcRakam.length + ' hane bulundu.');

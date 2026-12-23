@@ -617,13 +617,31 @@
   SAYFALAR.ekip = function () {
     var oturum = ISG.yetki.oturum();
     var yonetici = !!(oturum && ISG.yetki.rolTanimi(oturum.rol).yonetir);
+    if (!yonetici) {
+      /* OP-SEC-04 (L2): kullanıcı listesi yalnızca yönetim yetkisi olan hesaba
+         açılır. Görüntüleyici/yetkili/OSGB Müdürü ile oturumsuz çağrıda liste,
+         e-posta ve parola alanları basılmaz; #sistem kapısıyla aynı sabit
+         "Erişim yok" görünümü döner (doğrudan çağrı yolu da kapalıdır). */
+      return P.sayfaBaslik('KULLANICILAR VE YETKİLER', 'Kullanıcılar ve yetkiler', 'Yönetim yetkisi gerekir') +
+        '<section class="kart"><div class="kart-ic">' +
+          B.bosDurum('Erişim yok', 'Bu ekran yalnızca yönetici hesaplarına açıktır.', 'i-alert') +
+        '</div></section>';
+    }
     var atamasiz = typeof ISG.yetki.atamaYok === 'function' && ISG.yetki.atamaYok();
-    var hesap = ISG.depo.al();
+    /* Ad çözümü (işyeri/kurum adları) için ham depo yerine kapsam görünümü
+       kullanılır; listedeki işyeri/kurum adları için yöneticinin atama
+       listeleri (atamaIsyerleri/atamaKurumlar) tamdır. OP-SEC-04 (L2). */
+    var kapsamGorunumu = veri();
+    var hesap = {
+      kurumlar: kapsamGorunumu.atamaKurumlar || kapsamGorunumu.kurumlar || [],
+      isyerleri: kapsamGorunumu.atamaIsyerleri || kapsamGorunumu.isyerleri || []
+    };
     /* Kullanıcı listesi yönetim kapsamından gelir: sınırlı yönetici başka
        kurumun hesaplarını görmez (yetki.js: yonetimVerisi). Sistem geneli
-       yetkili yöneticide liste tamdır. */
+       yetkili yöneticide liste tamdır. Ham depo yedeği KALDIRILDI: özet
+       üretilemezse liste boş kalır (OP-SEC-04). */
     var yVeri = typeof ISG.yetki.yonetimVerisi === 'function' ? ISG.yetki.yonetimVerisi() : null;
-    var kullanicilar = ((yVeri && yVeri.kullanicilar) || hesap.kullanicilar || []).slice().sort(function (a, b) {
+    var kullanicilar = ((yVeri && yVeri.kullanicilar) || []).slice().sort(function (a, b) {
       return String(a.adSoyad || '').localeCompare(String(b.adSoyad || ''), 'tr');
     });
 
@@ -2043,7 +2061,8 @@
     isyeriId: 'İşyeri', baslik: 'Başlık', tanim: 'Tanım', tarih: 'Tarih', termin: 'Termin',
     kategori: 'Kategori', olasilik: 'Olasılık', siddet: 'Şiddet', onlem: 'Önlem',
     faaliyet: 'Faaliyet', yil: 'Yıl', ay: 'Ay', aylar: 'Aylar', sorumluKisi: 'Sorumlu kişi',
-    eposta: 'E-posta', rol: 'Rol', gorev: 'Görev', telefon: 'Telefon', tc: 'TC kimlik no'
+    eposta: 'E-posta', rol: 'Rol', gorev: 'Görev', telefon: 'Telefon', tc: 'TC kimlik no',
+    anneAdi: 'Anne adı', adres: 'Adres'
   };
 
   function kisaDeger(deger) {
@@ -2053,14 +2072,90 @@
     return metin.length > 80 ? metin.slice(0, 77) + '…' : metin;
   }
 
+  /* P0-B.3 / P0-B.5: onay kuyruğundaki eski/yeni değer tablosu kişisel veriyi
+     HAM göstermez. `tc`, `anneAdi` ve `adres` HER ZAMAN maskelenir (adres için
+     tek istisna `isyerleri` modülünün kurum adresidir — iş bilgisi). Kural
+     kaydın alan bileşimine göre TAHMİN EDİLMEZ; modül tanınmıyorsa fail-closed
+     davranılır. Karşılaştırma gerçek değer üzerinden yapılır: maske aynı
+     görünse bile değişiklik satırı kaybolmaz. */
+  function piiMaskeDegeri(tur, deger) {
+    if (typeof ISG.piiMaskele === 'function') { return ISG.piiMaskele(tur, deger); }
+    var bos = deger === null || typeof deger === 'undefined' || String(deger).trim() === '';
+    return bos ? '' : '****';
+  }
+
+  /* P0-B.5: `adres` artık VARSAYILAN OLARAK MASKELİDİR (fail-closed).
+     Önceki sürüm maskeyi `kisiselKayitMi()` tahminine bağlıyordu; kaydında
+     adSoyad/sicil/anneAdi bulunmayan bir kişisel adres (yeni bir modül ya da
+     kısmi kayıt) olduğu gibi görünüyordu. Kurum adresi iş bilgisi olduğundan
+     YALNIZ `isyerleri` modülünde açık gösterilir; modül tanınmıyorsa maskelenir. */
+  function kurumAdresiModulu(talep) {
+    return !!talep && talep.modul === 'isyerleri';
+  }
+
+  /* İç içe nesne/dizi içindeki PII anahtarları: alan adı tanınırsa değer
+     maskelenir. Tanınmayan alanlar ağaç olarak korunur (kısaDeger JSON'a
+     çevirir); döngüsel referans ve aşırı derinlik maskeyle kapatılır. */
+  var PII_ANAHTAR_TURLERI = {
+    tc: 'tc', tckn: 'tc', tckimlikno: 'tc', kimlikno: 'tc',
+    anneadi: 'anneAdi', annead: 'anneAdi', adres: 'adres'
+  };
+  var PII_MAKS_DERINLIK = 6;
+
+  function piiAnahtarNormu(anahtar) {
+    return String(anahtar || '').toLowerCase().replace(/[^a-z0-9çğıöşü]/g, '');
+  }
+
+  /* Düz nesne denetimi REALM GÜVENLİ olmalıdır: test ya da ayrı bir pencere
+     gibi başka bir realm'de üretilen kayıt nesnesinin prototipi bu pencerenin
+     Object.prototype'ı değildir; prototip kimliği karşılaştırması böyle bir
+     nesneyi "özel nesne" sanıp içindeki PII'yi maskelemeden geçirirdi.
+     toString etiketi tüm realm'lerde aynıdır ('[object Object]'). */
+  function duzNesneMi(deger) {
+    return Object.prototype.toString.call(deger) === '[object Object]';
+  }
+
+  function derinPiiMaskele(deger, kurumAdresi, atalar, derinlik) {
+    if (deger === null || typeof deger !== 'object') { return deger; }
+    var der = derinlik || 0;
+    if (der > PII_MAKS_DERINLIK) { return '****'; }
+    var zincir = atalar || [];
+    if (zincir.indexOf(deger) !== -1) { return '****'; }
+    zincir.push(deger);
+    var sonuc;
+    if (Array.isArray(deger)) {
+      sonuc = deger.map(function (uye) { return derinPiiMaskele(uye, kurumAdresi, zincir, der + 1); });
+    } else if (!duzNesneMi(deger)) {
+      /* Date/RegExp gibi özel nesneler PII anahtarı taşımaz; olduğu gibi kalır. */
+      sonuc = deger;
+    } else {
+      sonuc = {};
+      Object.keys(deger).forEach(function (anahtar) {
+        var tur = PII_ANAHTAR_TURLERI[piiAnahtarNormu(anahtar)];
+        if (tur === 'adres' && kurumAdresi) { tur = null; }
+        sonuc[anahtar] = tur ? piiMaskeDegeri(tur, deger[anahtar])
+          : derinPiiMaskele(deger[anahtar], kurumAdresi, zincir, der + 1);
+      });
+    }
+    zincir.pop();
+    return sonuc;
+  }
+
   function degisimTablosu(talep) {
     var eski = talep.eskiKayit || {};
     var yeni = talep.yeniKayit || {};
     var satirlar = [];
+    var kurumAdresi = kurumAdresiModulu(talep);
+    var maskele = function (alan, deger) {
+      if (alan === 'tc') { return piiMaskeDegeri('tc', deger); }
+      if (alan === 'anneAdi') { return piiMaskeDegeri('anneAdi', deger); }
+      if (alan === 'adres' && !kurumAdresi) { return piiMaskeDegeri('adres', deger); }
+      return derinPiiMaskele(deger, kurumAdresi);
+    };
     var ekle = function (alan, eskiDeger, yeniDeger) {
       satirlar.push('<tr><td><b>' + kacis(ALAN_ADLARI[alan] || alan) + '</b></td>' +
-        '<td>' + kacis(kisaDeger(eskiDeger)) + '</td>' +
-        '<td>' + kacis(kisaDeger(yeniDeger)) + '</td></tr>');
+        '<td>' + kacis(kisaDeger(maskele(alan, eskiDeger))) + '</td>' +
+        '<td>' + kacis(kisaDeger(maskele(alan, yeniDeger))) + '</td></tr>');
     };
 
     if (talep.islemTuru === 'sil') {
@@ -2083,9 +2178,9 @@
       });
       alanlar.forEach(function (alan) {
         if (satirlar.length >= 8) { return; }
-        var a = kisaDeger(eski[alan]);
-        var b = kisaDeger(yeni[alan]);
-        if (a === b) { return; }
+        /* Karşılaştırma gerçek değer üzerinden: maske aynı görünse bile
+           değişiklik gizlenmez; gösterim her zaman maskelidir. */
+        if (kisaDeger(eski[alan]) === kisaDeger(yeni[alan])) { return; }
         ekle(alan, eski[alan], yeni[alan]);
       });
     }
@@ -2101,11 +2196,15 @@
     var o = ISG.yetki ? ISG.yetki.oturum() : null;
     var rol = o && ISG.yetki ? ISG.yetki.rolTanimi(o.rol) : null;
     var onaylayabilir = !!(rol && rol.onaylar);
-    /* P0 (K-03): sağlık erişim talebi satırları yalnız sağlık verisi kapsamı
-       olan yöneticilere açıktır. `onaylayabilir` sağlık dışı onay kuyruğunu da
-       yönettiği için DEĞİŞTİRİLMEZ; yalnız sağlık satırları sistem
-       yöneticisine kapatılır. */
-    var saglikKarari = onaylayabilir && !(rol && rol.sistem === true);
+    /* P0-B.2d: sağlık erişim talebi satırları `onaylayabilir` (sağlık dışı onay
+       kuyruğu) ya da `rol.sistem` bayrağına değil tek karar noktasına sorar:
+       `saglikKarar('karar')`. K-02=A gereği yalnız geçerli belgeli işyeri
+       hekimi bu satırları görür; niteliksiz yönetici, DSP, İSG uzmanı ve K-03
+       kapsamındaki roller (Sistem Yöneticisi / OSGB Müdürü) satırları görmez ve
+       `erisimTalepleri()` gereksiz yere çağrılmaz. `onaylayabilir` sağlık dışı
+       onay kuyruğunu yönettiği için DEĞİŞTİRİLMEZ. */
+    var saglikKarari = !!(ISG.yetki && typeof ISG.yetki.saglikKarar === 'function' &&
+      ISG.yetki.saglikKarar('karar') === true);
     var saglikTalepleri = saglikKarari && ISG.saglikTakip ? ISG.saglikTakip.erisimTalepleri().filter(function (t) { return t.durum === 'bekliyor'; }) : [];
     var saglikSatirlari = saglikTalepleri.map(function (t) {
       return '<div class="onay-satir"><div class="onay-satir-bilgi"><strong>Sağlık verisi erişimi · ' + kacis(t.kullaniciAd || '') + '</strong><span>' + kacis(t.eposta || '') + ' · ' + kacis(ISG.yetki.rolTanimi(t.rol).ad) + '</span><span class="kucuk">Erişim onayı talep edildi. Sağlık satırları bu isteğe eklenmez.</span></div><div class="sag"><button type="button" class="dugme kucuk ikincil" data-islem="saglik-erisim-ret" data-id="' + kacis(t.id) + '">Reddet</button><button type="button" class="dugme kucuk birincil" data-islem="saglik-erisim-onay" data-id="' + kacis(t.id) + '">Erişim ver</button></div></div>';

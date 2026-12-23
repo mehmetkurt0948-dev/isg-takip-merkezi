@@ -498,9 +498,30 @@
       '<tr><td>Notlar</td><td>' + kacis(k.notlar || '-') + '</td></tr>' +
     '</table>';
   }
-  function saglikSatiri(z, sira, yonetir) {
+  /* P0-B.2b: satır bazlı yazma kararı hedefli sorulur. Hedef kaydın işyeridir;
+     işyeri kimliği boş eski/bozuk kayıtta personelin işyeri kullanılır
+     (saglik-takip.js ile aynı kural). Karar tek noktadan (saglikIzin →
+     saglikKarar) gelir: K-01=C isgUzmani satırda Düzenle görür, Sil görmez;
+     K-02=A niteliksiz yönetici ikisini de görmez. */
+  function saglikKayitIzinleri(kayit, kisiInd) {
+    var hedef = '';
+    if (kayit) {
+      hedef = String(kayit.isyeriId || '');
+      if (!hedef) {
+        var kisi = kisiInd && kisiInd[kayit.personelId];
+        hedef = String((kisi && kisi.isyeriId) || '');
+      }
+    }
+    return {
+      duzenle: !!(Y.saglikIzin && Y.saglikIzin('duzenle', hedef)),
+      sil: !!(Y.saglikIzin && Y.saglikIzin('sil', hedef))
+    };
+  }
+
+  function saglikSatiri(z, sira) {
     var k = z.k;
     var acik = UI.acikSaglik === k.id;
+    var izin = z.izinler || { duzenle: false, sil: false };
     var durumRozet = B.rozet(z.durum.ad, z.durum.id === 'uygun' ? 'iyi' : (z.durum.id === 'sevkli' ? 'uyari' : 'tehlike'));
     return '<tr>' +
       '<td>' + sira + '</td>' +
@@ -513,8 +534,8 @@
       '<td>' + durumRozet + '</td>' +
       '<td class="sag"><div class="dosya-eylem">' +
         '<button type="button" data-islem="saglik-kapat" data-id="' + kacis(k.id) + '">' + (acik ? 'Gizle' : 'Detay') + '</button>' +
-        (yonetir ? '<button type="button" data-islem="saglik-duzenle" data-id="' + kacis(k.id) + '">Düzenle</button>' : '') +
-        (yonetir ? '<button type="button" class="sil" data-islem="saglik-sil" data-id="' + kacis(k.id) + '">Sil</button>' : '') +
+        (izin.duzenle ? '<button type="button" data-islem="saglik-duzenle" data-id="' + kacis(k.id) + '">Düzenle</button>' : '') +
+        (izin.sil ? '<button type="button" class="sil" data-islem="saglik-sil" data-id="' + kacis(k.id) + '">Sil</button>' : '') +
       '</div></td>' +
     '</tr>' +
     (acik ? '<tr class="saglik-detay-satir"><td></td><td colspan="7">' + saglikDetay(k) + '</td></tr>' : '');
@@ -626,27 +647,30 @@
 
   /* Tam personel listesi satırı: kişinin son muayenesi ve tüm geçmişi.
      Kaydı olmayan personel de listelenir; "MUAYENE YOK" rozetiyle takip edilir. */
-  function saglikKisiGecmisi(satir, yonetir) {
+  function saglikKisiGecmisi(satir, kisiInd) {
     if (!satir.kayitlar.length) {
       return '<p class="hucre-alt">Bu personel için muayene kaydı yok. “Muayene ekle” ile ilk kaydı girin.</p>';
     }
     return '<table class="tablo-kucuk saglik-tablo"><thead><tr><th>Tarih</th><th>Sonuç</th>' +
       '<th>Sevk</th><th>Çalışma yasağı</th><th class="sag">İşlem</th></tr></thead><tbody>' +
       satir.kayitlar.map(function (kayit) {
+        var izin = saglikKayitIzinleri(kayit, kisiInd);
         return '<tr><td>' + B.tarih(kayit.tarih) + '</td>' +
           '<td>' + kacis(saglikKes(kayit.sonMuayene, 60)) + '</td>' +
           '<td>' + kacis(saglikKes(kayit.sevkEdilen, 40)) + '</td>' +
           '<td>' + kacis(saglikKes(kayit.calismaYasagi, 40)) + '</td>' +
           '<td class="sag"><div class="dosya-eylem">' +
-            (yonetir ? '<button type="button" data-islem="saglik-duzenle" data-id="' + kacis(kayit.id) + '">Düzenle</button>' : '') +
-            (yonetir ? '<button type="button" class="sil" data-islem="saglik-kisi-sil" data-id="' + kacis(kayit.id) + '">Sil</button>' : '') +
+            (izin.duzenle ? '<button type="button" data-islem="saglik-duzenle" data-id="' + kacis(kayit.id) + '">Düzenle</button>' : '') +
+            (izin.sil ? '<button type="button" class="sil" data-islem="saglik-kisi-sil" data-id="' + kacis(kayit.id) + '">Sil</button>' : '') +
           '</div></td></tr>';
       }).join('') + '</tbody></table>';
   }
 
-  function saglikKisiSatiri(satir, sira, yonetir) {
+  function saglikKisiSatiri(satir, sira, kisiInd) {
     var kisi = satir.kisi;
     var acik = UI.acikSaglikKisi === kisi.id;
+    /* "Muayene ekle" hedefi personelin işyeridir (kayıt oraya yazılır). */
+    var eklenebilir = !!(Y.saglikIzin && Y.saglikIzin('ekle', String(kisi.isyeriId || '')));
     var sinif = satir.durum.id === 'uygun' ? 'iyi' :
       (satir.durum.id === 'sevkli' ? 'uyari' : (satir.durum.id === 'yasakli' ? 'tehlike' : 'notr'));
     var html = '<tr>' +
@@ -659,14 +683,14 @@
       '<td>' + B.rozet(satir.durum.ad, sinif) + '</td>' +
       '<td>' + B.sayi(satir.kayitlar.length) + '</td>' +
       '<td class="sag"><div class="dosya-eylem">' +
-        (yonetir ? '<button type="button" data-islem="saglik-kisi-ekle" data-id="' + kacis(kisi.id) + '">Muayene ekle</button>' : '') +
+        (eklenebilir ? '<button type="button" data-islem="saglik-kisi-ekle" data-id="' + kacis(kisi.id) + '">Muayene ekle</button>' : '') +
         (satir.kayitlar.length ? '<button type="button" data-islem="saglik-kisi-gecmis" data-id="' + kacis(kisi.id) + '">' +
           (acik ? 'Geçmişi gizle' : 'Geçmiş (' + satir.kayitlar.length + ')') + '</button>' : '') +
       '</div></td>' +
     '</tr>';
     if (acik) {
       html += '<tr class="saglik-detay-satir"><td></td><td colspan="6">' +
-        saglikKisiGecmisi(satir, yonetir) + '</td></tr>';
+        saglikKisiGecmisi(satir, kisiInd) + '</td></tr>';
     }
     return html;
   }
@@ -676,11 +700,27 @@
     var o = Y.oturum();
     if (!o) { return '<div class="hata">' + B.bosDurum('Oturum bulunamadı', 'Lütfen giriş yapın.', 'i-saglik') + '</div>'; }
     var rol = rolTanimi(o.rol);
-    /* Görüntüleme/yazma izni tek merkezden sorulur (yetki.js). OSGB Müdürü
-       ekranı açabilir ve kendi kurumunu izler ama salt okunurdur; görüntüleme
-       izni yoksa ekran kapanmaz, erişim talebi sunulur. */
-    var saglikIzinleri = Y.saglikIzin ? Y.saglikIzin() : { goruntule: false, ekle: false, duzenle: false, sil: false };
+    /* Tek işyeri seçimi: üst çubuktaki kapsam seçici hem personel kadrosunu
+       hem muayene kayıtlarını, sayımları, aramayı ve Excel çıktısını sınırlar.
+       Seçim yoksa yetkili olunan bütün işyerleri gösterilir. */
+    var seciliIsyeri = UI.kapsam || '';
+    if (seciliIsyeri && !(hesap.isyerleri || []).some(function (isyeri) { return isyeri.id === seciliIsyeri; })) {
+      seciliIsyeri = '';
+    }
+    /* Görüntüleme/yazma izni tek merkezden sorulur (yetki.js).
+       P0-B.2b: sağlık kararı HEDEFLİ sorulur — seçili işyeri bağlamı geçirilir;
+       seçim yoksa tek işyerli hesapta o işyeri kullanılır. Hedef yoksa yazma
+       izinleri fail-closed kapalıdır (K-01=C isgUzmani düğme görmez); okuma
+       kararı hedeften bağımsız olarak aynı karar noktasından gelir. OSGB
+       Müdürü ekranı açabilir ve kendi kurumunu izler ama salt okunurdur;
+       görüntüleme izni yoksa ekran kapanmaz, erişim talebi sunulur. */
+    var saglikHedefi = seciliIsyeri ||
+      ((hesap.isyerleri || []).length === 1 ? hesap.isyerleri[0].id : '');
+    var saglikIzinleri = Y.saglikIzin
+      ? Y.saglikIzin(null, saglikHedefi)
+      : { goruntule: false, ekle: false, duzenle: false, sil: false, disaAktar: false, karar: false };
     var yonetir = saglikIzinleri.ekle === true;
+    var silebilir = saglikIzinleri.sil === true;
     /* K-03: sistem yöneticisi sağlık verisi görmez; ekranda erişim talebi
        düğmesi de sunulmaz (talep oluşturma kapısı da kapalıdır). */
     var sistemRolu = rol.sistem === true;
@@ -688,18 +728,12 @@
       var kendiTalep = ISG.depo.saglikErisimTalepleri().filter(function (t) { return t.kullaniciId === o.kullaniciId; })[0];
       /* P0 (K-03): `yonetir` tek başına erişim talebi listesini göstermez;
          sistem yöneticisi sağlık erişim talebi akışının dışındadır. */
-      var onaylayabilir = rol.yonetir === true && !sistemRolu;
+      /* P0-B.2b: erişim kararı da tek karar noktasından gelir (saglikKarar
+         'karar'): yalnız geçerli belgeli işyeri hekimi talep onaylayabilir. */
+      var onaylayabilir = saglikIzinleri.karar === true && !sistemRolu;
       var talepler = onaylayabilir ? ISG.saglikTakip.erisimTalepleri().filter(function (t) { return t.durum === 'bekliyor'; }) : [];
       return '<section class="sayfa saglik-sayfa"><div class="sayfa-ust"><div class="sayfa-baslik"><span class="kurum">SAĞLIK TAKİBİ</span><h1>' + (sistemRolu ? 'Sağlık verisi bu rolde kapalı' : 'Yönetici onayı gerekli') + '</h1><p>' + (sistemRolu ? 'Sistem yöneticisi rolü sağlık verilerine erişemez ve sağlık verisi erişim talebi oluşturamaz. Sağlık kayıtları işyeri hekimi/yetkili ya da işyeri ataması bulunan yönetici hesabıyla yönetilir.' : 'Sağlık bilgileri yalnızca yönetici tarafından erişim izni verilen hesaplara açılır.') + '</p></div></div>' +
         (onaylayabilir ? '<div class="kart"><h2>Bekleyen erişim talepleri</h2>' + (talepler.length ? talepler.map(function (t) { return '<div class="kullanici-satir"><strong>' + kacis(t.kullaniciAd) + '</strong><span>' + kacis(t.eposta) + '</span><button class="dugme ikincil" data-islem="saglik-erisim-ret" data-id="' + kacis(t.id) + '">Reddet</button><button class="dugme birincil" data-islem="saglik-erisim-onay" data-id="' + kacis(t.id) + '">Erişim ver</button></div>'; }).join('') : '<p>Bekleyen talep yok.</p>') + '</div>' : (sistemRolu ? '' : '<div class="kart"><h2>Sağlık verisi erişimi</h2><p>' + (kendiTalep && kendiTalep.durum === 'bekliyor' ? 'Erişim talebiniz yönetici onayı bekliyor.' : (kendiTalep && kendiTalep.durum === 'reddedildi' ? 'Talebiniz reddedildi. Yeniden erişim isteyebilirsiniz.' : 'Sağlık listesini ve kayıtlarını görüntülemek için erişim talep edin.')) + '</p>' + (kendiTalep && kendiTalep.durum === 'bekliyor' ? '' : '<button class="dugme birincil" data-islem="saglik-erisim-talep">Yönetici onayı iste</button>') + '</div>')) + '</section>';
-    }
-
-    /* Tek işyeri seçimi: üst çubuktaki kapsam seçici hem personel kadrosunu
-       hem muayene kayıtlarını, sayımları, aramayı ve Excel çıktısını sınırlar.
-       Seçim yoksa yetkili olunan bütün işyerleri gösterilir. */
-    var seciliIsyeri = UI.kapsam || '';
-    if (seciliIsyeri && !(hesap.isyerleri || []).some(function (isyeri) { return isyeri.id === seciliIsyeri; })) {
-      seciliIsyeri = '';
     }
 
     var liste;
@@ -724,7 +758,8 @@
         isyeri: isy ? isy.ad : (k.isyeriAd || k.isyeriId || '-'),
         silinmis: !kisi,
         isyeriSilinmis: !isy,
-        durum: saglikOzet(k)
+        durum: saglikOzet(k),
+        izinler: saglikKayitIzinleri(k, kisiInd)
       };
     });
     /* İkinci savunma hattı: sorgu katmanı kapsamı zaten süzüyor, ekranda da
@@ -790,7 +825,7 @@
     var kisiSayfa = Math.min(Math.max(1, Number(UI.saglikKisiSayfa) || 1), kisiSonSayfa);
     var kisiSatirlar = kadroFiltre.slice((kisiSayfa - 1) * kisiBoyut, kisiSayfa * kisiBoyut);
     var kisiHtml = kisiSatirlar.map(function (satir, i) {
-      return saglikKisiSatiri(satir, (kisiSayfa - 1) * kisiBoyut + i + 1, rol.yonetir === true);
+      return saglikKisiSatiri(satir, (kisiSayfa - 1) * kisiBoyut + i + 1, kisiInd);
     }).join('');
 
     var sayilar = { tumu: zengin.length, sevkli: 0, yasakli: 0, uygun: 0 };
@@ -812,7 +847,7 @@
     var sayfa = Math.min(Math.max(1, Number(UI.saglikSayfa) || 1), sonSayfa);
     var dilim = filtreli.slice((sayfa - 1) * boyut, sayfa * boyut);
     var satirHtml = dilim.map(function (z, i) {
-      return saglikSatiri(z, (sayfa - 1) * boyut + i + 1, rol.yonetir === true);
+      return saglikSatiri(z, (sayfa - 1) * boyut + i + 1);
     }).join('');
 
     var duzenlenen = UI.duzenleSaglik ? liste.filter(function (k) { return k.id === UI.duzenleSaglik; })[0] || null : null;
@@ -826,12 +861,12 @@
       }
     }
     var formAcik = !!(UI.saglikFormuAc || duzenlenen || UI.saglikKisi);
-    var form = rol.yonetir ? '<details class="saglik-giris" id="saglik-giris"' + (formAcik ? ' open' : '') + '>' +
+    var form = yonetir ? '<details class="saglik-giris" id="saglik-giris"' + (formAcik ? ' open' : '') + '>' +
       '<summary>' + (duzenlenen ? 'Sağlık kaydını düzenle' : 'Yeni sağlık kaydı') + '</summary>' +
       '<div class="kart-ic">' + saglikFormu(duzenlenen || yeniKayit, hesap) + '</div>' +
     '</details>' : '';
     var talepKart = '';
-    if (rol.yonetir && !sistemRolu) {
+    if (saglikIzinleri.karar === true && !sistemRolu) {
       var bekleyenler = ISG.saglikTakip.erisimTalepleri().filter(function (t) { return t.durum === 'bekliyor'; });
       if (bekleyenler.length) {
         talepKart = '<div class="kart"><h3>Bekleyen erişim talepleri</h3>' +
@@ -888,7 +923,8 @@
       ? ISG.saglikCalismaKitabi.ozetListe() : [];
     var calismaKitabi = (seciliIsyeri && ISG.saglikCalismaKitabi && typeof ISG.saglikCalismaKitabi.kitap === 'function')
       ? ISG.saglikCalismaKitabi.kitap(seciliIsyeri) : null;
-    var eskiKitap = (rol.yonetir && ISG.depo.saglikCalismaKitabiEski) ? ISG.depo.saglikCalismaKitabiEski() : null;
+    /* Eski tek-kitap kaydı yalnız silme yetkisi olana (hekim) gösterilir. */
+    var eskiKitap = (silebilir && ISG.depo.saglikCalismaKitabiEski) ? ISG.depo.saglikCalismaKitabiEski() : null;
     var varsayilanSekmeler = ['TAM LİSTE', 'YÜKSEK RİSKLİ MESLEKLER', 'ÇALIŞMASI UYGUN DEĞİLDİR',
       'SAĞLIK TARAMALARI EKSİK OLANLAR', 'MALULİYETİ OLANLAR'];
     /* Sekmeler {ad, satirlar} nesneleridir. Etiket olarak nesne basılırsa ekranda
@@ -954,13 +990,21 @@
           '<span class="sag-arac" data-sayfa-anahtar="saglikKitapSayfa">' + B.sayfalama(veriSatirlari.length, kitapSayfa, kitapBoyut) + '</span>' +
         '</div>';
     }
-    var kitapArac = rol.yonetir ? '<div class="kart-arac">' +
-      '<button type="button" class="dugme birincil" data-islem="saglik-xlsx-yukle">' +
-        (calismaKitabi ? 'Excel listesini güncelle' : 'Excel listesini yükle') + '</button>' +
-      '<button type="button" class="dugme" data-islem="saglik-ice-aktar">Sağlık kaydı Excel\'den yükle</button>' +
-      '<button type="button" class="dugme" data-islem="saglik-sablon">Şablon indir (.xlsx)</button>' +
-      '<button type="button" class="dugme" data-islem="saglik-disa-aktar">Excel\'e aktar</button>' +
-    '</div>' : '';
+    /* Araç düğmeleri tek tek karardan beslenir (P0-B.2b): yükleme/içe aktarma
+       hedefli `ekle` iznine, dışa aktarma `disaAktar` iznine bağlıdır. Böylece
+       K-01=C isgUzmani yükleme düğmelerini görür ama dışa aktarma düğmesini
+       görmez; niteliksiz yönetici hiçbirini görmez. */
+    var kitapDugmeleri = '';
+    if (yonetir) {
+      kitapDugmeleri += '<button type="button" class="dugme birincil" data-islem="saglik-xlsx-yukle">' +
+          (calismaKitabi ? 'Excel listesini güncelle' : 'Excel listesini yükle') + '</button>' +
+        '<button type="button" class="dugme" data-islem="saglik-ice-aktar">Sağlık kaydı Excel\'den yükle</button>' +
+        '<button type="button" class="dugme" data-islem="saglik-sablon">Şablon indir (.xlsx)</button>';
+    }
+    if (saglikIzinleri.disaAktar === true) {
+      kitapDugmeleri += '<button type="button" class="dugme" data-islem="saglik-disa-aktar">Excel\'e aktar</button>';
+    }
+    var kitapArac = kitapDugmeleri ? '<div class="kart-arac">' + kitapDugmeleri + '</div>' : '';
 
     /* İşyeri seçilmeden yalnızca "hangi işyerinde kitap var" bilgisi basılır;
        satır içeriği hiçbir koşulda bu görünüme taşınmaz. */
@@ -988,7 +1032,7 @@
       }).join('') + '</div>' + calismaTablo;
     } else if (seciliIsyeri) {
       kitapIcerik = '<div class="kart-ic">' + B.bosDurum('Bu işyeri için çalışma kitabı yok',
-        rol.yonetir
+        yonetir
           ? '“Excel listesini yükle” düğmesiyle seçili işyerinin dosyasını yükleyin. Dosya bu işyerine bağlanır ve başka işyerinin görünümünde okunmaz.'
           : 'Yönetici bu işyeri için kitap yüklediğinde burada görünür.', 'i-saglik') + '</div>';
     } else {
@@ -999,7 +1043,7 @@
 
     /* Eski tek-kitap kaydı: işyeri bağı olmadığı için gösterilmez, varlığı
        sahibine bildirilir. Karışık işyeri satırları başka görünüme sızmasın. */
-    var eskiKitapUyari = (eskiKitap && rol.yonetir)
+    var eskiKitapUyari = (eskiKitap && silebilir)
       ? '<div class="uyari-serit">' + B.ikon('i-alert') +
         kacis('Bu cihazda işyerine bağlanmamış eski bir çalışma kitabı kaydı var. Birden çok işyerinin satırlarını içerdiği için gösterilmiyor. ' +
           'İlgili işyerini seçip Excel dosyasını yeniden yükleyin; ardından eski kaydı silebilirsiniz.') +
@@ -1018,7 +1062,7 @@
       taramaOzeti +
       eskiKitapUyari +
       '<div class="kart" id="saglik-kitap-kart"><div class="kart-baslik"><div><h2>İşyeri hekimi çalışma kitabı</h2><p>' + kitapBaslik + '</p></div>' + kitapArac + '</div>' + kitapIcerik +
-        ((calismaKitabi || kitapOzetTablosu) && rol.yonetir ? '<p class="muted">Liste bu cihazın korumalı sağlık kasasında şifreli saklanır ve yalnızca bağlı olduğu işyerinde görünür. Genel bulut eşitlemesine eklenmez.</p>' : '') + '</div>' +
+        ((calismaKitabi || kitapOzetTablosu) && yonetir ? '<p class="muted">Liste bu cihazın korumalı sağlık kasasında şifreli saklanır ve yalnızca bağlı olduğu işyerinde görünür. Genel bulut eşitlemesine eklenmez.</p>' : '') + '</div>' +
       /* Personel listesi: kaydı olmayanlar dâhil tüm kadro */
       '<div class="kart" id="saglik-kisi-kart">' +
         '<div class="kart-baslik"><div><h2>Personel listesi</h2><p>Kapsamdaki tüm personel ve son muayene durumu; kaydı olmayanlar da izlenir.</p></div>' +
@@ -1042,7 +1086,7 @@
       '</div>' +
       '<div class="kart" id="saglik-kayit-kart">' +
         '<div class="kart-baslik"><div><h2>Muayene kayıtları</h2><p>Kayıt bazında arama, sekme, detay ve düzenleme.</p></div>' +
-          (rol.yonetir ? '<button type="button" class="dugme birincil" data-islem="saglik-yeni">Yeni kayıt</button>' : '') + '</div>' +
+          (yonetir ? '<button type="button" class="dugme birincil" data-islem="saglik-yeni">Yeni kayıt</button>' : '') + '</div>' +
         '<div class="filtre-cubugu">' +
           '<input type="search" data-ui="saglikArama" value="' + kacis(UI.saglikArama || '') + '"' +
             ' placeholder="Personel, sicil, sonuç veya sevk ara..." aria-label="Sağlık kayıtlarında ara">' +

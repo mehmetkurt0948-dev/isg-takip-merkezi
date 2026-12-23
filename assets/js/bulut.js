@@ -61,8 +61,8 @@
        'bos_dogrulanamadi' | 'onay_bekliyor' | 'onay_verilmedi' | 'ilk_yukleme' |
        'yazma_basarili' | 'yazma_belirsiz' | 'yetki_yok' | 'bozuk_yanit' |
        'bozuk_kayit' | 'http_hatasi' | 'ag_hatasi' | 'zaman_asimi' |
-       'destek_yok' | 'denetim_siniri'). **MC-3 Faz 0-C:** gövde iz sınırı
-       aşıldığında `denetim_siniri` bildirilir (sessiz kırpma yok).
+       'destek_yok'). **K-2:** denetim izi yalnız yereldir; giden gövdeye
+       girmediği için ayrı bir 'iz sınırı' durumu üretilmez.
        `cekimMesaj` kullanıcıya gösterilecek açıklamadır.
        Bu alanlar bilinçli olarak localStorage'a YAZILMAZ: yeniden açılışta
        eski bir "doğrulanamadı" uyarısı taze veri gibi görünmemelidir. */
@@ -163,6 +163,9 @@
   }
 
   function hazirMi() {
+    /* Y-1 (FAZ-2): pilot modda eski `isg_veri` JSONB eşitlemesi ÇALIŞMAZ
+       (pilot şemasında o tablo yoktur); bkz. `eskiEsitlemeKapaliMi`. */
+    if (eskiEsitlemeKapaliMi()) { return false; }
     return !!(durum.ayar && durum.ayar.url && durum.ayar.anahtar && durum.ayar.oda);
   }
 
@@ -259,6 +262,8 @@
     if (!hata) { return 'Bulut bağlantısı kurulamadı.'; }
     var nesne = typeof hata === 'object';
     var tur = nesne ? String(hata.tur || '') : '';
+    /* Y-1: pilot modda token yokken istek atılmadı; metin sabittir. */
+    if (tur === 'oturum_yok') { return PILOT_OTURUM_MESAJI; }
     if (tur === 'http') {
       var kod = Number(hata.durum || hata.kod || 0);
       if (kod === 401 || kod === 403) { return sunucuReddiMesaji(kod); }
@@ -297,6 +302,12 @@
      kod: '' (yazabilir) | 'oturum-yok' | 'salt-okunur' (rol gereği) |
           'sunucu-reddi' (401/403) */
   function yazmaDurumu() {
+    /* Y-1 (FAZ-2): pilot modda yazma yalnız geçerli bir Auth oturumu
+       (access_token) varken denenir. Token yoksa istek üretilmez ve ilk
+       yükleme onayı da sorulmaz (F-2 ilkesiyle aynı). */
+    if (pilotModu() && !pilotToken()) {
+      return { izinli: false, kod: 'oturum-yok', rol: '', mesaj: PILOT_OTURUM_MESAJI };
+    }
     var Y = ISG.yetki;
     var o = oturumAl();
     /* Oturum/kapsam değiştiyse eski 401/403 kaydı bu bağlama taşınmaz. */
@@ -393,6 +404,9 @@
      site güncellenince yeni kimlik tüm cihazlarda geçerli olur. */
   function kimlikUygula() {
     if (durum.ayar || kimlikKapaliMi()) { return durum.ayar; }
+    /* FAZ-2: pilot kimlik ESKİ `isg_veri` odası değildir; pilot modda bu ayar
+       devralınmaz (veri erişimi `ISG.bulut.pilot` tablolarından yapılır). */
+    if (eskiEsitlemeKapaliMi()) { return durum.ayar; }
     var kimlik = kimlikOku();
     if (kimlik) {
       durum.ayar = kimlik;
@@ -416,6 +430,21 @@
   function ozet() {
     var ayar = durum.ayar;
     if (!hazirMi()) {
+      /* Y-1: pilot modda eski JSONB eşitlemesi kapalıdır. Durum, oturumun
+         (access_token) olup olmamasına göre açıkça yazılır; hata değildir. */
+      if (eskiEsitlemeKapaliMi()) {
+        var pilotAcik = !!pilotToken();
+        return {
+          asama: 'kapali',
+          metin: pilotAcik ? 'Pilot bulut · oturum açık' : 'Pilot bulut · oturum gerekli',
+          ayrinti: pilotAcik
+            ? 'Pilot tablolar oturumunuzun yetkisiyle okunur; veriler cihazda da korunur.'
+            : PILOT_OTURUM_MESAJI,
+          hata: false,
+          yazmaKapali: !pilotAcik,
+          pilot: true
+        };
+      }
       return {
         asama: 'kapali',
         metin: 'Yerel kayıt açık',
@@ -489,6 +518,20 @@
       };
     }
 
+    /* Y-1: pilot modda oturum token'ı yokken istek atılmaz. Durum "oturum
+       gerekli" yazar; bağlantı hatası DEĞİLDİR ve veri kaybı yoktur. */
+    if (durum.cekim === 'oturum_gerekli') {
+      return {
+        asama: 'hazir',
+        metin: 'Bulut salt okunur · oturum gerekli',
+        ayrinti: PILOT_OTURUM_MESAJI,
+        hata: false,
+        yazmaKapali: true,
+        cekim: durum.cekim,
+        kimlikten: !!durum.kimlikten
+      };
+    }
+
     /* Bulutun durumu doğrulanamadı: hiçbir yazma yapılmadı, yerel veri duruyor.
        Bu, "bağlantı hatası" değildir; sunucu yanıt verdi ama okunamadı/kanıt yok. */
     if (durum.cekim === 'bos_dogrulanamadi' || durum.cekim === 'yetki_yok' ||
@@ -506,26 +549,8 @@
       };
     }
 
-    /* P1-1 / B-2: gövde iz sınırı aşıldığında yazma DURUR (fail-closed,
-       bkz. kosulluYaz → `denetim_siniri`) ama eşitleme akışının genel aşaması
-       'hazir' kalır. Bu dal olmadan arayüz "Bulut kayıt açık" yazıyordu:
-       kullanıcı yazmanın durduğunu göremiyordu. Metin kapasiteyi AÇIKÇA
-       söyler; `hata: true` kalıcı uyarı yüzeylerini (durum çubuğu, bulut
-       paneli, raporlar) devreye alır. Aşama değişmez: okuma/yoklama sürer. */
-    if (durum.cekim === 'denetim_siniri') {
-      return {
-        asama: 'hazir',
-        metin: 'Bulut yazımı durdu · ' + DENETIM_GOVDE_SINIRI + ' kayıt iz sınırı aşıldı',
-        ayrinti: 'Oda: ' + ayar.oda +
-          (durum.kimlikten ? ' · site varsayılanı' : '') + ' · ' +
-          (durum.cekimMesaj ||
-            ('Ortak denetim izi gövde sınırını (' + DENETIM_GOVDE_SINIRI + ' kayıt) aşıyor; ' +
-              'kayıtlar sessizce kırpılmadı, hiçbir veri yazılmadı.')),
-        hata: true,
-        cekim: durum.cekim,
-        kimlikten: !!durum.kimlikten
-      };
-    }
+    /* K-2: denetim izi giden gövdeye girmediği için gövde iz sınırı diye bir
+       kapasite dalı YOKTUR; burada yalnız gerçek eşitleme durumları raporlanır. */
 
     var saat = zamanMetni(durum.sonGonderme || durum.sonCekme);
     return {
@@ -568,10 +593,19 @@
   var GECICI_CEKIM = {
     bulut_bos: true, bos_dogrulanamadi: true, onay_bekliyor: true,
     onay_verilmedi: true, bozuk_yanit: true, bozuk_kayit: true,
-    ag_hatasi: true, zaman_asimi: true, http_hatasi: true, destek_yok: true
+    ag_hatasi: true, zaman_asimi: true, http_hatasi: true, destek_yok: true,
+    oturum_gerekli: true
   };
 
   function hataDurumu(hata, sessiz) {
+    /* Y-1 (FAZ-2): pilot modda token yokken istek HİÇ atılmadı. Bu bir bağlantı
+       hatası değil, güvenli yerel-çalışma durumudur: hata bildirimi ve geri
+       çekilme uygulanmaz; durum "oturum gerekli" olarak yazılır. */
+    if (hata && hata.tur === 'oturum_yok') {
+      cekimAyarla('oturum_gerekli', PILOT_OTURUM_MESAJI);
+      asama('hazir');
+      return;
+    }
     durum.asama = 'hata';
     /* P0-2: hata türü kaydedilir. Hiçbir hata "bulut boş" anlamına gelmez;
        yazma sonucu belirsizse (yazma_belirsiz) o etiket korunur. */
@@ -610,6 +644,599 @@
     }
   }
 
+  /* ---------- FAZ-2 / Y-1: pilot mod Bearer katmanı ----------------------
+
+     Pilot modda (koşullar giris.js `pilotYapilandirma` ile AYNIDIR) ortak
+     kayda erişim YALNIZ kullanıcının Supabase Auth `access_token`'ı iledir:
+       · `apikey` başlığı publishable (anon) anahtardır: Supabase'in istediği
+         proje kimliğidir, yetki VERMEZ (yetkiyi RLS + `authenticated` rolü
+         belirler).
+       · `Authorization` başlığı DAİMA `Bearer <access_token>` olur; token
+         yalnız `ISG.giris.pilotTokenAl()` üzerinden okunur, burada SAKLANMAZ,
+         localStorage'a yazılmaz ve loglanmaz.
+       · Token yoksa istek HİÇ OLUŞTURULMAZ (fail-closed): `fetch` çağrılmaz,
+         anon anahtarla veri istenmez; durum "oturum gerekli" olarak bildirilir
+         ve uygulama yerel kayıtla çalışmayı sürdürür.
+       · İstek adresi DAİMA `ISG_KIMLIK.url` (pilot proje) olur: elle girilmiş
+         ya da tarayıcı deposunda kalmış bir adres token'ı başka sunucuya
+         taşıyamaz.
+       · Sunucu hata gövdeleri (`message`/`hint`/`details`) kullanıcıya
+         TAŞINMAZ; `istek()` ile aynı H.8-C kuralı geçerlidir.
+
+     Eski GitHub Pages / yerel mod (ISG_KIMLIK yok, `sifreAktarimi !== false`
+     ya da dondurulmuş eski proje `liosxpgtdbtpharkirmt`) bu katmanı HİÇ
+     görmez; davranışı birebir eskisi gibidir. */
+  var PILOT_PROJE_DESENI = /^https:\/\/[a-z0-9-]+\.supabase\.co$/i;
+  var PILOT_ESKI_PROJE_DESENI = /^https:\/\/liosxpgtdbtpharkirmt\.supabase\.co$/i;
+  var PILOT_ANAHTAR_YER_TUTUCU = /BURAYA|PLACEHOLDER|YENI-PILOT/i;
+  var PILOT_GIZLI_ONEK = /^sb_secret_/i;
+  var PILOT_PUBLISHABLE_ONEK = 'sb_publishable_';
+  var PILOT_OTURUM_MESAJI =
+    'Ortak kayda erişmek için oturum açın; veriler yalnızca bu cihazda tutuluyor.';
+  /* Pilot şemasındaki 7 tablo (02 + 03). Tablo adı YALNIZ bu listeden gelir. */
+  var PILOT_TABLOLARI = [
+    'isg_osgb', 'isg_isyeri', 'isg_uyelik', 'isg_uyelik_isyeri',
+    'isg_saglik', 'isg_saglik_erisim_talep', 'isg_denetim_iz'
+  ];
+
+  /* JWT gövdesindeki `role` alanı; çözülemezse null (çağıran RET sayar).
+     giris.js `pilotAnahtarRolu` ile aynı kural — tek doğruluk kaynağı odur,
+     bu kopya savunma amaçlıdır (bulut.js giris.js'ten ÖNCE yüklenir). */
+  function pilotAnahtarRolu(anahtar) {
+    var parcalar = String(anahtar || '').split('.');
+    if (parcalar.length !== 3) { return null; }
+    if (typeof global.atob !== 'function') { return null; }
+    var govde = parcalar[1].replace(/-/g, '+').replace(/_/g, '/');
+    while (govde.length % 4 !== 0) { govde += '='; }
+    try {
+      var veri = JSON.parse(global.atob(govde));
+      if (!veri || typeof veri !== 'object') { return null; }
+      return typeof veri.role === 'string' ? veri.role : null;
+    } catch (hata) {
+      return null;
+    }
+  }
+
+  /* O-1 kuralı: tarayıcıya gömülen anahtar yalnız publishable (anon) olabilir.
+     Gizli (RLS'i atlayan) anahtar, placeholder ve çözülemeyen değer REDDEDİLİR. */
+  function pilotAnahtarGecerliMi(anahtar) {
+    if (!anahtar || anahtar.length < 20) { return false; }
+    if (PILOT_ANAHTAR_YER_TUTUCU.test(anahtar)) { return false; }
+    if (PILOT_GIZLI_ONEK.test(anahtar)) { return false; }
+    if (anahtar.indexOf(PILOT_PUBLISHABLE_ONEK) === 0) { return true; }
+    return pilotAnahtarRolu(anahtar) === 'anon';
+  }
+
+  function pilotYapilandirma() {
+    var ham = global.ISG_KIMLIK;
+    if (!ham || typeof ham !== 'object') { return null; }
+    if (ham.sifreAktarimi !== false) { return null; }
+    if (ham.pilotAuth === false) { return null; }
+    var url = String(ham.url || '').trim().replace(/\/+$/, '');
+    var anahtar = String(ham.anahtar || '').trim();
+    if (!PILOT_PROJE_DESENI.test(url)) { return null; }
+    if (!pilotAnahtarGecerliMi(anahtar)) { return null; }
+    /* Dondurulmuş eski GitHub Pages projesi: pilot katman KAPALI. */
+    if (ham.pilotAuth !== true && PILOT_ESKI_PROJE_DESENI.test(url)) { return null; }
+    return { url: url, anahtar: anahtar };
+  }
+
+  function pilotModu() { return !!pilotYapilandirma(); }
+
+  /* access_token yalnız bellekten (giris.js) okunur. Kaynak yoksa null:
+     çağıran fail-closed davranır. */
+  function pilotToken() {
+    var g = ISG.giris;
+    if (!g || typeof g.pilotTokenAl !== 'function') { return null; }
+    try {
+      var token = g.pilotTokenAl();
+      return (typeof token === 'string' && token) ? token : null;
+    } catch (hata) {
+      return null;
+    }
+  }
+
+  /* Y-1 fail-closed hatası: istek ATILMADI. `tur='oturum_yok'` hataDurumu
+     içinde bağlantı hatası değil, güvenli yerel-çalışma durumu olarak işlenir. */
+  function pilotOturumHatasi() {
+    var hata = new Error(PILOT_OTURUM_MESAJI);
+    hata.tur = 'oturum_yok';
+    return hata;
+  }
+
+  /* Pilot şemasında ESKİ `isg_veri` JSONB tablosu YOKTUR. Bu yüzden pilot
+     modda eski eşitleme yolu hiç çalışmaz (`hazirMi` false döner): anon ya da
+     Bearer fark etmeksizin o yola istek atılmaz. Veri erişimi `ISG.bulut.pilot`
+     yardımcılarıyla pilot tablolara yapılır. */
+  function eskiEsitlemeKapaliMi() { return pilotModu(); }
+
+  /* FAZ-3.5 / B-4: pilot modda ESKİ bulut ayarı (proje adresi + anon anahtar +
+     oda) KULLANILMAZ; pilot veri erişimi yalnız pilot oturumun
+     `Bearer <access_token>`'ı ile pilot tablolara gider (`ISG.bulut.pilot`).
+     Bu yüzden pilot modda `baglan()` ve `ayarYaz()` HİÇBİR ŞEY YAZMAZ:
+     `AYAR_ANAHTAR`, `DURUM_ANAHTAR` ve `KAPALI_ANAHTAR` dokunulmaz, zamanlayıcı
+     kurulmaz, istek üretilmez. `baglan()` sabit metinli ret döner (fail-closed);
+     anonim anahtar + oda ile eski `isg_veri` yoluna dönüş yolu kalmaz. */
+  var PILOT_AYAR_KAPALI_MESAJI =
+    'Pilot modda ortak kayıt ayarları elle girilmez; oturum açtığınızda kayıtlar güvenli bağlantıyla eşitlenir.';
+
+  function pilotAyarKapali() {
+    return { baglandi: false, kod: 'pilot_mod', mesaj: PILOT_AYAR_KAPALI_MESAJI };
+  }
+
+  /* Pilot tablolara giden TEK HTTP turu. `yol` = `/rest/v1/<tablo><sorgu>`;
+     tablo adı `pilotTabloYolu` içindeki BEYAZ LİSTEDEN gelir.
+     Sözleşme `istek()` ile aynıdır: 2xx → { tamam, kod, govde, basliklar };
+     HTTP hatası → tur='http' + durum/kod; ağ → 'ag'; zaman aşımı →
+     'zaman_asimi'; token yok → 'oturum_yok' (fetch HİÇ ÇAĞRILMAZ). */
+  function pilotIstek(yol, secenekler) {
+    var yap = pilotYapilandirma();
+    if (!yap) {
+      var yok = new Error('Pilot bulut yapılandırması yok.');
+      yok.tur = 'pilot_yok';
+      return Promise.reject(yok);
+    }
+    /* Yol da beyaz listeden geçer: `/rest/v1/<7 tablodan biri>` + isteğe bağlı
+       `?sorgu`. Başka tablo/yol (ör. eski `isg_veri`) bu kapıdan geçemez. */
+    if (!pilotYolIzinliMi(yol)) {
+      return Promise.reject(pilotGecersizHata('Pilot yol beyaz listede değil.'));
+    }
+    var token = pilotToken();
+    if (!token) { return Promise.reject(pilotOturumHatasi()); }
+    if (typeof global.fetch !== 'function') {
+      var destek = new Error('Tarayıcı bulut bağlantısını desteklemiyor.');
+      destek.tur = 'destek_yok';
+      return Promise.reject(destek);
+    }
+
+    var sec = secenekler || {};
+    var basliklar = {
+      apikey: yap.anahtar,
+      Authorization: 'Bearer ' + token,
+      Accept: 'application/json'
+    };
+    var istekSecenek = {
+      method: sec.method || 'GET',
+      headers: basliklar,
+      cache: 'no-store'
+    };
+    if (sec.body) {
+      basliklar['Content-Type'] = 'application/json';
+      istekSecenek.body = JSON.stringify(sec.body);
+    }
+    if (sec.prefer) { basliklar.Prefer = sec.prefer; }
+
+    var kontrol = null;
+    if (typeof global.AbortController === 'function') {
+      kontrol = new global.AbortController();
+      istekSecenek.signal = kontrol.signal;
+    }
+    var zamanlayici = global.setTimeout(function () {
+      if (kontrol) { kontrol.abort(); }
+    }, ZAMAN_ASIMI);
+
+    return global.fetch(yap.url + yol, istekSecenek).then(function (yanit) {
+      global.clearTimeout(zamanlayici);
+      return yanit.text().then(function (metin) {
+        var ham = typeof metin === 'string' ? metin : '';
+        var cozulen = null;
+        if (ham.trim()) {
+          try { cozulen = JSON.parse(ham); } catch (hata) { cozulen = null; }
+        }
+        if (!yanit.ok) {
+          /* H.8-C: sunucunun message/hint/details alanları BURADA OKUNMAZ;
+             kullanıcıya yalnız sabit metin gider. */
+          var ret = new Error('Bulut isteği reddedildi (HTTP ' + yanit.status + ').');
+          ret.tur = 'http';
+          ret.durum = yanit.status;
+          ret.kod = yanit.status;
+          throw ret;
+        }
+        return {
+          tamam: true,
+          kod: yanit.status || 200,
+          govde: cozulen,
+          basliklar: yanit.headers || null
+        };
+      }, function (hata) {
+        var okunamadi = new Error('Bulut yanıtı okunamadı.');
+        okunamadi.tur = hata && hata.name === 'AbortError' ? 'zaman_asimi' : 'ag';
+        throw okunamadi;
+      });
+    }, function (hata) {
+      global.clearTimeout(zamanlayici);
+      if (hata && hata.tur) { throw hata; }
+      if (hata && hata.name === 'AbortError') {
+        var asim = new Error('Bulut isteği zaman aşımına uğradı.');
+        asim.tur = 'zaman_asimi';
+        throw asim;
+      }
+      var ag = new Error('Bulut sunucusuna ulaşılamadı. İnternet bağlantısını denetleyin.');
+      ag.tur = 'ag';
+      throw ag;
+    });
+  }
+
+  /* Yol beyaz listesi: `/rest/v1/<7 tablodan biri>` + isteğe bağlı `?sorgu`.
+     Tablo adından sonra yalnız `?` (sorgu) gelebilir; başka bir tabloya
+     (ör. `/rest/v1/isg_veri`) veya dış adrese giden yol REDDEDİLİR. */
+  function pilotYolIzinliMi(yol) {
+    var metin = String(yol || '');
+    for (var i = 0; i < PILOT_TABLOLARI.length; i += 1) {
+      var onek = '/rest/v1/' + PILOT_TABLOLARI[i];
+      if (metin.indexOf(onek) !== 0) { continue; }
+      var kalan = metin.slice(onek.length);
+      if (kalan === '' || kalan.charAt(0) === '?') { return true; }
+    }
+    return false;
+  }
+
+  /* Tablo adı BEYAZ LİSTEDEN gelir; sorgu dizesi çağıran tarafından kurulur
+     (ör. `?select=id,ad,aktif&aktif=eq.true&order=ad.asc`). */
+  function pilotTabloYolu(tablo, sorgu) {
+    if (PILOT_TABLOLARI.indexOf(String(tablo)) < 0) { return null; }
+    var ek = String(sorgu || '');
+    if (ek && ek.charAt(0) !== '?') { ek = '?' + ek; }
+    return '/rest/v1/' + tablo + ek;
+  }
+
+  function pilotGecersizHata(mesaj, tur) {
+    var hata = new Error(mesaj);
+    hata.tur = tur || 'pilot_gecersiz';
+    return hata;
+  }
+
+  /* ---------- FAZ-3.2: 401 → tek yenileme denemesi ------------------------
+
+     Pilot tablo isteği HTTP 401 dönerse (access_token süresi dolmuş olabilir)
+     `ISG.giris.pilotTokenYenile()` EN FAZLA BİR kez çağrılır ve istek BİR kez
+     yinelenir. Kurallar:
+       · Yenileme başarılıysa istek yeni `Bearer <access_token>` ile tekrar
+         gider (`pilotIstek` token'ı her çağrıda `pilotTokenAl`'dan okur).
+       · Yenileme başarısızsa giris.js bütün pilot oturum durumunu temizler ve
+         `tur='oturum_yok'` reddedilir: fail-closed (yeniden giriş gerekir).
+       · Yenilemeden sonra ikinci istek de 401 dönerse DÖNGÜ KURULMAZ;
+         `oturum_yok` ile kapanır. `anon` anahtarla veri istenmez.
+       · 401 dışındaki hatalar (403, 409, ağ, zaman aşımı...) olduğu gibi
+         çağırana geçer; yenileme denenmez. */
+  function pilotYetkiReddiMi(hata) {
+    return !!(hata && hata.tur === 'http' && Number(hata.durum || hata.kod) === 401);
+  }
+
+  function pilotIstekYenilemeli(yol, secenekler) {
+    return pilotIstek(yol, secenekler).then(function (yanit) {
+      return yanit;
+    }, function (hata) {
+      if (!pilotYetkiReddiMi(hata)) { throw hata; }
+      var g = ISG.giris;
+      if (!g || typeof g.pilotTokenYenile !== 'function') {
+        throw pilotOturumHatasi();
+      }
+      return g.pilotTokenYenile().then(function () {
+        /* Tek yeniden deneme: burada `pilotIstek` (sarmalayıcı DEĞİL)
+           çağrılır; ikinci 401 yeni bir yenileme başlatmaz. */
+        return pilotIstek(yol, secenekler);
+      }).then(function (yanit) {
+        return yanit;
+      }, function (ikinci) {
+        if (ikinci && ikinci.tur === 'oturum_yok') { throw ikinci; }
+        if (pilotYetkiReddiMi(ikinci)) { throw pilotOturumHatasi(); }
+        throw ikinci;
+      });
+    });
+  }
+
+  /* Okuma: GET /rest/v1/<tablo><sorgu> → Promise<Array>. Dizi olmayan gövde
+     boş dizi döner; "okunamadı" ile "boş" ayrımı gerekiyorsa `pilotIstek`. */
+  function pilotListele(tablo, sorgu) {
+    var yol = pilotTabloYolu(tablo, sorgu);
+    if (!yol) { return Promise.reject(pilotGecersizHata('Bilinmeyen pilot tablo.')); }
+    return pilotIstekYenilemeli(yol, { method: 'GET' }).then(function (yanit) {
+      return Array.isArray(yanit.govde) ? yanit.govde : [];
+    });
+  }
+
+  /* Ekleme: POST /rest/v1/<tablo> (Prefer: return=representation).
+     Koşulsuz upsert (`resolution=merge-duplicates`) KULLANILMAZ: çakışma 409
+     olur ve mevcut kayıt ezilmez (bulut.js'in çakışma kuralıyla aynı). */
+  function pilotEkle(tablo, kayit, sorgu) {
+    var yol = pilotTabloYolu(tablo, sorgu);
+    if (!yol) { return Promise.reject(pilotGecersizHata('Bilinmeyen pilot tablo.')); }
+    var govde = Array.isArray(kayit) ? kayit : [kayit];
+    var gecerli = govde.length > 0 && govde.every(function (satir) {
+      return satir && typeof satir === 'object' && !Array.isArray(satir);
+    });
+    if (!gecerli) {
+      return Promise.reject(pilotGecersizHata(
+        'Pilot kaydı geçersiz (nesne ya da nesne dizisi bekleniyordu).'));
+    }
+    return pilotIstekYenilemeli(yol, {
+      method: 'POST', body: govde, prefer: 'return=representation'
+    }).then(function (yanit) {
+      return Array.isArray(yanit.govde) ? yanit.govde : [];
+    });
+  }
+
+  /* Güncelleme: PATCH /rest/v1/<tablo>?<sorgu> (Prefer: return=representation).
+     Filtresiz toplu güncelleme YASAK: sorgu `id=eq.<değer>` süzgeci taşımak
+     zorundadır (yanlışlıkla bütün tabloyu ezen bir PATCH oluşamaz). */
+  function pilotGuncelle(tablo, kayit, sorgu) {
+    var ek = String(sorgu || '');
+    if (!/(^|[?&])id=eq\.[^&]+/.test(ek)) {
+      return Promise.reject(pilotGecersizHata(
+        'Pilot güncelleme kimlik süzgeci ister (id=eq.).'));
+    }
+    var yol = pilotTabloYolu(tablo, ek);
+    if (!yol) { return Promise.reject(pilotGecersizHata('Bilinmeyen pilot tablo.')); }
+    if (!kayit || typeof kayit !== 'object' || Array.isArray(kayit)) {
+      return Promise.reject(pilotGecersizHata('Pilot güncelleme gövdesi geçersiz.'));
+    }
+    return pilotIstekYenilemeli(yol, {
+      method: 'PATCH', body: kayit, prefer: 'return=representation'
+    }).then(function (yanit) {
+      return Array.isArray(yanit.govde) ? yanit.govde : [];
+    });
+  }
+
+  /* Oturumdaki pilot yansımadan auth kullanıcı kimliği (auth.users.id).
+     Yerel yansıma kimliği `pilot-<uid>` biçimindedir; `pilotUserId` auth uid'dir. */
+  function pilotKullaniciKimligi() {
+    var o = oturumAl();
+    if (!o || !o.kullaniciId) { return ''; }
+    var kayit = null;
+    try {
+      if (ISG.depo && typeof ISG.depo.kullaniciBul === 'function') {
+        kayit = ISG.depo.kullaniciBul(o.kullaniciId);
+      }
+    } catch (hata) {
+      kayit = null;
+    }
+    if (!kayit || kayit.pilot !== true) { return ''; }
+    return String(kayit.pilotUserId || '');
+  }
+
+  /* `isg_denetim_iz` (append-only) kaydı: alanlar BEYAZ LİSTEDEN geçer.
+     `kullanici_id` çağırandan ALINMAZ, oturumdan türetilir (RLS INSERT
+     politikası `kullanici_id = auth.uid()` ister). `modul`/`tur` (06 ile
+     eklenen sütunlar) isteğe bağlıdır; verilmezse hiç yazılmaz (NULL kalır).
+     Ham PII/sağlık içeriği taşıyabilecek serbest alanlar dışarıdadır.
+
+     OpenCode B-3 (FAZ-3.1): `zaman` beyaz listede DEĞİLDİR. Sütunun varsayılanı
+     sunucudadır (`03` §3: `zaman timestamptz not null default now()`) ve istemci
+     saatinden gelen/zorlanan bir denetim zamanı izin gerçekliğini bozar.
+     Çağıran `zaman` gönderirse sessizce düşer (gövdeye hiç girmez).
+
+     OpenCode B-2 (FAZ-3.1): `modul`/`tur` serbest metin değildir. `06` bu iki
+     sütunu NULLABLE + CHECK'siz ekledi (bkz. `06` dosyası kapsam notu ve
+     "Kabul edilen riskler" R-2), bu yüzden sınır İSTEMCİDE uygulanır ve
+     `03` §3'teki `islem` ad alanıyla aynı kurala bağlanır: kırpılır, en çok 64
+     karakter, kontrol karakteri içeremez, `^[A-Za-z][A-Za-z0-9_.:/-]*$` desenine
+     uyar. Kurala UYMAYAN değer taşınmaz; alan hiç yazılmaz (NULL kalır). */
+  var PILOT_DENETIM_ALANLARI = ['islem', 'isyeri_id', 'ozet', 'modul', 'tur'];
+  var PILOT_DENETIM_ETIKET_MAKS = 64;
+  var PILOT_DENETIM_ETIKET_DESEN = /^[A-Za-z][A-Za-z0-9_.:/-]*$/;
+  /* C0 kontrol karakterleri + DEL: denetim izi dışa aktarımında (CSV/log)
+     görünmez içerik ya da satır enjeksiyonu taşıyamaz. */
+  var PILOT_DENETIM_KONTROL = /[\u0000-\u001F\u007F]/;
+
+  /* `modul`/`tur` için tek bir etiket değeri: geçersizse `null` (alan atlanır).
+     Yalnız dize kabul edilir; sayı/boolean/nesne sessizce düşer (`true` →
+     "true" gibi bir etiket yazılmaz). */
+  function pilotDenetimEtiketi(deger) {
+    if (typeof deger !== 'string') { return null; }
+    var metin = deger;
+    if (PILOT_DENETIM_KONTROL.test(metin)) { return null; }
+    metin = metin.trim();
+    if (!metin) { return null; }
+    if (metin.length > PILOT_DENETIM_ETIKET_MAKS) {
+      metin = metin.slice(0, PILOT_DENETIM_ETIKET_MAKS).trim();
+    }
+    return PILOT_DENETIM_ETIKET_DESEN.test(metin) ? metin : null;
+  }
+
+  function pilotDenetimIzKaydi(girdi) {
+    var kaynak = (girdi && typeof girdi === 'object') ? girdi : {};
+    var kayit = {};
+    var kullanici = pilotKullaniciKimligi();
+    if (kullanici) { kayit.kullanici_id = kullanici; }
+    PILOT_DENETIM_ALANLARI.forEach(function (alan) {
+      var deger = kaynak[alan];
+      if (deger === undefined || deger === null || deger === '') { return; }
+      if (alan === 'modul' || alan === 'tur') {
+        var etiket = pilotDenetimEtiketi(deger);
+        if (etiket) { kayit[alan] = etiket; }
+        return;
+      }
+      kayit[alan] = typeof deger === 'string' ? deger : String(deger);
+    });
+    return kayit;
+  }
+
+  function pilotDenetimIzYaz(girdi) {
+    if (!pilotToken()) { return Promise.reject(pilotOturumHatasi()); }
+    if (!pilotKullaniciKimligi()) { return Promise.reject(pilotOturumHatasi()); }
+    var kayit = pilotDenetimIzKaydi(girdi);
+    if (!kayit.islem) {
+      return Promise.reject(pilotGecersizHata('Denetim izi için işlem adı zorunludur.'));
+    }
+    return pilotEkle('isg_denetim_iz', kayit);
+  }
+
+  /* ---------- FAZ-3.2: ilk gerçek tablo okuma/yazma bağlantısı -------------
+
+     Kapsam: `isg_osgb` + `isg_isyeri` okuma, `isg_isyeri` yazma ve her
+     yazmadan sonra `isg_denetim_iz` kaydı. Eski `isg_veri` JSONB yolu bu
+     katmanda HİÇ kullanılmaz (pilot şemasında böyle bir tablo yoktur).
+     Bütün çağrılar `pilotIstekYenilemeli` üzerinden gider: `Bearer
+     <access_token>` + 401'de tek yenileme denemesi. */
+
+  var PILOT_OSGB_SORGUSU = '?select=id,ad,aktif&aktif=eq.true&order=ad.asc';
+  var PILOT_ISYERI_SORGUSU =
+    '?select=id,osgb_id,ad,tehlike_sinifi,aktif&aktif=eq.true&order=ad.asc';
+  /* Yerel metin kimlik (ör. `iy-3`) ↔ pilot uuid defteri. YALNIZ yerel
+     depoda tutulur, sunucuya yazılmaz. Defter kaybolursa uuid sunucudan
+     `osgb_id` + `ad` ile yeniden çözülür (plan R-4). */
+  var PILOT_ESLEME_ANAHTAR = 'isgtakip.pilot.esleme';
+  var PILOT_UUID_DESENI =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  /* Yerel `tehlikeSinifi` değerleri (`az` / `tehlikeli` / `cokTehlikeli`,
+     index.html işyeri formu) → `isg_isyeri.tehlike_sinifi` CHECK değerleri
+     (`02_cekirdek_tablolar.sql`: az | tehlikeli | cok_tehlikeli). */
+  var PILOT_TEHLIKE_ESLEME = {
+    az: 'az', tehlikeli: 'tehlikeli',
+    cokTehlikeli: 'cok_tehlikeli', cok_tehlikeli: 'cok_tehlikeli'
+  };
+  /* Son başarılı kapsam okuması (yalnız bellek; kullanıcıya özel veri). */
+  var pilotSonKapsam = null;
+
+  /* Oturumdaki pilot yansımadan OSGB kimliği (`isg_uyelik.osgb_id`).
+     Çağırandan ALINMAZ; pilot yansıması olmayan oturumda boş döner. */
+  function pilotOsgbKimligi() {
+    var o = oturumAl();
+    if (!o || !o.kullaniciId) { return ''; }
+    var kayit = null;
+    try {
+      if (ISG.depo && typeof ISG.depo.kullaniciBul === 'function') {
+        kayit = ISG.depo.kullaniciBul(o.kullaniciId);
+      }
+    } catch (hata) {
+      kayit = null;
+    }
+    if (!kayit || kayit.pilot !== true) { return ''; }
+    return String(kayit.osgbId || '');
+  }
+
+  function pilotEslemeOku() {
+    var ham = oku(PILOT_ESLEME_ANAHTAR);
+    var esleme = {};
+    if (!ham || typeof ham !== 'object' || Array.isArray(ham)) { return esleme; }
+    Object.keys(ham).forEach(function (anahtar) {
+      var deger = ham[anahtar];
+      if (typeof deger === 'string' && PILOT_UUID_DESENI.test(deger)) {
+        esleme[anahtar] = deger;
+      }
+    });
+    return esleme;
+  }
+
+  function pilotEslemeKaydet(yerelId, uuid) {
+    var anahtar = String(yerelId || '').trim();
+    var kimlik = String(uuid || '');
+    if (!anahtar || !PILOT_UUID_DESENI.test(kimlik)) { return; }
+    var esleme = pilotEslemeOku();
+    esleme[anahtar] = kimlik;
+    yaz(PILOT_ESLEME_ANAHTAR, esleme);
+  }
+
+  /* Yerel işyeri kaydından `isg_isyeri` satırı. Tabloda OLMAYAN yerel
+     alanlar (çalışan sayısı, adres, görevlendirme...) bu satıra GİRMEZ.
+     Ad 2–200 karakter (02 CHECK), tehlike sınıfı eşlemesi ve OSGB uuid'si
+     zorunludur; eksikse satır üretilmez (istek atılmaz). */
+  function pilotIsyeriSatiri(kayit) {
+    var kaynak = (kayit && typeof kayit === 'object') ? kayit : {};
+    var ad = String(kaynak.ad || '').trim();
+    var tehlike = PILOT_TEHLIKE_ESLEME[String(kaynak.tehlikeSinifi || '').trim()] || '';
+    var osgb = pilotOsgbKimligi();
+    if (ad.length < 2 || ad.length > 200) { return null; }
+    if (!tehlike) { return null; }
+    if (!PILOT_UUID_DESENI.test(osgb)) { return null; }
+    return { osgb_id: osgb, ad: ad, tehlike_sinifi: tehlike };
+  }
+
+  /* Pilot oturum açıldıktan sonraki ilk tablo okuması: `isg_osgb` ve
+     `isg_isyeri`. RLS zaten yalnız aktif kullanıcının kapsamını gösterir;
+     sorgu ayrıca `aktif=eq.true` süzer. Dönüş: Promise<{ osgb, isyeri }>. */
+  function pilotKapsamOku() {
+    if (!pilotModu()) {
+      return Promise.reject(pilotGecersizHata('Pilot mod kapalı.', 'pilot_yok'));
+    }
+    return Promise.all([
+      pilotListele('isg_osgb', PILOT_OSGB_SORGUSU),
+      pilotListele('isg_isyeri', PILOT_ISYERI_SORGUSU)
+    ]).then(function (sonuc) {
+      var kapsam = {
+        osgb: Array.isArray(sonuc[0]) ? sonuc[0] : [],
+        isyeri: Array.isArray(sonuc[1]) ? sonuc[1] : []
+      };
+      pilotSonKapsam = kapsam;
+      return kapsam;
+    });
+  }
+
+  /* Defterde yoksa uuid sunucudan `osgb_id` + `ad` ile yeniden çözülür. */
+  function pilotIsyeriUuidBul(yerelId, satir) {
+    var anahtar = String(yerelId || '').trim();
+    if (anahtar) {
+      var esleme = pilotEslemeOku();
+      if (esleme[anahtar]) { return Promise.resolve(esleme[anahtar]); }
+    }
+    var sorgu = '?select=id&osgb_id=eq.' + encodeURIComponent(satir.osgb_id) +
+      '&ad=eq.' + encodeURIComponent(satir.ad) + '&limit=1';
+    return pilotListele('isg_isyeri', sorgu).then(function (satirlar) {
+      var kimlik = (satirlar && satirlar[0] && typeof satirlar[0].id === 'string')
+        ? satirlar[0].id : '';
+      if (!PILOT_UUID_DESENI.test(kimlik)) { return ''; }
+      pilotEslemeKaydet(anahtar, kimlik);
+      return kimlik;
+    });
+  }
+
+  /* İşyeri kaydını pilot tabloya yazar ve denetim izi bırakır.
+       · `tur='ekle'`    → POST /rest/v1/isg_isyeri
+                           (+ isg_denetim_iz `modul='isyeri'`, `tur='ekle'`)
+       · `tur='duzenle'` → PATCH /rest/v1/isg_isyeri?id=eq.<uuid>
+                           (+ isg_denetim_iz `tur='duzenle'`); uuid defterden
+                           ya da sunucudan çözülür, bulunamazsa ekleme yapılır.
+     Denetim kaydında `zaman` GÖNDERİLMEZ (sunucu `default now()`).
+     Dönüş: Promise<{ tur, uuid, isyeri, denetim }>. Yerel kayıt çağıranda
+     kalır; bu yol yalnız pilot oturum açıkken çağrılır. */
+  function pilotIsyeriKaydet(yerelKayit, tur) {
+    if (!pilotModu()) {
+      return Promise.reject(pilotGecersizHata('Pilot mod kapalı.', 'pilot_yok'));
+    }
+    if (!pilotToken()) { return Promise.reject(pilotOturumHatasi()); }
+    var satir = pilotIsyeriSatiri(yerelKayit);
+    if (!satir) {
+      return Promise.reject(pilotGecersizHata(
+        'İşyeri pilot tabloya uygun değil (ad, tehlike sınıfı ya da OSGB kimliği eksik).'));
+    }
+    var yerelId = String((yerelKayit && yerelKayit.id) || '').trim();
+    var istekTuru = (tur === 'duzenle') ? 'duzenle' : 'ekle';
+    var hazirlik = (istekTuru === 'duzenle')
+      ? pilotIsyeriUuidBul(yerelId, satir)
+      : Promise.resolve('');
+
+    return hazirlik.then(function (uuid) {
+      var guncelleme = (istekTuru === 'duzenle' && !!uuid);
+      var yazim = guncelleme
+        ? pilotGuncelle('isg_isyeri',
+            { ad: satir.ad, tehlike_sinifi: satir.tehlike_sinifi },
+            '?id=eq.' + encodeURIComponent(uuid))
+        : pilotEkle('isg_isyeri', satir);
+      return yazim.then(function (satirlar) {
+        var donen = (Array.isArray(satirlar) && satirlar[0]) ? satirlar[0] : null;
+        var sunucuId = (donen && PILOT_UUID_DESENI.test(String(donen.id || '')))
+          ? String(donen.id) : (guncelleme ? uuid : '');
+        pilotEslemeKaydet(yerelId, sunucuId);
+        var izGirdi = {
+          islem: guncelleme ? 'isyeri.duzenle' : 'isyeri.ekle',
+          ozet: guncelleme ? 'İşyeri güncellendi' : 'İşyeri eklendi',
+          modul: 'isyeri',
+          tur: guncelleme ? 'duzenle' : 'ekle'
+        };
+        if (sunucuId) { izGirdi.isyeri_id = sunucuId; }
+        return pilotDenetimIzYaz(izGirdi).then(function (denetim) {
+          return {
+            tur: guncelleme ? 'duzenle' : 'ekle',
+            uuid: sunucuId,
+            isyeri: donen || satir,
+            denetim: denetim
+          };
+        });
+      });
+    });
+  }
+
   /* ---------- HTTP ---------- */
 
   /* Tek bir HTTP turu. SÖZLEŞME (P0-2):
@@ -622,6 +1249,15 @@
      çağıranın işidir ve yanlış tarafa yazma yapılmaz. */
   function istek(yol, secenekler) {
     var secenek = secenekler || {};
+    /* Y-1 (FAZ-2): pilot modda yetki DAİMA kullanıcının access_token'ıdır.
+       Token yoksa istek HİÇ oluşturulmaz (fail-closed; anon fallback YOK) ve
+       adres elle girilmiş olsa bile yalnız pilot projeye gidilir. */
+    var pilot = pilotYapilandirma();
+    var pilotErisim = null;
+    if (pilot) {
+      pilotErisim = pilotToken();
+      if (!pilotErisim) { return Promise.reject(pilotOturumHatasi()); }
+    }
     if (typeof global.fetch !== 'function') {
       var destek = new Error('Tarayıcı bulut bağlantısını desteklemiyor.');
       destek.tur = 'destek_yok';
@@ -629,8 +1265,8 @@
     }
 
     var basliklar = {
-      apikey: durum.ayar.anahtar,
-      Authorization: 'Bearer ' + durum.ayar.anahtar,
+      apikey: pilot ? pilot.anahtar : durum.ayar.anahtar,
+      Authorization: 'Bearer ' + (pilot ? pilotErisim : durum.ayar.anahtar),
       Accept: 'application/json'
     };
     var istekSecenek = {
@@ -655,7 +1291,8 @@
       if (kontrol) { kontrol.abort(); }
     }, ZAMAN_ASIMI);
 
-    return global.fetch(durum.ayar.url + '/rest/v1/' + TABLO + (yol || ''), istekSecenek).then(function (yanit) {
+    return global.fetch((pilot ? pilot.url : durum.ayar.url) +
+      '/rest/v1/' + TABLO + (yol || ''), istekSecenek).then(function (yanit) {
       global.clearTimeout(zamanlayici);
       return yanit.text().then(function (metin) {
         var ham = typeof metin === 'string' ? metin : '';
@@ -1022,14 +1659,45 @@
      yeni bir üst düzey alan kendiliğinden paylaşılan kayda sızmaz.
      Kullanıcı kayıtlarındaki düz metin `sifre` alanı, site sahibi
      `bulut-kimlik.js` içinde `sifreAktarimi: true` demedikçe GÖNDERİLMEZ.
-     Sağlık verisi ayrı kasada tutulur ve gövdeye hiçbir koşulda girmez. */
+     Sağlık verisi ayrı kasada tutulur ve gövdeye hiçbir koşulda girmez.
+     `denetim` (işlem izi) K-2 gereği YEREL-ONLY'dir: listede yoktur ve gövdeye
+     hiçbir yoldan eklenmez (PAKET-BC-01 §9.2 K-2). */
   var GOVDE_ALANLARI = [
     'surum', 'olusturma', 'ayarlar',
     'kurumlar', 'isyerleri', 'kullanicilar', 'personel',
     'egitimler', 'riskler', 'olaylar', 'dosyalar', 'belgeler',
     'planlar', 'tespitler', 'riskEkipleri', 'acilPlanlar', 'mevzuat',
-    'talepler', 'denetim', 'senkron'
+    'talepler', 'senkron'
   ];
+
+  /* Yerel-only alanların senkron defter kodları (`denetim|<id>`) da yereldir:
+     gövdeye taşınırsa iz kayıtlarının KİMLİKLERİ buluta sızar. Defter kodları
+     gövdeden ayıklanır; yerel defter DEĞİŞTİRİLMEZ (kopya üretilir). */
+  var YEREL_ONLY_ALANLARI = ['denetim'];
+
+  function yerelOnlyKodu(kod) {
+    var metin = String(kod || '');
+    for (var i = 0; i < YEREL_ONLY_ALANLARI.length; i += 1) {
+      if (metin.indexOf(YEREL_ONLY_ALANLARI[i] + '|') === 0) { return true; }
+    }
+    return false;
+  }
+
+  function senkronGovdesi(senkron) {
+    var kaynak = senkron && typeof senkron === 'object' ? senkron : {};
+    var temiz = {
+      kayit: {},
+      silinen: {},
+      ayarlar: String(kaynak.ayarlar || '')
+    };
+    ['kayit', 'silinen'].forEach(function (tur) {
+      var defter = kaynak[tur] && typeof kaynak[tur] === 'object' ? kaynak[tur] : {};
+      Object.keys(defter).forEach(function (kod) {
+        if (!yerelOnlyKodu(kod)) { temiz[tur][kod] = defter[kod]; }
+      });
+    });
+    return temiz;
+  }
 
   function sifreAktarilirMi() {
     try {
@@ -1039,16 +1707,20 @@
     return kimlik.sifreAktarimi === true;
   }
 
-  /* `denetim` verilirse giden gövdedeki iz bu dizi olur (MC-3 Faz 0-B: yerel iz
-     ile son doğrulanmış bulut izinin birleşimi). Verilmezse yerel iz kullanılır;
-     böylece onay imzası (veriImzasi) ve ilk yükleme (POST) gövdesi değişmez. */
-  function gonderiGovdesi(denetim) {
+  /* Gövde YALNIZ `GOVDE_ALANLARI` listesinden üretilir; parametre almaz.
+     `denetim` listede yoktur ve savunma olarak ayrıca silinir: yerel işlem izi
+     hiçbir koşulda buluta gönderilmez (K-2). Bu yüzden onay imzası
+     (`veriImzasi`) ve ilk yükleme (POST) gövdesi de iz taşımaz. */
+  function gonderiGovdesi() {
     var veri = ISG.depo.al() || {};
     var kopya = {};
     GOVDE_ALANLARI.forEach(function (alan) {
       if (veri[alan] !== undefined) { kopya[alan] = veri[alan]; }
     });
-    if (Array.isArray(denetim)) { kopya.denetim = denetim; }
+    delete kopya.denetim;
+    if (kopya.senkron && typeof kopya.senkron === 'object') {
+      kopya.senkron = senkronGovdesi(kopya.senkron);
+    }
     /* Sağlık verisi paylaşılan gövdeye girmez (kasada tutulur). */
     kopya.saglikTakip = [];
     if (Array.isArray(kopya.kullanicilar) && !sifreAktarilirMi()) {
@@ -1064,27 +1736,19 @@
     return kopya;
   }
 
-  /* ---------- Faz 0-B: yazma öncesi güncel satır (MC-3) ----------
-     Giden gövde yerel depodan üretilir. Yerel `denetim` izi yerel-only olduğu
-     için gövde yalnız yerel izi taşırsa, BAŞKA cihazların buluta yazdığı iz
-     kayıtları koşullu PATCH ile ezilir. Bu yüzden yazmadan hemen önce güncel
-     satır okunur, doğrulanır ve yalnız GİDEN GÖVDEDE yerel izle birleştirilir.
+  /* ---------- Yazma öncesi güncel satır (Faz 0-B / K-2) ----------
+     Giden gövde yerel depodan üretilir. Yazmadan hemen önce güncel satır
+     okunur ve DOĞRULANIR; amaç yalnız fail-closed denetim ve CAS tabanıdır:
 
-     Sınırlar (kullanıcı onaylı tasarım):
-     - Uzak iz kayıtları yerel depoya YAZILMAZ (K-2: denetim = yerel-only).
+     - Bulut satırındaki `denetim` alanı OKUNMAZ, giden gövdeye ALINMAZ ve yerel
+       depoya YAZILMAZ (K-2: denetim = yerel-only). Uzak iz birleştirmesi
+       kaldırıldı; gövde yalnız `GOVDE_ALANLARI` listesini taşır.
      - Çakışma denetimi DEĞİŞMEZ: yetkili makam CAS'tır
        (`guncelleme=eq.<görülen>`). GET ile PATCH arasında satır değişirse
        sunucu 0 satır döner; istemci çekip birleştirir ve gövdeyi YENİDEN kurar.
        Böylece eski/doğrulanmamış gövde ikinci kez gönderilmez.
-     - GET başarısız, oda uyuşmuyor, şema ya da zaman damgası geçersizse
+     - GET başarısız, oda uyuşmuyor, gövde ya da zaman damgası geçersizse
        hiçbir yazma yapılmaz (fail-closed), yerel veri korunur. */
-
-  /* Gövdedeki izin üst sınırı: yerel sözleşme cihaz başına 400 kayıttır; gövde
-     birkaç cihazın izini taşıyabilsin diye 4 katı tutulur. Sınır AŞILIRSA
-     kayıtlar sessizce kırpılmaz: çağıran açık bir kapasite hatası üretir ve
-     hiçbir veri yazılmaz (bkz. kosulluYaz → `denetim_siniri`). */
-  var DENETIM_YEREL_SINIRI = 400;
-  var DENETIM_GOVDE_SINIRI = DENETIM_YEREL_SINIRI * 4;
   /* `guncelleme` sözleşmesi ISO 8601'dir. Kesirli saniye 1–9 hane olabilir
      (PostgreSQL mikrosaniye = 6 hane, JS `toISOString()` = 3 hane) ve bölge
      `Z` ya da `±ss:dd` yazılır. Eski dar kalıp (yalnız 3 hane) sunucunun
@@ -1139,93 +1803,10 @@
     if (!satir.veri || typeof satir.veri !== 'object' || Array.isArray(satir.veri)) { return null; }
     var uzak = String(satir.guncelleme || '');
     if (!ISO_ZAMAN_KALIBI.test(uzak)) { return null; }
-    var denetim = satir.veri.denetim;
-    /* Eksik/boş iz kabul edilir (eski satırlar); YANLIŞ TİP kabul edilmez. */
-    if (denetim !== undefined && denetim !== null && !Array.isArray(denetim)) { return null; }
-    return { guncelleme: uzak, denetim: Array.isArray(denetim) ? denetim : [] };
-  }
-
-  /* Kanonik metin: anahtar sırasından BAĞIMSIZ içerik imzası. Dizi sırası
-     KORUNUR (iz sırası anlamlıdır). Çözümlenemeyen değer (fonksiyon, sembol,
-     BigInt, döngüsel yapı) SESSİZCE atlanmaz: hata fırlatılır ve çağıran hiçbir
-     veri yazmaz — böylece iki farklı kayıt aynı imzaya çökertilmez. */
-  function kanonikMetin(deger, gorulen) {
-    /* `undefined` ve null gövdeye aynı şekilde (null) gider: imza da aynı. */
-    if (deger === null || deger === undefined) { return 'null'; }
-    var tur = typeof deger;
-    if (tur === 'string') { return JSON.stringify(deger); }
-    if (tur === 'number') {
-      /* JSON'da NaN/Infinity de null olur: imza gövdeye sadık kalır. */
-      return isFinite(deger) ? String(deger) : 'null';
-    }
-    if (tur === 'boolean') { return deger ? 'true' : 'false'; }
-    if (tur !== 'object') {
-      throw yerelHata('Denetim izi çözümlenemedi (desteklenmeyen değer); hiçbir veri yazılmadı.');
-    }
-    var zincir = gorulen || [];
-    if (zincir.indexOf(deger) !== -1) {
-      throw yerelHata('Denetim izi çözümlenemedi (döngüsel yapı); hiçbir veri yazılmadı.');
-    }
-    zincir.push(deger);
-    try {
-      var parcalar = [];
-      var i;
-      if (Array.isArray(deger)) {
-        for (i = 0; i < deger.length; i += 1) {
-          parcalar.push(kanonikMetin(deger[i], zincir));
-        }
-        return '[' + parcalar.join(',') + ']';
-      }
-      var anahtarlar = Object.keys(deger).sort();
-      for (i = 0; i < anahtarlar.length; i += 1) {
-        var alt = deger[anahtarlar[i]];
-        /* JSON.stringify da `undefined` alanları atlar: iki taraf aynı imzayı
-           üretsin diye burada da atlanır. */
-        if (alt === undefined) { continue; }
-        parcalar.push(JSON.stringify(anahtarlar[i]) + ':' + kanonikMetin(alt, zincir));
-      }
-      return '{' + parcalar.join(',') + '}';
-    } finally {
-      zincir.pop();
-    }
-  }
-
-  /* Yerel + uzak iz birleşimi.
-     - Aynı `id` iki tarafta varsa YEREL kayıt kazanır (bu cihazın izi ezilmez).
-     - Kimliksiz kayıtlar KANONİK içerik imzasıyla tekilleştirilir: anahtar
-       sırası farklı ama içeriği aynı iki kayıt gövdeye iki kez girmez. Eski
-       `JSON.stringify` imzası anahtar sırasına duyarlıydı; aynı kayıt her turda
-       "yeni" görünüp gövdeyi şişiriyordu.
-     - Sıra deterministiktir: en yeni `tarih` başta; eşitlikte `id`, sonra
-       kanonik imza — iki cihaz aynı birleşim için aynı sırayı üretir.
-     - Gövde sınırı aşılırsa `tasma: true` döner; kayıtlar SESSİZCE KIRPILMAZ. */
-  function denetimBirlestir(yerelListe, uzakListe) {
-    var birlesik = [];
-    var gorulen = {};
-    function ekle(kayit) {
-      var imza = kanonikMetin(kayit);
-      var nesne = !!kayit && typeof kayit === 'object' && !Array.isArray(kayit);
-      var anahtar = (nesne && kayit.id) ? 'i:' + String(kayit.id) : 'j:' + imza;
-      if (gorulen[anahtar]) { return; }
-      gorulen[anahtar] = true;
-      birlesik.push({ kayit: kayit, imza: imza });
-    }
-    (Array.isArray(yerelListe) ? yerelListe : []).forEach(ekle);
-    (Array.isArray(uzakListe) ? uzakListe : []).forEach(ekle);
-    birlesik.sort(function (a, b) {
-      var ka = a.kayit;
-      var kb = b.kayit;
-      var ta = (ka && typeof ka === 'object' && ka.tarih) ? String(ka.tarih) : '';
-      var tb = (kb && typeof kb === 'object' && kb.tarih) ? String(kb.tarih) : '';
-      if (ta !== tb) { return ta < tb ? 1 : -1; }
-      var ia = (ka && typeof ka === 'object' && ka.id) ? String(ka.id) : '';
-      var ib = (kb && typeof kb === 'object' && kb.id) ? String(kb.id) : '';
-      if (ia !== ib) { return ia < ib ? -1 : 1; }
-      if (a.imza === b.imza) { return 0; }
-      return a.imza < b.imza ? -1 : 1;
-    });
-    var liste = birlesik.map(function (oge) { return oge.kayit; });
-    return { liste: liste, tasma: liste.length > DENETIM_GOVDE_SINIRI };
+    /* `veri.denetim` BİLİNÇLİ olarak denetlenmez: yerel-only alandır, yazma
+       yolunda okunmaz ve kullanılmaz (K-2). Biçimi ne olursa olsun yazmayı
+       engellemez; giden gövdeye de alınmaz. */
+    return { guncelleme: uzak };
   }
 
   /* Yazmadan hemen önce güncel satırı getirir ve doğrular.
@@ -1472,7 +2053,7 @@
        beklenmedik bir hatayla düşerse (bozuk/döngüsel veri) `istekSuruyor`
        açık kalmaz; aksi hâlde kilit sonsuza dek true kalır ve eşitleme
        kilitlenir (`boslugaBekle` hiç boşalmaz). Gövde yazma öncesi okumadan
-       sonra yalnız `denetim` alanı için güncellenir. */
+       sonra DEĞİŞTİRİLMEZ: denetim izi gövdede yer almaz (K-2). */
     var govdeTaslak = null;
     try {
       govdeTaslak = gonderiGovdesi();
@@ -1484,10 +2065,10 @@
     istekSuruyor = true;
     asama('senkron');
 
-    /* MC-3 Faz 0-B — YAZMA ÖNCESİ GÜNCEL SATIR. Gövde yerel depodan üretildiği
-       için başka cihazların bulut izi ezilebilirdi: satır yazmadan hemen önce
-       okunur/doğrulanır ve uzak iz YALNIZ giden gövdede yerel izle birleştirilir.
-       Kapılardan biri geçilmezse eski/doğrulanmamış gövde gönderilmez. */
+    /* MC-3 Faz 0-B — YAZMA ÖNCESİ GÜNCEL SATIR. Satır yazmadan hemen önce
+       okunur/doğrulanır (fail-closed kapı) ve CAS tabanı alınır. Satırdaki
+       denetim izi OKUNMAZ ve gövdeye alınmaz (K-2). Kapılardan biri geçilmezse
+       eski/doğrulanmamış gövde gönderilmez. */
     var onYazma = null;
     try {
       onYazma = yazmaOncesiSatir(bilinenSatir);
@@ -1516,9 +2097,10 @@
     });
   }
 
-  /* Koşullu yazma (CAS): gövde, doğrulanmış uzak iz ile yerel izin birleşimini
-     taşır. `istekSuruyor` kilidi burada AÇIK kalır; her hata yolu kilidi bırakır
-     (aksi hâlde eşitleme kilitlenir ve `boslugaBekle` hiç boşalmaz). */
+    /* Koşullu yazma (CAS): gövde YALNIZ paylaşılan alanları taşır; denetim izi
+       yerel-only olduğu için gövdeye girmez (K-2). `istekSuruyor` kilidi burada
+       AÇIK kalır; her hata yolu kilidi bırakır (aksi hâlde eşitleme kilitlenir
+       ve `boslugaBekle` hiç boşalmaz). */
   function kosulluYaz(dogrulanan, elle, cakismaDenemesi, govdeTaslak) {
     var gonderilenSurum = durum.degisiklikNo;
     /* Yeni damga, doğrulanan damgadan KESİNLİKLE sonradır (aynı milisaniyeye
@@ -1526,39 +2108,17 @@
        değişmedi" kısır turuna girer). */
     var zaman = yeniZamanDamgasi(dogrulanan && dogrulanan.guncelleme);
     var govde = (govdeTaslak && typeof govdeTaslak === 'object') ? govdeTaslak : null;
-    var birlesim = null;
     try {
       if (!govde) { govde = gonderiGovdesi(); }
-      var yerelVeri = (ISG.depo && typeof ISG.depo.al === 'function') ? ISG.depo.al() : null;
-      /* Yerel iz + son doğrulanmış bulut izi: başka cihazların iz kayıtları
-         silinmez. Uzak kayıtlar yerel depoya YAZILMAZ (yalnız gövdeye girer). */
-      birlesim = denetimBirlestir(yerelVeri && yerelVeri.denetim,
-        dogrulanan.denetim);
     } catch (hata) {
       istekSuruyor = false;
       hataDurumu(hata, !elle);
       return Promise.resolve(false);
     }
-    if (!birlesim || !Array.isArray(birlesim.liste)) {
-      /* Birleşim üretilemedi (beklenmeyen durum): sessizce boş/eksik iz
-         yazmak yerine hiç yazılmaz. */
-      istekSuruyor = false;
-      hataDurumu(yerelHata('Denetim izi birleştirilemedi; hiçbir veri yazılmadı.'), !elle);
-      return Promise.resolve(false);
-    }
-    if (birlesim.tasma) {
-      /* SESSİZ KIRPMA YOK. Eski davranış gövdeyi `slice(0, DENETIM_GOVDE_SINIRI)`
-         ile kırpıyordu: en eski iz kayıtları kullanıcıya hiçbir uyarı olmadan
-         kayboluyordu. Artık açık kapasite hatası verilir: istek GÖNDERİLMEZ,
-         yerel veri ve doğrulanmış damga korunur. */
-      istekSuruyor = false;
-      cekimAyarla('denetim_siniri',
-        'Ortak denetim izi gövde sınırını (' + DENETIM_GOVDE_SINIRI + ' kayıt) aşıyor; ' +
-        'kayıtlar sessizce kırpılmadı, hiçbir veri yazılmadı.');
-      asama('hazir');
-      return Promise.resolve(false);
-    }
-    govde.denetim = birlesim.liste;
+    /* K-2: giden gövdede denetim izi YOKTUR. Uzak satırın `denetim` alanı
+       okunmaz, gövdeye eklenmez ve yerel depoya yazılmaz; savunma olarak alan
+       yine de silinir. */
+    delete govde.denetim;
     /* CAS referansı: yerel gövdenin DAYANDIĞI sürüm (`durum.sonUzakZaman`).
        DİKKAT — taze okunan `dogrulanan.guncelleme` referans olarak KULLANILAMAZ:
        yerel gövde yalnız yerel değişiklikleri taşır, başka cihazın `isyerleri`
@@ -2042,6 +2602,9 @@
 
   /* Ayarları doğrular ve kaydeder. Eksik alan varsa bağlantı kapatılır (null). */
   function ayarYaz(girdi, secenekler) {
+    /* FAZ-3.5 / B-4: pilot modda eski ayar yazılmaz (fail-closed). Doğrudan
+       çağrı da kapalıdır; `baglan()` ayrıca gerekçeli ret döner. */
+    if (pilotModu()) { return null; }
     var secenek = secenekler || {};
     var temiz = {
       url: temizUrl(girdi && girdi.url),
@@ -2091,6 +2654,9 @@
      false: buluttaki veri öncelikli olarak birleştirilir. Her iki yönde de
      yalnızca öteki tarafta olmayan kayıtlar eklenir, hiçbir kayıt silinmez. */
   function baglan(girdi, yukari) {
+    /* FAZ-3.5 / B-4: pilot modda eski ayar formu KAPALI. Hiçbir şey yazılmaz,
+       zamanlayıcı/istek başlatılmaz; sabit metinli ret döner. */
+    if (pilotModu()) { return Promise.resolve(pilotAyarKapali()); }
     /* U-15: salt okunur rol "bu cihazdaki veriyi yukarı gönder" seçemez.
        Yerel kayıtlar damgalanmaz (bulut birleşiminde öne geçmez); yalnız
        okuma yapılır. */
@@ -2248,7 +2814,7 @@
        veri_var | bos | bos_dogrulanamadi | onay_bekliyor | onay_verilmedi |
        yetki_yok | bozuk_yanit | bozuk_kayit | yazma_basarili |
        yazma_belirsiz | yazma_yok | http_hatasi | ag_hatasi | zaman_asimi |
-       destek_yok | denetim_siniri */
+       destek_yok */
     cekimDurumu: function () {
       return { cekim: durum.cekim || '', mesaj: durum.cekimMesaj || '' };
     },
@@ -2280,6 +2846,35 @@
     kimlikVarMi: function () { return !!kimlikOku(); },
     kimlikKapaliMi: kimlikKapaliMi,
     sqlMetni: function () { return SUNUCU_NOTU; },
+    /* FAZ-2 / Y-1: pilot tablo köprüsü (7 pilot tablo). Bütün çağrılar
+       `Authorization: Bearer <access_token>` ile gider; token yoksa istek
+       HİÇ atılmaz (fail-closed). Eski `isg_veri` JSONB API'si DEĞİŞMEDİ. */
+    pilot: {
+      modu: pilotModu,
+      oturumVar: function () { return !!pilotToken(); },
+      tablolar: PILOT_TABLOLARI.slice(),
+      istek: pilotIstek,
+      listele: pilotListele,
+      ekle: pilotEkle,
+      guncelle: pilotGuncelle,
+      osgbListele: function (sorgu) { return pilotListele('isg_osgb', sorgu); },
+      osgbEkle: function (kayit) { return pilotEkle('isg_osgb', kayit); },
+      isyeriListele: function (sorgu) { return pilotListele('isg_isyeri', sorgu); },
+      isyeriEkle: function (kayit) { return pilotEkle('isg_isyeri', kayit); },
+      /* FAZ-3.2: pilot oturum açıldıktan sonraki ilk tablo okuması ve işyeri
+         yazma akışı (`isg_isyeri` + `isg_denetim_iz`). */
+      kapsamOku: pilotKapsamOku,
+      sonKapsam: function () {
+        return (pilotModu() && pilotToken()) ? pilotSonKapsam : null;
+      },
+      isyeriKaydet: pilotIsyeriKaydet,
+      /* Kullanıcıya giden hata metni TEK KAPIDAN (H.8-C): sunucu gövdesi
+         taşınmaz. Arayüz katmanı bulut hatasını buradan metne çevirir. */
+      hataMetni: guvenliHataMesaji,
+      denetimIzListele: function (sorgu) { return pilotListele('isg_denetim_iz', sorgu); },
+      denetimIzKaydi: pilotDenetimIzKaydi,
+      denetimIzYaz: pilotDenetimIzYaz
+    },
     tablo: TABLO
   };
 })(window);

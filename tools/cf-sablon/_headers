@@ -1,0 +1,44 @@
+# İSG Takip Merkezi — İZOLE CLOUDFLARE PİLOT _headers ŞABLONU
+# (P0-B.6 · TASLAK · YAYINLANMADI)
+#
+# Bu dosya `--profil cloudflare` çıktısında çıktı klasöründeki `_headers`
+# dosyasının yerine geçer. Kaynak depodaki `_headers` (GitHub Pages profili)
+# ayrıdır ve değişmez. Pilot domain: isgtakipmerkezi.com.tr (Cloudflare Pages
+# özel alan adı). Cloudflare Access kuralları bu dosyada DEĞİL, Cloudflare
+# panelinde tanımlanır (manuel adım).
+#
+# Kural söz dizimi: https://developers.cloudflare.com/pages/configuration/headers/
+#
+# FAZ-3.5 / B-6: `connect-src` YALNIZ pilot proje origin'ine daraltıldı
+# (`https://*.supabase.co wss://*.supabase.co` jokeri kaldırıldı). Böylece
+# tarayıcı, elle girilmiş ya da depoda kalmış BAŞKA bir Supabase adresine
+# istek/token taşınmasına izin vermez; politika tarayıcıda zorlanır. WebSocket
+# için `wss://` ayrıca yazılır (CSP `connect-src` şemayı açık bekler).
+# Kaynak depodaki kök `_headers` (GitHub Pages profili) DEĞİŞMEDİ.
+
+# --- Tüm yanıtlar: güvenlik başlıkları -------------------------------------
+/*
+  X-Content-Type-Options: nosniff
+  X-Frame-Options: DENY
+  Referrer-Policy: no-referrer
+  Permissions-Policy: accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()
+  X-Robots-Tag: noindex, nofollow, noarchive
+  Strict-Transport-Security: max-age=300; includeSubDomains
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://ihvlgjdibgurtfmcxhbu.supabase.co wss://ihvlgjdibgurtfmcxhbu.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
+
+# --- HTML giriş noktaları: her zaman taze ----------------------------------
+/
+  Cache-Control: no-cache
+
+/index.html
+  Cache-Control: no-cache
+
+/404.html
+  Cache-Control: no-cache
+
+/manifest.webmanifest
+  Cache-Control: no-cache
+
+# --- Sürümlü varlıklar: ?v= damgası değişince adres değişir ---------------
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable

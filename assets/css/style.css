@@ -1406,6 +1406,10 @@ body.oturum-yok .kabuk { display: none; }
 
 .giris-sekmeler { margin-top: 2px; }
 .giris-sekmeler .sekme { flex: 1; }
+/* FAZ-2: `hidden` özniteliği her durumda gizler (`.sekme-satir` display:flex
+   kuralını ezer). Sıfırlama bağlantısından dönen kullanıcıya yalnız "yeni
+   şifre" formu gösterilirken giriş yöntemi sekmeleri gizlenir. */
+.giris-sekmeler[hidden] { display: none; }
 
 .giris-form { display: grid; gap: 13px; }
 .giris-form[hidden] { display: none; }
@@ -1649,5 +1653,14 @@ body.oturum-yok .kabuk { display: none; }
   .saglik-giris > .kart-ic { padding: 14px 16px 18px; }
   .saglik-grup { padding: 10px 10px 0; }
 }
+
+/* ---------- P0-B.4b — inline style yerine yardımcı sınıflar ----------
+   `_headers` içindeki `style-src 'self'` hedefine hazırlık: HTML'de kalan
+   `style="..."` kullanımları anlamlı sınıflara taşındı, değerler birebir
+   korundu (margin-bottom:12px, margin-top:8px). `grid-column:1/-1` için
+   mevcut `.form-izgara .genis` kuralı kullanılır (index.html:1148). */
+.bosluk-alt-12 { margin-bottom: 12px; }
+.bosluk-ust-8 { margin-top: 8px; }
+
 
 

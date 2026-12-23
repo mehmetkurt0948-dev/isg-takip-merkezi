@@ -1,6 +1,15 @@
 # İSG Takip Merkezi — Cloudflare Pages yanıt başlıkları (R21)
 # Bu dosya yalnızca Cloudflare Pages tarafından okunur; GitHub Pages yok sayar.
 # Kural söz dizimi: https://developers.cloudflare.com/pages/configuration/headers/
+#
+# P0-B.4 (YE-108 / YE-109):
+#   · script-src 'self': XLSX artık yerel kopyadan yüklenir
+#     (assets/js/vendor/xlsx.full.min.js); CDN izni kaldırıldı.
+#   · HSTS kademeli başlar (max-age=300). Pilot canlı testten sonra
+#     max-age artırılır; `preload` bilinçli olarak EKLENMEDİ.
+#   · style-src 'self' 'unsafe-inline' ŞİMDİLİK korunur: sayfa ve JS
+#     şablonlarında satır içi style kullanımları ayrı bir temizlik adımıdır.
+#   · connect-src Supabase kuralı ve bulut-kimlik.js canlı adresi DEĞİŞMEDİ.
 
 # --- Tüm yanıtlar: güvenlik başlıkları -------------------------------------
 /*
@@ -9,7 +18,8 @@
   Referrer-Policy: no-referrer
   Permissions-Policy: accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()
   X-Robots-Tag: noindex, nofollow, noarchive
-  Content-Security-Policy: default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://*.supabase.co wss://*.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
+  Strict-Transport-Security: max-age=300; includeSubDomains
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://*.supabase.co wss://*.supabase.co; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; upgrade-insecure-requests
 
 # --- HTML giriş noktaları: her zaman taze ----------------------------------
 /

@@ -222,6 +222,20 @@
     '</section>';
   }
 
+  /* Yetkisi olmayan sayfa için sabit bilgi ekranı. Metin veri içermez:
+     hangi sayfa istenmiş olursa olsun aynı güvenli görünüm döner. */
+  function erisimYokEkrani() {
+    return '<section class="kart">' +
+      '<div class="kart-baslik" style="flex-direction:column;align-items:flex-start">' +
+        '<h2>Erişim yok</h2>' +
+        '<p>Bu ekran hesabınızın rolüne ya da işyeri atamasına açık değildir.</p>' +
+      '</div>' +
+      '<div class="kart-ic"><p class="bolum-aciklama">' +
+        'Gerekliyse kurumunuzun yetkili yöneticisine başvurun.' +
+      '</p></div>' +
+    '</section>';
+  }
+
   function onayRozeti() {
     var kutu = el('rozetOnay');
     var menu = el('menuOnaylar');
@@ -310,13 +324,25 @@
     var hesap = veri();
     var gorunum = el('gorunum');
     var bilgi = aktifRol();
+    /* OP-SEC-04 (L3): her çizim tek yetki kapısından geçer. Adres çubuğuna
+       doğrudan yazılan ya da hash değişimiyle gelen sayfa izinli değilse
+       sayfa çizicisi HİÇ çağrılmaz (veri basılmaz). Giriş sonrası, hashchange
+       ve doğrudan ciz() çağrıları aynı kapıya girer. */
+    var izinli = !!(bilgi && sayfaIzinli(sayfa, bilgi.rol));
     /* Ataması olmayan hesap veri ekranı göremez: adres çubuğuna doğrudan
        #saglik / #personel / #rapor yazılsa da veri basılmaz, uyarı gösterilir. */
-    var engel = atamaEngeli() && !(bilgi && sayfaIzinli(sayfa, bilgi.rol));
+    var engel = atamaEngeli() && !izinli;
     if (gorunum) {
-      gorunum.innerHTML = engel ? atamasizEkrani(bilgi && bilgi.rol) : ISG.sayfalar[sayfa](hesap);
+      if (engel) {
+        gorunum.innerHTML = atamasizEkrani(bilgi && bilgi.rol);
+      } else if (!izinli) {
+        /* Rolü nedeniyle kapalı sayfa: sabit, veri içermeyen "Erişim yok". */
+        gorunum.innerHTML = erisimYokEkrani();
+      } else {
+        gorunum.innerHTML = ISG.sayfalar[sayfa](hesap);
+      }
     }
-    var baslik = engel ? 'İşyeri ataması gerekli' : SAYFA_BILGI[sayfa];
+    var baslik = engel ? 'İşyeri ataması gerekli' : (izinli ? SAYFA_BILGI[sayfa] : 'Erişim yok');
 
     var kirinti = el('kirintiSayfa');
     if (kirinti) { kirinti.textContent = baslik; }
@@ -1771,7 +1797,7 @@
   var PERSONEL_BASLIKLARI = ['Sicil No', 'Adı Soyadı', 'TC Kimlik No', 'Mesleği', 'Departman', 'Grup Kodu Açıklama', 'Şube', 'İşe Başlama', 'Kıdem Tarihi', 'Cep Telefonu', 'Cinsiyet', 'İşyeri', 'Durum', 'Eğitim geçerliliği'];
   var PERSONEL_GENISLIKLERI = [10, 26, 14, 20, 18, 22, 12, 13, 13, 16, 10, 26, 10, 15];
 
-  function personelExcel(sablon) {
+  function personelExcel(sablon, secenekler) {
     var hesap = veri();
     if (sablon) {
       /* Standart şablon bütün kurum ve iş yerlerinde aynı sütun yapısını verir. */
@@ -1779,10 +1805,24 @@
       B.bildir('Örnek Excel şablonu (XLSX) indirildi. Doldurup "Toplu personel yükle" ile aktarın.', 'basari');
       return;
     }
+    /* P0-B.3: dışa aktarma VARSAYILAN olarak maskelidir (T.C. kimlik no
+       "123******01" biçiminde yazılır). Açık (ham) değer yalnız çağıran
+       açıkça `{ hamTc: true, onaylandi: true }` verdiğinde ve oturumdaki
+       rol yönetici yetkisine sahipse yazılır. Arayüzde böyle bir düğme
+       bilinçli olarak YOKTUR: ham dışa aktarma ayrı, onaylı bir akıştır. */
+    var sec = secenekler || {};
+    var hamTc = false;
+    if (sec.hamTc === true && sec.onaylandi === true) {
+      try {
+        var o = ISG.yetki && typeof ISG.yetki.oturum === 'function' ? ISG.yetki.oturum() : null;
+        hamTc = !!(o && ISG.yetki.rolTanimi(o.rol).yonetir);
+      } catch (hata) { hamTc = false; }
+    }
     var liste = hesap.personel.filter(function (kisi) { return !UI.kapsam || kisi.isyeriId === UI.kapsam; });
     var satirlar = liste.map(function (kisi) {
       var durum = ISG.kisiDurumu(kisi, hesap.egitimler);
-      return [kisi.sicil, kisi.adSoyad, kisi.tc, kisi.meslek, kisi.departman, kisi.grupKodu, kisi.sube,
+      var tcDeger = hamTc ? String(kisi.tc || '') : ISG.piiMaskele('tc', kisi.tc);
+      return [kisi.sicil, kisi.adSoyad, tcDeger, kisi.meslek, kisi.departman, kisi.grupKodu, kisi.sube,
         kisi.iseBaslama, kisi.kidemTarihi || '', kisi.telefon, kisi.cinsiyet, ISG.isyeriAdi(hesap, kisi.isyeriId),
         kisi.durum === 'aktif' ? 'Aktif' : 'Pasif', durum.gecerlilik || ''];
     });
@@ -1795,7 +1835,9 @@
     }];
 
     ISG.excel.indir(tarihliAd('personel', 'xlsx'), sayfalar);
-    B.bildir('Personel listesi Excel (XLSX) olarak indirildi.', 'basari');
+    B.bildir(hamTc
+      ? 'Personel listesi Excel (XLSX) olarak indirildi (T.C. kimlik no açık).'
+      : 'Personel listesi Excel (XLSX) olarak indirildi (T.C. kimlik no maskeli).', 'basari');
   }
 
   function csvIsyerleri() {
@@ -2103,7 +2145,8 @@
     var kisi = satir.onizlemeKayit || satir.ham || {};
     var sinif = satir.durum === 'hata' ? ' hata' :
       (satir.durum === 'mukerrer' ? ' mukerrer' : (satir.durum === 'hazir' ? ' hazir' : ''));
-    var kunye = [kisi.sicil ? 'Sicil ' + kisi.sicil : '', kisi.tc ? 'TC ' + kisi.tc : '',
+    var kunye = [kisi.sicil ? 'Sicil ' + kisi.sicil : '',
+      kisi.tc ? 'TC ' + ISG.piiMaskele('tc', kisi.tc) : '',
       kisi.departman || '', kisi.meslek || ''].filter(Boolean).join(' · ');
     var nedenler = (satir.nedenler || []).concat(satir.uyarilar || []);
     return '<div class="toplu-satir' + sinif + '">' +
@@ -3509,6 +3552,51 @@
   /* Kullanıcı dialogunu açar. mod: '' yeni/düzenleme, 'sifre' yalnızca şifre değişimi. */
   var kullaniciSifreModu = false;
 
+  /* P0-B.1: niteliğe bağlı belge alanları. İlgisiz alan hem gizlenir (`hidden`:
+     sekme sırasına ve erişilebilirlik ağacına girmez) hem pasifleşir
+     (`disabled`: FormData'ya yazılmaz, böylece niteliği tutmayan belge kayda
+     gitmez). Kilitli (şifre modu) ise alanlar yalnız pasifleşir. */
+  function kullaniciBelgeAlanlari(nitelik, kilitli) {
+    var kod = typeof ISG.nitelikKodu === 'function' ? ISG.nitelikKodu(nitelik) : '';
+    var hekimMi = kod === 'isyeriHekimi';
+    var dspMi = kod === 'dsp';
+    var belgeVarMi = hekimMi || dspMi;
+    var form = el('kullaniciForm');
+    var grup = el('kullaniciBelgeAlanlari');
+    if (grup) { grup.hidden = !belgeVarMi; }
+    function ayarla(sarmalId, alanAdi, gorunur) {
+      var sarmal = el(sarmalId);
+      if (sarmal) { sarmal.hidden = !gorunur; }
+      var alan = form && form.elements ? form.elements[alanAdi] : null;
+      if (alan) { alan.disabled = !!kilitli || !gorunur; }
+    }
+    ayarla('kullaniciHekimBelgeAlani', 'hekimBelge', hekimMi);
+    ayarla('kullaniciDspBelgeAlani', 'dspBelge', dspMi);
+    ayarla('kullaniciBelgeBitisAlani', 'belgeBitis', belgeVarMi);
+    return kod;
+  }
+
+  /* Alana özgü hata: uyarı kutusu (role="alert") + `aria-invalid` + odak.
+     ARIA durumu yalnız gönderim anında yazılır; kullanıcı yazarken hata
+     duyurulmaz. Alan düzeltilince işaret `input` dinleyicisinde kaldırılır
+     (bkz. formlariBagla). */
+  function alanHata(form, alanAdi, mesaj) {
+    uyariGoster('kullaniciUyari', mesaj);
+    var alan = form && form.elements ? form.elements[alanAdi] : null;
+    if (!alan) { return; }
+    alan.setAttribute('aria-invalid', 'true');
+    if (typeof alan.focus === 'function') {
+      try { alan.focus(); } catch (hata) { /* yok say */ }
+    }
+  }
+
+  function alanUyariTemizle(form) {
+    if (!form || !form.querySelectorAll) { return; }
+    Array.prototype.forEach.call(form.querySelectorAll('[aria-invalid="true"]'), function (alan) {
+      alan.removeAttribute('aria-invalid');
+    });
+  }
+
   function kullaniciAc(kullaniciId, mod) {
     var form = el('kullaniciForm');
     if (!form) { return; }
@@ -3516,7 +3604,7 @@
       ? (D.al().kullanicilar || []).filter(function (k) { return k.id === kullaniciId; })[0]
       : null;
     kullaniciSifreModu = !!mod && !!mevcut;
-    var alanlar = ['adSoyad', 'eposta', 'gorev', 'rol', 'aktif'];
+    var alanlar = ['adSoyad', 'eposta', 'gorev', 'rol', 'aktif', 'nitelik'];
 
     el('kullaniciBaslik').textContent = kullaniciSifreModu
       ? 'Şifre değiştir — ' + (mevcut.adSoyad || '')
@@ -3546,6 +3634,23 @@
         ? ISG.uzmanSinifiKodu(mevcut && mevcut.uzmanSinifi) : '';
       form.elements.uzmanSinifi.disabled = kullaniciSifreModu;
     }
+    /* P0-B.1: eski kayıtlarda nitelik/belge alanları yoktur; boş değerle
+       doldurulur ve uygulama hatasız açılır. */
+    if (form.elements.nitelik) {
+      form.elements.nitelik.value = typeof ISG.nitelikKodu === 'function'
+        ? ISG.nitelikKodu(mevcut && mevcut.nitelik) : '';
+      form.elements.nitelik.disabled = kullaniciSifreModu;
+    }
+    if (form.elements.hekimBelge) {
+      form.elements.hekimBelge.value = (mevcut && mevcut.hekimBelge) || '';
+    }
+    if (form.elements.dspBelge) {
+      form.elements.dspBelge.value = (mevcut && mevcut.dspBelge) || '';
+    }
+    if (form.elements.belgeBitis) {
+      form.elements.belgeBitis.value = (mevcut && mevcut.belgeBitis) || '';
+    }
+    kullaniciBelgeAlanlari(form.elements.nitelik ? form.elements.nitelik.value : '', kullaniciSifreModu);
 
     var seciliIsyerleri = (mevcut && Array.isArray(mevcut.isyerleri)) ? mevcut.isyerleri : [];
     el('kullaniciIsyerleri').innerHTML = isyeriKutulari(seciliIsyerleri, !!(mevcut && mevcut.tumIsyerleri));
@@ -3561,6 +3666,7 @@
 
   function kullaniciKaydetIsle(form) {
     var data = formVerisi(form);
+    alanUyariTemizle(form);
     var sifre = String(form.elements.sifre.value || '');
     var mevcut = data.id ? (D.al().kullanicilar || []).filter(function (k) { return k.id === data.id; })[0] : null;
 
@@ -3613,6 +3719,13 @@
       uzmanSinifi: typeof ISG.uzmanSinifiKodu === 'function'
         ? ISG.uzmanSinifiKodu(kullaniciSifreModu ? mevcut.uzmanSinifi : data.uzmanSinifi)
         : (data.uzmanSinifi || ''),
+      /* P0-B.1: NİTELİK VE BELGE ALANLARI. Ham değer depoya verilir; normalizasyon
+         ve fail-closed doğrulama tek kaynakta (`ISG.depo.kullaniciKaydet`) yapılır.
+         Şifre modunda alanlar kilitli olduğu için mevcut kayıt korunur. */
+      nitelik: kullaniciSifreModu ? (mevcut.nitelik || '') : (data.nitelik || ''),
+      hekimBelge: kullaniciSifreModu ? (mevcut.hekimBelge || '') : (data.hekimBelge || ''),
+      dspBelge: kullaniciSifreModu ? (mevcut.dspBelge || '') : (data.dspBelge || ''),
+      belgeBitis: kullaniciSifreModu ? (mevcut.belgeBitis || '') : (data.belgeBitis || ''),
       personelId: mevcut ? mevcut.personelId || '' : '',
       tumIsyerleri: tumu,
       isyerleri: isyerleri,
@@ -3637,6 +3750,14 @@
       uyariGoster('kullaniciUyari', 'İSG uzmanı (yetkili) rolü için uzman sınıfı (A/B/C) seçilmelidir.');
       return;
     }
+    /* P0-B.1: belge bitiş tarihi biçimi gönderim anında denetlenir (yazarken
+       değil). Geçersiz değer deponun da reddedeceği değerdir; burada alan
+       işaretlenir ve odak alana taşınır. Boş tarih geçerlidir. */
+    if (!kullaniciSifreModu && typeof ISG.belgeBitisGecerliMi === 'function' &&
+      !ISG.belgeBitisGecerliMi(kayit.belgeBitis)) {
+      alanHata(form, 'belgeBitis', 'Belge bitiş tarihi YYYY-AA-GG biçiminde geçerli bir tarih olmalıdır.');
+      return;
+    }
 
     try {
       var kullanici = D.kullaniciKaydet(kayit);
@@ -3647,6 +3768,15 @@
         ? ISG.uzmanSinifiKodu(dogrulanan.uzmanSinifi) : '';
       if (!dogrulanan || gercekSinif !== kayit.uzmanSinifi) {
         uyariGoster('kullaniciUyari', 'Uzman sınıfı kayda doğrulanamadı; kayıt geri okunamadı. Lütfen yeniden deneyin.');
+        return;
+      }
+      /* P0-B.1: nitelik de geri okunarak doğrulanır. */
+      var gercekNitelik = (dogrulanan && typeof ISG.nitelikKodu === 'function')
+        ? ISG.nitelikKodu(dogrulanan.nitelik) : '';
+      var beklenenNitelik = typeof ISG.nitelikKodu === 'function'
+        ? ISG.nitelikKodu(kayit.nitelik) : '';
+      if (gercekNitelik !== beklenenNitelik) {
+        uyariGoster('kullaniciUyari', 'Nitelik kayda doğrulanamadı; kayıt geri okunamadı. Lütfen yeniden deneyin.');
         return;
       }
       diyalogKapat(el('kullaniciDiyalog'));
@@ -3827,9 +3957,9 @@
       var bilgi = ISG.bulut.ozet();
       bulutDurumYaz(bilgi);
       kayitDurumuCiz();
-      /* B-2 (ek): kapı `hata` bayrağıdır, aşama değil. Gövde iz sınırı
-         aşıldığında yazma DURUR ama aşama 'hazir' kalır (`bulut.js` `ozet()`,
-         `kosulluYaz` taşma dalı). Eski koşul yüzünden uyarı hiç açılmıyor,
+      /* B-2 (ek): kapı `hata` bayrağıdır, aşama değil. Yazmanın durduğu ama
+         aşamanın 'hazir' kaldığı durumlar (`bulut.js` `ozet()`) yalnız bu
+         bayrakla görünür olur. Eski koşul yüzünden uyarı hiç açılmıyor,
          diyalog kapanıyor ve hiçbir veri yazılmadığı hâlde "Bulut bağlandı"
          bildirimi gösteriliyordu (sessiz veri kaybı algısı). */
       if (bilgi.hata) {
@@ -3856,9 +3986,9 @@
       bulutDurumYaz(bilgi);
       kayitDurumuCiz();
       /* B-2: yalnız 'hata' aşaması değil, `hata: true` döndüren her durum
-         kalıcı uyarı kutusuna yazılır. Gövde iz sınırı (`denetim_siniri`)
-         yazmayı durdurur ama aşama 'hazir' kalır; eski koşul yüzünden uyarı
-         hiç açılmıyor ve kullanıcı eşitlemenin başarılı olduğunu sanıyordu. */
+         kalıcı uyarı kutusuna yazılır (ör. doğrulanamayan bulut durumu).
+         Eski koşul yüzünden uyarı hiç açılmıyor ve kullanıcı eşitlemenin
+         başarılı olduğunu sanıyordu. */
       if (bilgi.hata) {
         uyariGoster('bulutUyari', bilgi.ayrinti || 'Eşitleme tamamlanamadı.');
         return;
@@ -3939,8 +4069,45 @@
     });
   }
 
+  /* FAZ-3.2: işyeri kaydı pilot modda gerçek tabloya da yazılır
+     (`isg_isyeri`) ve denetim izi bırakılır (`isg_denetim_iz`; `modul:
+     'isyeri'`, `tur: 'ekle'|'duzenle'`, `zaman` gönderilmez). Yerel kayıt her
+     zaman korunur; bulut yazımı başarısızsa kullanıcıya SABİT METİNLİ uyarı
+     gider (sunucu gövdesi taşınmaz). Eski modda çağrı hiç yapılmaz. */
+  function pilotIsyeriYazTetikle(kaydedilen, tur) {
+    var b = ISG.bulut;
+    var pilot = b && b.pilot;
+    if (!pilot || typeof pilot.isyeriKaydet !== 'function') { return; }
+    if (typeof pilot.modu !== 'function' || !pilot.modu()) { return; }
+    if (typeof pilot.oturumVar !== 'function' || !pilot.oturumVar()) { return; }
+    pilot.isyeriKaydet(kaydedilen, tur).then(function () {}, function (hata) {
+      var metin = typeof pilot.hataMetni === 'function'
+        ? pilot.hataMetni(hata)
+        : 'Ortak kayda erişilemedi; kayıt bu cihazda tutuluyor.';
+      B.bildir('İşyeri bu cihaza kaydedildi; ortak kayda yazılamadı. ' + metin, 'uyari');
+    });
+  }
+
   function formlariBagla() {
     formuBagla('kullaniciForm', kullaniciKaydetIsle);
+
+    /* P0-B.1: nitelik değişince belge alanlarının görünürlüğü ve pasifliği
+       güncellenir. Düzeltilen alandan `aria-invalid` işareti de kaldırılır:
+       hata yalnız gönderim anında duyurulur, kullanıcı yazarken değil. */
+    var kullaniciForm = el('kullaniciForm');
+    if (kullaniciForm) {
+      if (kullaniciForm.elements.nitelik) {
+        kullaniciForm.elements.nitelik.addEventListener('change', function () {
+          kullaniciBelgeAlanlari(kullaniciForm.elements.nitelik.value, kullaniciSifreModu);
+        });
+      }
+      kullaniciForm.addEventListener('input', function (olay) {
+        var hedef = olay.target;
+        if (hedef && hedef.getAttribute && hedef.getAttribute('aria-invalid') === 'true') {
+          hedef.removeAttribute('aria-invalid');
+        }
+      });
+    }
 
     /* "Tüm işyerleri" seçilirse tek tek işyeri işaretleri anlamsızlaşır. */
     var yetkiKutulari = el('kullaniciIsyerleri');
@@ -3987,6 +4154,9 @@
         uzmanGorevlendirmeleri: isyeriUzmanAtamalari(mevcutKayit),
         onayYetkilisiId: veriForm.onayYetkilisiId || ''
       });
+      /* FAZ-3.2: pilot modda gerçek tablo yazımı (`isg_isyeri`) + denetim izi.
+         Yerel kayıt yukarıda tamamlandı; bu çağrı ondan bağımsız çalışır. */
+      pilotIsyeriYazTetikle(kaydedilen, mevcutKayit ? 'duzenle' : 'ekle');
       diyalogKapat(el('isyeriDiyalog'));
       /* Kayıt sonrası onay uyarıları kullanıcıya görünür kalır: uyarı metni
          tek kaynaktan (yetki.js: onayDurumu) okunur. */
@@ -4740,6 +4910,20 @@
     });
   }
 
+  /* FAZ-3.2: pilot oturum açıldıktan sonra ilk gerçek tablo okuması
+     (`isg_osgb` + `isg_isyeri`). Yalnız pilot mod + açık pilot oturumunda
+     çalışır; `Bearer <access_token>` kullanılır. Eski GitHub Pages
+     (`liosxpgtdbtpharkirmt`) ve yerel çevrimdışı modda HİÇ istek atılmaz.
+     Hata sessiz geçilir: durum satırı zaten "oturum gerekli" yazar. */
+  function pilotKapsamOkuTetikle() {
+    var b = ISG.bulut;
+    var pilot = b && b.pilot;
+    if (!pilot || typeof pilot.modu !== 'function' || !pilot.modu()) { return; }
+    if (typeof pilot.oturumVar !== 'function' || !pilot.oturumVar()) { return; }
+    if (typeof pilot.kapsamOku !== 'function') { return; }
+    pilot.kapsamOku().then(function () {}, function () { /* sessiz */ });
+  }
+
   /* Oturum açıldıktan sonra arayüzü hazırlar ve ilk çizimi yapar. */
   function girisSonrasi() {
     /* Oturum değişiminde önceki kullanıcının seçili personeli/açık kaydı ve
@@ -4751,6 +4935,7 @@
     kisileriDoldur();
     rolArayuzu();
     ciz();
+    pilotKapsamOkuTetikle();
   }
 
   function baslat() {

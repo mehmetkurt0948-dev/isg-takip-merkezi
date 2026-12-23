@@ -2,6 +2,16 @@
    Kullanım:
      npm run yayin                              # yayin/ klasörüne üretir
      node tools/yayin-hazirla.js --hedef <yol>  # verilen (boş) klasöre üretir
+     node tools/yayin-hazirla.js --hedef <yol> --profil cloudflare
+
+   Profiller (P0-B.6):
+     github (VARSAYILAN): kaynaklar olduğu gibi kopyalanır; çıktı bayt-bayt
+       kaynak ağaçla aynıdır (mevcut GitHub Pages davranışı korunur).
+     cloudflare: kopyalama tamamlandıktan ve denetim başlamadan ÖNCE yalnız
+       ÇIKTI KLASÖRÜNDE `assets/js/bulut-kimlik.js` ve `_headers` dosyaları
+       `tools/cf-sablon/` altındaki izole pilot şablonlarıyla değiştirilir;
+       ardından index.html'deki `bulut-kimlik.js?v=` damgası yeni içerikten
+       (SHA-1/LF/ilk 8) yeniden hesaplanır. Kaynak depo değişmez.
 
    Sadece yayına giden dosyaları kopyalar. Paket dar tutulur: README,
    KURULUM belgeleri, tools/, test/, supabase/ ve depo dosyaları pakete
@@ -19,6 +29,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { denetle } = require('./yayin-denetle');
 
 const kok = path.resolve(__dirname, '..');
@@ -32,6 +43,17 @@ if (hedefArg !== -1) {
     process.exit(2);
   }
   hedef = path.resolve(kok, deger);
+}
+
+const profilArg = process.argv.indexOf('--profil');
+let profil = 'github';
+if (profilArg !== -1) {
+  const deger = process.argv[profilArg + 1];
+  if (deger !== 'github' && deger !== 'cloudflare') {
+    console.error('HATA: --profil yalnız "github" veya "cloudflare" olabilir.');
+    process.exit(2);
+  }
+  profil = deger;
 }
 
 /* Hedef, depo kökünü veya üst klasörlerini hedefleyemez; aksi hâlde
@@ -90,11 +112,65 @@ for (const d of dizinler) {
   if (fs.existsSync(path.join(kok, d))) { kopyala(path.join(kok, d), path.join(hedef, d)); }
 }
 
+/* P0-B.6: cloudflare profili. Yalnız ÇIKTI KLASÖRÜNDE iki dosya değişir;
+   kaynak depo ve github çıktısı bayt-bayt aynı kalır. Denetim bu adımdan
+   SONRA çalışır; böylece yanlış şablon pakete girerse denetim yakalar. */
+function icerikOzeti(dosyaYolu) {
+  const metin = fs.readFileSync(dosyaYolu, 'utf8').replace(/\r\n/g, '\n');
+  return crypto.createHash('sha1').update(Buffer.from(metin, 'utf8')).digest('hex').slice(0, 8);
+}
+
+function olc(klasor) {
+  let sayi = 0;
+  let toplam = 0;
+  (function gez(yol) {
+    for (const ad of fs.readdirSync(yol, { withFileTypes: true })) {
+      const tam = path.join(yol, ad.name);
+      if (ad.isDirectory()) { gez(tam); }
+      else if (ad.isFile()) { sayi += 1; toplam += fs.statSync(tam).size; }
+    }
+  })(klasor);
+  return { sayi, toplam };
+}
+
+if (profil === 'cloudflare') {
+  const sablonKok = path.join(kok, 'tools', 'cf-sablon');
+  const sablonlar = [
+    { kaynak: path.join(sablonKok, 'bulut-kimlik.js'), hedef: path.join(hedef, 'assets', 'js', 'bulut-kimlik.js') },
+    { kaynak: path.join(sablonKok, '_headers'), hedef: path.join(hedef, '_headers') }
+  ];
+  for (const sablon of sablonlar) {
+    if (!fs.existsSync(sablon.kaynak)) {
+      console.error('HATA: Cloudflare şablonu bulunamadı: ' + path.relative(kok, sablon.kaynak));
+      process.exit(1);
+    }
+    fs.mkdirSync(path.dirname(sablon.hedef), { recursive: true });
+    fs.copyFileSync(sablon.kaynak, sablon.hedef);
+  }
+  /* Önbellek koruması: `/assets/*` yıllık `immutable` önbelleklidir.
+     bulut-kimlik.js içeriği değiştiği için index.html'deki `?v=` damgası
+     YENİ içerikten (SHA-1, LF normalizasyonu, ilk 8 karakter) yeniden
+     hesaplanır; aksi hâlde tarayıcı eski dosyayı önbellekten okumaya devam
+     ederdi ve pilot proje kimliği hiç devreye girmezdi. */
+  const yeniDamga = icerikOzeti(path.join(hedef, 'assets', 'js', 'bulut-kimlik.js'));
+  for (const sayfa of ['index.html', '404.html']) {
+    const tam = path.join(hedef, sayfa);
+    if (!fs.existsSync(tam)) { continue; }
+    const once = fs.readFileSync(tam, 'utf8');
+    const sonra = once.replace(/(assets\/js\/bulut-kimlik\.js)(?:\?[^"']*)?/g, '$1?v=' + yeniDamga);
+    if (sonra !== once) { fs.writeFileSync(tam, sonra, 'utf8'); }
+  }
+  const yeniOlcum = olc(hedef);
+  adet = yeniOlcum.sayi;
+  bayt = yeniOlcum.toplam;
+}
+
 const kb = (bayt / 1024).toFixed(1);
 console.log('Yayın paketi hazır: ' + path.relative(kok, hedef) + '/  (' + adet + ' dosya, ' + kb + ' KB)');
+console.log('Profil: ' + profil);
 console.log('Yüklenecekler: ' + fs.readdirSync(hedef).sort().join(', '));
 
-const sonuc = denetle(hedef);
+const sonuc = denetle(hedef, { profil });
 console.log('');
 console.log('--- Paket denetimi (tools/yayin-denetle.js) ---');
 console.log('Dosya: ' + sonuc.dosyaSayisi + ' / ' + (sonuc.bayt / 1024).toFixed(1) + ' KB');

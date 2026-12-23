@@ -337,8 +337,22 @@ console.log('\n5) Atanmamış uzman doğrudan yazamaz (sızma regresyonu)');
 yukle();
 {
   oturum('u-c');
+  /* OP-SEC-04 (F2-10 / A-1): is-sizma'ya görevlendirilmiş olan u-b'nin bu
+     işyerinde VERİ ERİŞİMİ yoktur; görevlendirme tek başına onay yetkisi
+     vermez. Bu yüzden is-sizma'da karar verebilecek UYGUN onaylayıcı kalmaz ve
+     talep "eksik" durumunda kuyruğa girer (K-11: uygun onaylayıcı yoksa
+     "eksik" korunur). Eskiden mod 'talep' dönüyordu çünkü kapsam dışı u-b
+     "onay yetkilisi" sayılıyordu; bu A-1 açığıydı. "Doğrudan yazamaz"
+     beklentisi aynen korunur. */
   const mod = Y.yazmaModu('is-sizma');
-  ok(mod === 'talep', 'kapsamda olup görevlendirilmemiş uzman "dogrudan" yazamaz', mod);
+  ok(mod === 'eksik',
+    'kapsamda olup görevlendirilmemiş uzman "dogrudan" yazamaz; kapsam dışı atama onaycı sayılmaz', mod);
+  oturum('u-b');
+  ok(Y.izin('onayla', 'is-sizma') === false,
+    'kapsam dışı görevlendirilmiş uzman is-sizma için onay izni almaz');
+  ok(Y.onayYetkisi({ isyeriId: 'is-sizma', kullaniciId: 'u-c' }) === false,
+    'kapsam dışı görevlendirilmiş uzman is-sizma talebine karar veremez');
+  oturum('u-c');
   const once = personelSayisi();
   const sonuc = D.personelKaydet({ id: '', isyeriId: 'is-sizma', adSoyad: 'DY-Sizma', durum: 'aktif' });
   ok(personelSayisi() === once && !personelVar('DY-Sizma'),

@@ -62,10 +62,15 @@
      gövdelerini üretmek için YAZMA, açmak için GÖRÜNTÜLEME izni aranır. Aksi
      hâlde `ISG.saglikTakip.coz` doğrudan çağrılarak yetkisiz hesaba tanı metni
      okutulabiliyor, `sifrele` ile de yetkisiz gövde üretilebiliyordu (K-03). */
-  function sifrele(metin) {
+  /* P0-B.2b: hedef işyeri verilirse yazma kararı o işyeri için sorulur
+     (K-01=C isgUzmani kapsamı); hedefsiz çağrı yalnız kapsamı dolu işyeri
+     hekimine açıktır. Karar yine tek noktadan (saglikIzin → saglikKarar)
+     gelir; rol adına bakan ikinci bir kontrol yoktur. */
+  function sifrele(metin, hedefIsyeri) {
     if (!metin) { return ''; }
-    if (!Y.saglikIzin('ekle')) {
-      Y.saglikDenetim('Sağlık şifreleme işlevi yetkisiz kullanım denemesi reddedildi', '');
+    if (!Y.saglikIzin('ekle', hedefIsyeri)) {
+      Y.saglikDenetim('Sağlık şifreleme işlevi yetkisiz kullanım denemesi reddedildi',
+        String(hedefIsyeri || ''));
       throw new Error('Sağlık şifreleme işlevini yalnızca yetkili yönetici kullanabilir.');
     }
     try { return SIFRE_ISARETI + btoa(xorCevir(bayut(String(metin)), SIFRE_ANAHTAR)); }
@@ -96,7 +101,11 @@
     var k = {};
     Object.keys(kayit).forEach(function (alan) {
       var deger = kayit[alan];
-      if (ISG.saglikGizliAlanlar.indexOf(alan) >= 0 && deger) { k[alan] = sifrele(deger); }
+      if (ISG.saglikGizliAlanlar.indexOf(alan) >= 0 && deger) {
+        /* Hedef işyeri kayda bağlıdır: şifreleme yazma kararını aynı işyeri
+           için sorar (K-01=C). */
+        k[alan] = sifrele(deger, kayit.isyeriId);
+      }
       else { k[alan] = deger; }
     });
     return k;
@@ -139,19 +148,25 @@
       /* Görüntüleme izni yok: istek erişim talebine dönüşür, kayıt yazılmaz. */
       return D.saglikErisimTalepKaydet({ kullaniciId: o.kullaniciId, kullaniciAd: o.adSoyad, eposta: o.eposta, rol: o.rol });
     }
-    if (!Y.saglikIzin('ekle')) {
-      Y.saglikDenetim('Sağlık kaydı ekleme denemesi reddedildi (salt okunur rol)', kayit && kayit.isyeriId);
-      throw new Error('Sağlık kayıtlarını yalnızca yönetici ekleyip düzenleyebilir.');
-    }
     /* Kayıt, personelin bağlı olduğu işyerine yazılır: işyeri kimliği ile
-       personel eşleşmesi koparılırsa kayıt başka işyerinin listesine düşer. */
+       personel eşleşmesi koparılırsa kayıt başka işyerinin listesine düşer.
+       P0-B.2b: hedef işyeri karardan ÖNCE çözülür. Hedefsiz `saglikIzin('ekle')`
+       K-01=C isgUzmani yazmasını fail-closed kapatıyordu; karar artık kaydın
+       işyeri için sorulur (K-02=A: hekim olmayan yönetici yine yazamaz). */
     var kisi = (D.al().personel || []).filter(function (p) { return p && p.id === kayit.personelId; })[0] || null;
     if (!kayit.id && kisi && kisi.isyeriId) { kayit.isyeriId = kisi.isyeriId; }
-    if (!kayit.isyeriId) { throw new Error('İşyeri belirlenemedi.'); }
-    if (!Y.kapsamda(kayit.isyeriId)) {
-      Y.saglikDenetim('Kapsam dışı işyerine sağlık kaydı denemesi reddedildi', kayit.isyeriId);
+    var hedefIsyeri = String(kayit.isyeriId || '');
+    /* Kapsam denetimi yazmadan önce ve karardan önce gelir: kapsam dışı hedef
+       her rolde net kapsam ret mesajıyla reddedilir. */
+    if (hedefIsyeri && !Y.kapsamda(hedefIsyeri)) {
+      Y.saglikDenetim('Kapsam dışı işyerine sağlık kaydı denemesi reddedildi', hedefIsyeri);
       throw new Error('Bu işyeri yetki kapsamınızda değil.');
     }
+    if (!Y.saglikIzin('ekle', hedefIsyeri)) {
+      Y.saglikDenetim('Sağlık kaydı ekleme denemesi reddedildi', hedefIsyeri);
+      throw new Error('Sağlık kayıtlarını yalnızca yetkili işyeri hekimi ekleyip düzenleyebilir.');
+    }
+    if (!kayit.isyeriId) { throw new Error('İşyeri belirlenemedi.'); }
     var hatalar = dogrula(kayit);
     if (hatalar.length) { throw new Error(hatalar.join(' ')); }
     kayit.girisYapan = o.kullaniciId;
@@ -216,12 +231,22 @@
       Y.saglikDenetim('Sistem yöneticisi sağlık kaydı silme denemesi reddedildi', '');
       throw new Error('Sistem yöneticisi sağlık verilerini değiştiremez.');
     }
-    if (!Y.saglikIzin('sil')) {
-      Y.saglikDenetim('Sağlık kaydı silme denemesi reddedildi', '');
-      throw new Error('Sağlık kaydı yalnızca yönetici tarafından silinebilir.');
-    }
+    /* P0-B.2b: hedef işyeri karardan ÖNCE çözülür. Kayıt okuma kapısından
+       (kapsam süzgeçli) gelir; işyeri kimliği boş eski kayıtta personelin
+       işyeri kullanılır. Kapsam dışı kayıtta hedef boş kalır; nihai kapsam
+       denetimi depo yazma kapısında (SAGLIK_ISLEMLERI) tekrarlanır. */
     var kayit = D.saglikTakipBul(id);
     var hedefIsyeri = kayit ? (kayit.isyeriId || '') : '';
+    if (!hedefIsyeri && kayit && kayit.personelId) {
+      var sahibi = (D.al().personel || []).filter(function (p) {
+        return p && p.id === kayit.personelId;
+      })[0];
+      hedefIsyeri = (sahibi && sahibi.isyeriId) || '';
+    }
+    if (!Y.saglikIzin('sil', hedefIsyeri)) {
+      Y.saglikDenetim('Sağlık kaydı silme denemesi reddedildi', hedefIsyeri);
+      throw new Error('Sağlık kaydı yalnızca yetkili işyeri hekimi tarafından silinebilir.');
+    }
     if (hedefIsyeri && !Y.kapsamda(hedefIsyeri)) {
       Y.saglikDenetim('Kapsam dışı sağlık kaydı silme denemesi reddedildi', hedefIsyeri);
       throw new Error('Bu işyeri yetki kapsamınızda değil.');
@@ -237,10 +262,19 @@
       Y.saglikDenetim('Sistem yöneticisi sağlık düzenleme talebi reddedildi', kayit && kayit.isyeriId);
       throw new Error('Sistem yöneticisi sağlık verilerini değiştiremez.');
     }
-    if (!Y.rolTanimi(o.rol).yonetir && !D.saglikYetkiliMi(o.kullaniciId)) {
-      return D.saglikErisimTalepKaydet({ kullaniciId: o.kullaniciId, kullaniciAd: o.adSoyad, eposta: o.eposta, rol: o.rol });
+    /* P0-B.2d: ön kapı `rol.yonetir` değil tek karar noktasıdır. Doğrudan
+       düzenleme yetkisi `saglikKarar('duzenle')` kararıdır (geçerli belgeli
+       işyeri hekimi; K-01=C'de sınıf/görevlendirme/erişim koşullarını sağlayan
+       İSG uzmanı hedefli kayıtta). Bu hesap talep açmaz; daha önce erişimi
+       onaylanmış hesap da ikinci bir talep üretmez. Kalan roller (niteliksiz
+       yönetici, DSP, niteliksiz yetkili, görüntüleyici) talep oluşturur; talep
+       sahibi kimliği oturumdan gelir, istemciden alınmaz. K-02=A: niteliksiz
+       yönetici sağlık kaydını doğrudan düzenleyemez. */
+    var hedefIsyeri = (kayit && kayit.isyeriId) || '';
+    if (Y.saglikKarar('duzenle', hedefIsyeri) || D.saglikYetkiliMi(o.kullaniciId)) {
+      throw new Error('Sağlık kaydını doğrudan düzenleyebiliyorsunuz; talep açmanız gerekmiyor.');
     }
-    throw new Error('Sağlık kayıtlarını yalnızca yönetici düzenleyebilir.');
+    return D.saglikErisimTalepKaydet({ kullaniciId: o.kullaniciId, kullaniciAd: o.adSoyad, eposta: o.eposta, rol: o.rol });
   }
 
   function erisimTalepEt() {
@@ -256,25 +290,40 @@
      ayrı uygulanır; biri atlansa bile diğeri veriyi açmaz. Sağlık dışı
      `yonetir` yetkileri değişmez; kendi talebine karar verme yasağı depo
      katmanında korunur. Ret hâlinde talebin durumu değişmez ve denetim izine
-     talep içeriği (ad, e-posta, sağlık alanı) yazılmaz. */
+     talep içeriği (ad, e-posta, sağlık alanı) yazılmaz.
+     P0-B.2c: `rol.yonetir` ön kapıları kaldırıldı; her iki fonksiyon da TEK
+     karar noktasına (`saglikKarar('karar')`) sorar. Talep listesi sahiplerinin
+     adını ve e-postasını taşır; K-02=A gereği bu listeyi görmek ve talebe
+     karar vermek yalnız geçerli belgeli işyeri hekimine açıktır. Niteliksiz
+     yönetici, DSP, İSG uzmanı, niteliksiz yetkili ve görüntüleyici karar
+     veremez; liste onlara veri döndürmeden boş gelir. */
   function erisimTalepleri() {
     var o = Y.oturum();
-    if (!o) { throw new Error('Sağlık erişim taleplerini yalnızca yönetici görebilir.'); }
+    if (!o) { throw new Error('Sağlık erişim taleplerini yalnızca yetkili işyeri hekimi görebilir.'); }
     if (Y.rolTanimi(o.rol).sistem === true) {
       Y.saglikDenetim('Sistem yöneticisi sağlık erişim talebi listesini istedi', '');
       throw new Error('Sistem yöneticisi sağlık erişim taleplerini göremez.');
     }
-    if (!Y.rolTanimi(o.rol).yonetir) { throw new Error('Sağlık erişim taleplerini yalnızca yönetici görebilir.'); }
+    /* Liste okuma kapısı hata fırlatmaz ve DENETİM KAYDI YAZMAZ: onay ekranı
+       (sayfalar-rapor.js) bu çağrıyı her çizimde hata kapanı olmadan yapar.
+       Burada denetim yazmak yalnız ekranı açan yetkisiz hesapta depoyu
+       değiştirir (denetimEkle bir veri değişikliğidir), kaydı kirletir ve
+       bulut eşitlemesini tetiklerdi. Veri yine dönmez; karar denemesi
+       (`erisimKarar`) ve K-03 dalları denetim izine yazmaya devam eder. */
+    if (!Y.saglikKarar('karar')) { return []; }
     return D.saglikErisimTalepleri();
   }
   function erisimKarar(id, onay) {
     var o = Y.oturum();
-    if (!o) { throw new Error('Erişim kararını yalnızca yönetici verebilir.'); }
+    if (!o) { throw new Error('Erişim kararını yalnızca yetkili işyeri hekimi verebilir.'); }
     if (Y.rolTanimi(o.rol).sistem === true) {
       Y.saglikDenetim('Sistem yöneticisi sağlık erişim kararı verme denemesi reddedildi', '');
       throw new Error('Sistem yöneticisi sağlık erişim taleplerine karar veremez.');
     }
-    if (!Y.rolTanimi(o.rol).yonetir) { throw new Error('Erişim kararını yalnızca yönetici verebilir.'); }
+    if (!Y.saglikKarar('karar')) {
+      Y.saglikDenetim('Sağlık erişim kararı yetkisiz istendi', '');
+      throw new Error('Erişim kararını yalnızca yetkili işyeri hekimi verebilir.');
+    }
     return D.saglikErisimKarar(id, !!onay);
   }
 

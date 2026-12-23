@@ -14,7 +14,7 @@
   <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="assets/css/style.css?v=dc480766">
+  <link rel="stylesheet" href="assets/css/style.css?v=debf835d">
 </head>
 <body class="oturum-yok">
   <svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
@@ -410,6 +410,41 @@
             <option value="C">C sınıfı</option>
           </select>
         </label>
+        <label class="alan" for="kullaniciNitelik">
+          <span>Nitelik</span>
+          <select name="nitelik" id="kullaniciNitelik" aria-describedby="kullaniciNitelikIpucu">
+            <option value="">Seçilmedi</option>
+            <option value="isgUzmani">İSG Uzmanı</option>
+            <option value="isyeriHekimi">İşyeri Hekimi</option>
+            <option value="dsp">Diğer Sağlık Personeli</option>
+          </select>
+          <small class="alan-ipucu" id="kullaniciNitelikIpucu">Rolden bağımsızdır; kişinin hangi İSG görevini üstlendiğini belirtir. Rol yetkiyi, nitelik görevi tanımlar.</small>
+        </label>
+        <div class="genis" id="kullaniciBelgeAlanlari" hidden>
+          <div class="form-izgara">
+            <div id="kullaniciHekimBelgeAlani" hidden>
+              <label class="alan" for="kullaniciHekimBelge">
+                <span>Hekim belgesi</span>
+                <input type="text" name="hekimBelge" id="kullaniciHekimBelge" maxlength="120" autocomplete="off" disabled aria-describedby="kullaniciHekimBelgeIpucu">
+                <small class="alan-ipucu" id="kullaniciHekimBelgeIpucu">İşyeri hekimi belge/sicil bilgisi. Yalnız “İşyeri hekimi” niteliğinde saklanır.</small>
+              </label>
+            </div>
+            <div id="kullaniciDspBelgeAlani" hidden>
+              <label class="alan" for="kullaniciDspBelge">
+                <span>DSP belgesi</span>
+                <input type="text" name="dspBelge" id="kullaniciDspBelge" maxlength="120" autocomplete="off" disabled aria-describedby="kullaniciDspBelgeIpucu">
+                <small class="alan-ipucu" id="kullaniciDspBelgeIpucu">Diğer sağlık personeli belge bilgisi. Yalnız “DSP” niteliğinde saklanır.</small>
+              </label>
+            </div>
+            <div id="kullaniciBelgeBitisAlani" hidden>
+              <label class="alan" for="kullaniciBelgeBitis">
+                <span>Belge bitiş tarihi</span>
+                <input type="date" name="belgeBitis" id="kullaniciBelgeBitis" disabled aria-describedby="kullaniciBelgeBitisIpucu">
+                <small class="alan-ipucu" id="kullaniciBelgeBitisIpucu">Boş bırakılabilir. Doluysa YYYY-AA-GG biçiminde geçerli bir tarih olmalıdır.</small>
+              </label>
+            </div>
+          </div>
+        </div>
         <label class="alan">
           <span>Durum</span>
           <select name="aktif">
@@ -1058,12 +1093,12 @@
         </label>
       </div>
       <div id="acilTarihUyari"></div>
-      <fieldset class="alan genis" style="margin-bottom:12px">
+      <fieldset class="alan genis bosluk-alt-12">
         <legend>Plan hazırlama ekibi</legend>
         <div id="acilPlanBilgi" class="ekip-bilgi"></div>
         <div id="acilPlanIhtiyac"></div>
         <div id="acilPlanEkip"></div>
-        <p class="alan-ipucu" style="margin-top:8px">Her göreve birden fazla kişi ekleyebilirsiniz (ör. iki işyeri hekimi). Kişileri işyeri personelinden seçebilir, belge bilgilerini ekip üyesi penceresinde kaydedebilirsiniz. Zorunlu dört ekibin mevcudu, ekip hesaplamasında esas alınan çalışan sayısı (aktif personel kayıtları; personel kaydı yoksa işyeri kartındaki sayı) ve tehlike sınıfına göre yönetmelik ekindeki oranlarla otomatik karşılaştırılır.</p>
+        <p class="alan-ipucu bosluk-ust-8">Her göreve birden fazla kişi ekleyebilirsiniz (ör. iki işyeri hekimi). Kişileri işyeri personelinden seçebilir, belge bilgilerini ekip üyesi penceresinde kaydedebilirsiniz. Zorunlu dört ekibin mevcudu, ekip hesaplamasında esas alınan çalışan sayısı (aktif personel kayıtları; personel kaydı yoksa işyeri kartındaki sayı) ve tehlike sınıfına göre yönetmelik ekindeki oranlarla otomatik karşılaştırılır.</p>
       </fieldset>
       <section class="belge-kutu" aria-labelledby="acilPlanBelgeBaslik">
         <div class="belge-ust">
@@ -1110,7 +1145,7 @@
             <option value="">Listeden seçin (isteğe bağlı)</option>
           </select>
         </label>
-        <label class="alan" style="grid-column:1/-1">
+        <label class="alan genis">
           <span>Adı soyadı</span>
           <input type="text" name="ad" id="ekipUyeAd" list="kisiler" maxlength="80" autocomplete="off">
         </label>
@@ -1151,6 +1186,11 @@
         Yerel kayıt her zaman açıktır. Aşağıdaki bilgileri girip bağlanırsanız aynı
         kayıtlar tüm cihazlarda görünür; internet kesilse bile çalışmaya devam eder.
       </p>
+      <p class="muted" id="bulutPilotNotu" hidden>
+        Pilot mod: ortak kayıt ayarları elle girilmez. Yönetici hesabınızla oturum
+        açtığınızda kayıtlar güvenli bağlantıyla pilot sunucuya eşitlenir.
+      </p>
+
       <p class="muted" id="bulutKimlikNotu" hidden>
         Bu site hazır yapılandırılmıştır: kayıtlar açılışta otomatik olarak
         bulutla eşitlenir, ek bir ayar gerekmez.
@@ -1223,22 +1263,22 @@
 
   <script src="assets/js/varsayilan-veri.js?v=e2eb6760"></script>
   <script src="assets/js/kontrol-listeleri.js?v=430de5a3"></script>
-  <script src="assets/js/depo.js?v=767719d2"></script>
+  <script src="assets/js/depo.js?v=e00fd421"></script>
   <script src="assets/js/bicim.js?v=df2337ea"></script>
   <script src="assets/js/bulut-kimlik.js?v=711254ae"></script>
-  <script src="assets/js/bulut.js?v=ffa0887c"></script>
-  <script src="assets/js/yetki.js?v=acc5e545"></script>
-  <script src="assets/js/saglik-takip.js?v=5e54aa56"></script>
+  <script src="assets/js/bulut.js?v=7902251f"></script>
+  <script src="assets/js/yetki.js?v=f2719f35"></script>
+  <script src="assets/js/saglik-takip.js?v=31b0a49c"></script>
   <script src="assets/js/saglik-toplu.js?v=b1ebc366"></script>
-  <script src="assets/js/saglik-calisma-kitabi.js?v=47443e58"></script>
+  <script src="assets/js/saglik-calisma-kitabi.js?v=6ec1066d"></script>
   <script src="assets/js/excel.js?v=394d9d94"></script>
-  <script src="assets/js/personel-toplu.js?v=c1da8dfb"></script>
+  <script src="assets/js/personel-toplu.js?v=c58f25cb"></script>
   <script src="assets/js/plan-toplu.js?v=200e3c61"></script>
-  <script src="assets/js/sayfalar.js?v=d757558e"></script>
+  <script src="assets/js/sayfalar.js?v=ec18aead"></script>
   <script src="assets/js/sayfalar-kayit.js?v=72be2dd0"></script>
-  <script src="assets/js/sayfalar-rapor.js?v=49b2f125"></script>
-  <script src="assets/js/giris.js?v=8a735b33"></script>
-  <script src="assets/js/uygulama.js?v=d7ff26da"></script>
+  <script src="assets/js/sayfalar-rapor.js?v=33318f07"></script>
+  <script src="assets/js/giris.js?v=0ce1af4f"></script>
+  <script src="assets/js/uygulama.js?v=fcb6dde2"></script>
 </body>
 </html>
 
