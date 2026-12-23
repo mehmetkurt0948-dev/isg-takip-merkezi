@@ -1,3 +1,8 @@
 # Git kancaları her platformda LF satır sonuyla çalışsın (CRLF sh'yi bozar)
 .githooks/* text eol=lf
 .gitattributes text eol=lf
+
+# Satıcı (vendor) kopyaları bayt-bayt korunur: CRLF dönüşümü SHA-256 özetini
+# bozar (test/p0b4_csp_xlsx_test.js ve tools/yayin-denetle.js satıcı XLSX
+# özetini npm dist sürümüyle karşılaştırır).
+assets/js/vendor/** -text
