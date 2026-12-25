@@ -36,12 +36,19 @@
        ayar/içe aktarma/sıfırlama ve İŞYERİ SİLME yönetim kapısında kapalıdır.
        `saltOkunur` da true kalır: mesleki kayıtlar (personel, sağlık, dosya,
        plan, tespit, rapor) değişmez ve K-03=A gereği sağlık verisine hiçbir
-       yoldan erişilemez. Kapsam `kurumKapsami` ile kendi OSGB'sidir (K-4). */
+       yoldan erişilemez. Kapsam `kurumKapsami` ile kendi OSGB'sidir (K-4).
+
+       FAZ-4.1: `ekipYonetir` DAR ve AYRI bir bayraktır — yalnız `#ekip`
+       ekranını (ekip listesi + kendi OSGB'sine üye ekleme) ve yalnız PİLOT
+       modda açar (`ekipKapisi()`). Yazma yetkisi vermez: üye ekleme
+       istemcide depoya değil, JWT + rol doğrulaması yapan `ekip-uye-ekle`
+       Edge Function'ına gider. `yonetir`, `onaylar`, `dogrudanYazar`,
+       `saltOkunur` bayrakları DEĞİŞMEDİ. */
     osgbMuduru: {
       id: 'osgbMuduru', ad: 'OSGB Müdürü', kisa: 'OSGB Müdürü',
-      aciklama: 'Kendi kurumundaki bütün işyerlerini izler; kendi kurumunda işyeri ekleyip düzenleyebilir. İşyeri silmez, mesleki kayıtları değiştirmez, onay vermez.',
+      aciklama: 'Kendi kurumundaki bütün işyerlerini izler; kendi kurumunda işyeri ekleyip düzenleyebilir, pilot modda kendi OSGB ekibine üye ekleyebilir. İşyeri silmez, mesleki kayıtları değiştirmez, onay vermez.',
       tumIsyerleri: false, kurumKapsami: true, saltOkunur: true,
-      isyeriYonetir: true,
+      isyeriYonetir: true, ekipYonetir: true,
       dogrudanYazar: false, onaylar: false, yonetir: false
     },
     yetkili: {
@@ -456,6 +463,47 @@
         return talep && y.isyerleri.indexOf(talep.isyeriId) >= 0;
       })
     };
+  }
+
+  /* ---------- FAZ-4.1: dar ekip kapısı ----------
+
+     `#ekip` ekranı (ekip listesi + "Üye Ekle") normalde yönetim yetkisi
+     (`yonetir`) ister. OSGB Müdürüne bu ekran için açılan kapı DAR ve
+     AYRIDIR:
+       · rol bayrağı `ekipYonetir === true` olmalı (yalnız osgbMuduru),
+       · ve PİLOT mod açık olmalı (`ISG.bulut.pilot.modu()`), çünkü üye
+         ekleme istemcide depoya değil, JWT + rol doğrulaması yapan Edge
+         Function'a gider; pilot dışı (yerel/eski) modda bu sunucu kapısı
+         yoktur ve ekran kapalı kalır (fail-closed).
+     Bu kapı HİÇBİR yazma yetkisi üretmez: `yonetir`, `onaylar`,
+     `dogrudanYazar`, `saltOkunur` bayraklarına dokunmaz; K-03=A sağlık
+     engeli aynen yürürlüktedir. Tek karar noktası burasıdır: `#ekip`
+     sayfası ve `uygulama.js` menü/sayfa kapısı aynı soruyu buradan sorar. */
+  function pilotModuMu() {
+    try {
+      var b = ISG.bulut;
+      var pilot = b && b.pilot;
+      return !!(pilot && typeof pilot.modu === 'function' && pilot.modu() === true);
+    } catch (hata) {
+      return false;
+    }
+  }
+
+  function ekipKapisi(rol) {
+    var tanim = null;
+    if (rol && typeof rol === 'object') {
+      /* Rol TANIMI verilmişse (`aktifRol().rol` gibi) kanonik `ROLLER`
+         tablosundan doğrulanır: dışarıdan uydurulmuş bir nesne kapıyı açamaz. */
+      tanim = ROLLER[String(rol.id || '')] || null;
+      if (!tanim) { return false; }
+    } else {
+      var o = oturum();
+      tanim = rol ? rolTanimi(rol) : (o ? rolTanimi(o.rol) : null);
+    }
+    if (!tanim) { return false; }
+    if (tanim.yonetir === true) { return true; }
+    if (tanim.ekipYonetir !== true) { return false; }
+    return pilotModuMu();
   }
 
   /* Kapsam metni: BEYAN (kayıt alanları) ile FİİLÎ erişim ayrı okunur. "Tüm
@@ -3024,6 +3072,9 @@
     yonetimIsyeriVar: yonetimIsyeriVar,
     yonetimKurumVar: yonetimKurumVar,
     kullaniciYonetimKapsaminda: kullaniciYonetimKapsaminda,
+    /* FAZ-4.1: dar ekip kapısı (pilot + ekipYonetir) — tek karar noktası. */
+    ekipKapisi: ekipKapisi,
+    pilotModuMu: pilotModuMu,
     kapsamMetni: kapsamMetni,
     sonYoneticiMi: sonYoneticiMi,
     sonSistemYoneticisiMi: sonSistemYoneticisiMi,

@@ -50,6 +50,15 @@
      T17) CSS dayanakları: `.isyeri-kart` `min-width: 0`, baskıda
           `break-inside: avoid`, `.uyari-serit`/`.uyari` sınıfları tanımlı.
 
+   FAZ-3.8 / FAZ-3.11 regresyonları:
+     T18) OSGB Müdürü kendi OSGB'sinde işyeri ekler/düzenler; silme, kurum ve
+          kullanıcı yönetimi, K-03=A sağlık erişimi kapalı kalır.
+     T19) Pilot oturumda kurum adı (`ayarlar.kurum`) sunucudaki `isg_osgb.ad`
+          satırından eşitlenir (kurumlar listesiyle tutarlı); eşleşen satır
+          yoksa eski değer TEMİZLENİR (fail-closed); aynı tarayıcıda
+          OSGB A → çıkış → OSGB B geçişinde önceki OSGB'nin adı, işyeri ve
+          seçili kapsamı (`UI.kapsam`) ekranda kalmaz.
+
    Çalıştırma: node test/p3_pilot_tablo_sync_test.js */
 const fs = require('fs');
 const path = require('path');
@@ -875,10 +884,12 @@ async function pilotGiris(kurulum) {
   const menuIsyeri18 = m.doc.querySelector('.menu-oge[data-sayfa="isyerleri"]');
   const menuEkip18 = m.doc.querySelector('.menu-oge[data-sayfa="ekip"]');
   const menuSistem18 = m.doc.querySelector('.menu-oge[data-sayfa="sistem"]');
+  /* FAZ-4.1: pilot modda OSGB Müdürüne DAR ekip kapısı açıldı (`ekipYonetir`
+     + pilot mod). `sistem` sayfası ve diğer yönetim kapıları kapalı kalır. */
   ok(!!menuIsyeri18 && menuIsyeri18.hidden === false &&
-    !!menuEkip18 && menuEkip18.hidden === true &&
+    !!menuEkip18 && menuEkip18.hidden === false &&
     !!menuSistem18 && menuSistem18.hidden === true,
-    'T18: OSGB Müdürünün menüsünde yalnız İşyerleri açık (ekip/sistem gizli)');
+    'T18: OSGB Müdürünün menüsünde İşyerleri + (pilot) Ekip açık, sistem gizli');
 
   m.pencere.location.hash = '#isyerleri';
   m.ISG.uygulama.ciz();
@@ -967,12 +978,21 @@ async function pilotGiris(kurulum) {
     'T18: K-03=A korunuyor (sağlık okuma/yazma/dışa aktarma kapalı)');
   m.pencere.location.hash = '#ekip';
   m.ISG.uygulama.ciz();
+  await bekle(140);
   const ekip18 = String((m.doc.getElementById('gorunum') || {}).innerHTML || '');
+  const ekipDugme18 = !!m.doc.querySelector('#gorunum [data-islem="ekip-uye-ekle"]');
+  const kullaniciDugme18 = !!m.doc.querySelector(
+    '#gorunum [data-islem="kullanici-yeni"], #gorunum [data-islem="kullanici-sifre"]');
   m.pencere.location.hash = '#sistem';
   m.ISG.uygulama.ciz();
+  await bekle(120);
   const sistem18 = String((m.doc.getElementById('gorunum') || {}).innerHTML || '');
-  ok(/Erişim yok/.test(ekip18) && /Erişim yok/.test(sistem18),
-    'T18: #ekip ve #sistem doğrudan adresle de açılmıyor');
+  /* FAZ-4.1: pilot modda #ekip OSGB Müdürüne DAR kapıdan açılır (ekip listesi
+     + "Üye Ekle"); yerel kullanıcı listesi/düğmeleri ve #sistem kapalı kalır. */
+  ok(ekip18.indexOf('Erişim yok') < 0 && ekipDugme18 && !kullaniciDugme18 &&
+    /Erişim yok/.test(sistem18),
+    'T18: pilotta #ekip dar kapıdan açılıyor (Üye Ekle), #sistem kapalı',
+    JSON.stringify({ ekipDugme18: ekipDugme18, kullaniciDugme18: kullaniciDugme18 }));
 
   /* --- B-4 (FAZ-3.5): pilot modda bulut ayar diyaloğu eski formu GİZLER --- */
   m.doc.querySelector('[data-islem="bulut-ayar"]').click();
@@ -1018,6 +1038,171 @@ async function pilotGiris(kurulum) {
   ok(m.gunluk.length === istekOnceB4,
     'B-4 UI: reddedilen gönderimde ağ isteği atılmadı',
     String(m.gunluk.length - istekOnceB4));
+
+  /* --- T19: FAZ-3.11 — pilot OSGB adı `ayarlar.kurum` ile eşitlenir ---
+     Üst başlık (`sayfaBaslik` → `span.kurum`) ve kurum şeridi yerel
+     `ayarlar.kurum` alanından çizilir. Pilot oturumda bu alanın tek kaynağı
+     sunucudaki `isg_osgb.ad` satırıdır; eşleşen satır yoksa eski değer
+     TEMİZLENİR (fail-closed). Bütün kimlikler sentetiktir; canlı ağa istek
+     gitmez. */
+  const OSGB_B_UUID = '44444444-4444-4444-8444-444444444444';
+  const ISYERI_B_UUID = '55555555-5555-4555-8555-555555555555';
+  const ESKI_KURUM = 'Eski OSGB A';
+  const mudurUyelik = function (kimlik, osgbId) {
+    return {
+      id: kimlik, user_id: AUTH_UID, osgb_id: osgbId, rol: 'osgbMuduru',
+      nitelik: null, uzman_sinifi: null, belge_bitis: null, aktif: true
+    };
+  };
+  /* Eski tarayıcı oturumundan kalan yerel durum: serbest metin + tek kurum
+     kaydı (`kr1`) aynı eski OSGB adını gösteriyor. */
+  function eskiKurumYerlestir(kurulum) {
+    const anlik = JSON.parse(JSON.stringify(kurulum.ISG.depo.al()));
+    anlik.ayarlar = anlik.ayarlar || {};
+    anlik.ayarlar.kurum = ESKI_KURUM;
+    anlik.kurumlar = [{ id: 'kr1', ad: ESKI_KURUM, olusturma: '2026-01-01T00:00:00.000Z' }];
+    kurulum.ISG.depo.yukle(anlik);
+  }
+  function gorunumMetni(kurulum) {
+    return String((kurulum.doc.getElementById('gorunum') || {}).innerHTML || '');
+  }
+
+  /* T19a: tarayıcıda "Eski OSGB A" yazılıyken OSGB B kullanıcısı girer;
+     kapsam okuması `isg_osgb` satırındaki adı yerel kuruma yazar. */
+  const n = pencereKur();
+  eskiKurumYerlestir(n);
+  n.durum.uyelikSatirlari = [mudurUyelik('uy-2', OSGB_B_UUID)];
+  n.durum.osgbSatirlari = [
+    { id: OSGB_UUID, ad: 'Test OSGB A', aktif: true },
+    { id: OSGB_B_UUID, ad: 'Test OSGB B', aktif: true }
+  ];
+  n.durum.isyeriSatirlari = [{
+    id: ISYERI_B_UUID, osgb_id: OSGB_B_UUID, ad: 'Test İşyeri B',
+    tehlike_sinifi: 'tehlikeli', aktif: true
+  }];
+  ok(n.ISG.depo.al().ayarlar.kurum === ESKI_KURUM,
+    'T19a: başlangıçta tarayıcıda eski kurum adı yazılı', n.ISG.depo.al().ayarlar.kurum);
+  await pilotGiris(n);
+  await bekle(140);
+  ok(n.ISG.depo.al().ayarlar.kurum === 'Test OSGB B',
+    'T19a: OSGB B girişinde ayarlar.kurum sunucudaki OSGB adına eşitlendi',
+    JSON.stringify(n.ISG.depo.al().ayarlar.kurum));
+  const kurumB19 = (n.ISG.depo.al().kurumlar || []).filter((k) => k && k.id === OSGB_B_UUID)[0];
+  ok(!!kurumB19 && kurumB19.ad === 'Test OSGB B' &&
+    (n.ISG.depo.al().kurumlar || []).some((k) => k && k.id === 'kr1'),
+    'T19a: kurumlar listesi eşleşen OSGB kaydıyla tutarlı (eski kayıt silinmedi)',
+    JSON.stringify(n.ISG.depo.al().kurumlar));
+  const baslik19 = gorunumMetni(n);
+  ok(baslik19.indexOf('Test OSGB B') >= 0 && baslik19.indexOf(ESKI_KURUM) < 0 &&
+    baslik19.indexOf('Test OSGB A') < 0,
+    'T19a: üst başlık yeni OSGB adını gösteriyor; eski/başka OSGB adı yok');
+  n.pencere.location.hash = '#isyerleri';
+  n.ISG.uygulama.ciz();
+  const isyeriSayfa19 = gorunumMetni(n);
+  ok(/Kurum: <strong>Test OSGB B<\/strong>/.test(isyeriSayfa19) &&
+    isyeriSayfa19.indexOf(ESKI_KURUM) < 0,
+    'T19a: kurum şeridi Test OSGB B yazıyor (eski kurum adı kalmadı)');
+  const gorunur19 = (n.ISG.yetki.gorunum().isyerleri || []).map((i) => i.ad);
+  ok(JSON.stringify(gorunur19) === JSON.stringify(['Test İşyeri B']),
+    'T19a: OSGB Müdürü yalnız kendi işyerini görüyor (kapsam korunuyor)',
+    JSON.stringify(gorunur19));
+
+  /* T19b: eşleşen `isg_osgb` satırı YOKSA eski kurum adı temizlenir
+     (fail-closed) ve idempotentlik korunur. */
+  const p19 = pencereKur();
+  eskiKurumYerlestir(p19);
+  p19.durum.uyelikSatirlari = [mudurUyelik('uy-3', OSGB_B_UUID)];
+  /* Kullanıcının osgb_id'si ile eşleşen satır YOK (yalnız başka OSGB var). */
+  p19.durum.osgbSatirlari = [{ id: OSGB_UUID, ad: 'Test OSGB A', aktif: true }];
+  p19.durum.isyeriSatirlari = [];
+  await pilotGiris(p19);
+  await bekle(140);
+  ok(p19.ISG.depo.al().ayarlar.kurum === '',
+    'T19b: eşleşen isg_osgb satırı yoksa eski kurum adı temizlendi (fail-closed)',
+    JSON.stringify(p19.ISG.depo.al().ayarlar.kurum));
+  const baslik19b = gorunumMetni(p19);
+  ok(baslik19b.indexOf(ESKI_KURUM) < 0 && baslik19b.indexOf('Test OSGB A') < 0,
+    'T19b: başlıkta ne eski ne başka OSGB adı var');
+  ok(!(p19.ISG.depo.al().kurumlar || []).some((k) => k && k.id === OSGB_UUID),
+    'T19b: eşleşmeyen OSGB için kurum kaydı oluşturulmadı',
+    JSON.stringify(p19.ISG.depo.al().kurumlar));
+
+  let kaydet19 = 0;
+  const depoP19 = p19.ISG.depo;
+  const kaydetAsil19 = depoP19.kaydet;
+  depoP19.kaydet = function () { kaydet19 += 1; return kaydetAsil19.apply(this, arguments); };
+  const es1 = p19.ISG.bulut.pilot.kurumEsitle([
+    { id: OSGB_B_UUID, ad: 'Test OSGB B', aktif: true }
+  ]);
+  const es2 = p19.ISG.bulut.pilot.kurumEsitle([
+    { id: OSGB_B_UUID, ad: 'Test OSGB B', aktif: true }
+  ]);
+  depoP19.kaydet = kaydetAsil19;
+  ok(!!es1 && es1.kurum === 'Test OSGB B' && es1.degisti === true &&
+    !!es2 && es2.degisti === false && kaydet19 === 1 &&
+    p19.ISG.depo.al().ayarlar.kurum === 'Test OSGB B',
+    'T19b: kurum eşitlemesi idempotent (ikinci çağrıda depo.kaydet çağrılmadı)',
+    JSON.stringify({ es1: es1, es2: es2, kaydet: kaydet19 }));
+  const es3 = p19.ISG.bulut.pilot.kurumEsitle([]);
+  ok(!!es3 && es3.kurum === '' && p19.ISG.depo.al().ayarlar.kurum === '',
+    'T19b: boş satır listesi (eşleşme yok) kurum adını temizliyor', JSON.stringify(es3));
+
+  /* T19c: aynı tarayıcıda OSGB A oturumu → çıkış → OSGB B oturumu.
+     Önceki OSGB'nin adı, işyeri ya da seçili kapsamı (`UI.kapsam`) kalmaz. */
+  const q = pencereKur();
+  q.durum.uyelikSatirlari = [mudurUyelik('uy-4', OSGB_UUID)];
+  q.durum.osgbSatirlari = [
+    { id: OSGB_UUID, ad: 'Test OSGB A', aktif: true },
+    { id: OSGB_B_UUID, ad: 'Test OSGB B', aktif: true }
+  ];
+  q.durum.isyeriSatirlari = [{
+    id: ISYERI_UUID, osgb_id: OSGB_UUID, ad: 'Test İşyeri A',
+    tehlike_sinifi: 'tehlikeli', aktif: true
+  }];
+  await pilotGiris(q);
+  await bekle(140);
+  const aIsyeri19 = (q.ISG.depo.al().isyerleri || [])[0];
+  ok(q.ISG.depo.al().ayarlar.kurum === 'Test OSGB A' && !!aIsyeri19 &&
+    aIsyeri19.kurumId === OSGB_UUID,
+    'T19c: OSGB A oturumunda kurum adı ve işyeri A olarak eşitlendi',
+    JSON.stringify({ kurum: q.ISG.depo.al().ayarlar.kurum, kurumId: aIsyeri19 && aIsyeri19.kurumId }));
+  /* Kullanıcı A işyerini kapsam filtresi olarak seçer. */
+  q.ISG.ui.kapsam = aIsyeri19.id;
+  q.pencere.location.hash = '#isyerleri';
+  q.ISG.uygulama.ciz();
+  ok(gorunumMetni(q).indexOf('Test İşyeri A') >= 0 && gorunumMetni(q).indexOf('Test OSGB A') >= 0,
+    'T19c: A oturumunda işyeri A ve kurum adı ekranda');
+  /* Çıkış + OSGB B kullanıcısıyla giriş (aynı pencere, aynı localStorage). */
+  q.ISG.yetki.oturumKapat();
+  q.durum.uyelikSatirlari = [mudurUyelik('uy-5', OSGB_B_UUID)];
+  q.durum.isyeriSatirlari = [{
+    id: ISYERI_B_UUID, osgb_id: OSGB_B_UUID, ad: 'Test İşyeri B',
+    tehlike_sinifi: 'tehlikeli', aktif: true
+  }];
+  await pilotGiris(q);
+  await bekle(180);
+  const qMetni = gorunumMetni(q);
+  ok(q.ISG.depo.al().ayarlar.kurum === 'Test OSGB B',
+    'T19c: OSGB B girişinde ayarlar.kurum Test OSGB B oldu',
+    JSON.stringify(q.ISG.depo.al().ayarlar.kurum));
+  ok(qMetni.indexOf('Test OSGB B') >= 0 && qMetni.indexOf('Test OSGB A') < 0 &&
+    qMetni.indexOf(ESKI_KURUM) < 0 && qMetni.indexOf('Test İşyeri A') < 0,
+    'T19c: başlıkta ve işyerleri ekranında önceki OSGB adı/işyeri kalmadı');
+  ok(q.ISG.ui.kapsam === '',
+    'T19c: önceki oturumun seçili kapsamı (UI.kapsam) temizlendi',
+    JSON.stringify(q.ISG.ui.kapsam));
+  const gorunur19c = (q.ISG.yetki.gorunum().isyerleri || []).map((i) => i.ad);
+  ok(JSON.stringify(gorunur19c) === JSON.stringify(['Test İşyeri B']),
+    'T19c: OSGB B müdürü yalnız kendi işyerini görüyor (A işyeri kapsam dışı)',
+    JSON.stringify(gorunur19c));
+  /* Görünür kapsamda olmayan (önceki OSGB'ye ait) bir seçim, sonraki kapsam
+     okumasında temizlenir. */
+  q.ISG.ui.kapsam = aIsyeri19.id;
+  q.ISG.uygulama.pilotKapsamOkuTetikle();
+  await bekle(180);
+  ok(q.ISG.ui.kapsam === '',
+    'T19c: görünür kapsamda olmayan işyeri seçimi kapsam okumasında temizlendi',
+    JSON.stringify(q.ISG.ui.kapsam));
 
   console.log(process.exitCode ? 'SONUC: FAIL' : 'SONUC: PASS');
   hepsiniKapat();

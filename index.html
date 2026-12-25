@@ -466,6 +466,72 @@
     </form>
   </dialog>
 
+  <!-- FAZ-4.1: OSGB EKİP ÜYESİ EKLE (pilot · Edge Function `ekip-uye-ekle`) -->
+  <dialog class="diyalog" id="uyeEkleDiyalog" aria-labelledby="uyeEkleBaslik">
+    <form method="dialog" id="uyeEkleForm" novalidate>
+      <button type="button" class="diyalog-kapat" data-kapat aria-label="Kapat">
+        <svg class="ikon" aria-hidden="true"><use href="#i-close"></use></svg>
+      </button>
+      <p class="ustyazi">OSGB EKİBİ</p>
+      <h2 id="uyeEkleBaslik">Üye ekle</h2>
+      <div class="form-izgara">
+        <label class="alan">
+          <span>Adı soyadı *</span>
+          <input type="text" name="adSoyad" required maxlength="120" placeholder="Ad Soyad" autocomplete="off">
+        </label>
+        <label class="alan">
+          <span>E-posta (giriş adresi) *</span>
+          <input type="email" name="eposta" required maxlength="254" placeholder="ad@sirket.com" autocomplete="off">
+        </label>
+        <label class="alan">
+          <span>Üye tipi *</span>
+          <select name="rol" id="uyeEkleRol">
+            <option value="isyeriYetkilisi">İşyeri Yetkilisi</option>
+            <option value="isgUzmani">İSG Uzmanı</option>
+            <option value="isyeriHekimi">İşyeri Hekimi</option>
+            <option value="dsp">DSP (Diğer Sağlık Personeli)</option>
+            <option value="goruntuleyici">Görüntüleyici</option>
+          </select>
+        </label>
+        <div id="uyeEkleSinifAlani" hidden>
+          <label class="alan">
+            <span>Uzman sınıfı *</span>
+            <select name="uzmanSinifi" id="uyeEkleUzmanSinifi" disabled>
+              <option value="">Seçin</option>
+              <option value="A">A sınıfı</option>
+              <option value="B">B sınıfı</option>
+              <option value="C">C sınıfı</option>
+            </select>
+          </label>
+        </div>
+        <div id="uyeEkleBelgeAlani" hidden>
+          <label class="alan">
+            <span>Belge bitiş tarihi</span>
+            <input type="date" name="belgeBitis" id="uyeEkleBelgeBitis" disabled>
+          </label>
+        </div>
+        <label class="alan">
+          <span>Görevlendirme başlangıcı</span>
+          <input type="date" name="baslangicTarihi">
+        </label>
+        <label class="alan">
+          <span>Görevlendirme bitişi</span>
+          <input type="date" name="bitisTarihi">
+        </label>
+        <fieldset class="alan genis">
+          <legend>Erişeceği işyerleri *</legend>
+          <div class="secim-listesi" id="uyeEkleIsyerleri"></div>
+        </fieldset>
+      </div>
+      <p class="form-ipucu">Üye parolasız oluşturulur; tek kullanımlık şifre belirleme bağlantısı e-posta ile gönderilir. Parola bu ekranda belirlenmez ve gösterilmez.</p>
+      <p class="form-uyari" id="uyeEkleUyari" role="alert" hidden></p>
+      <div class="diyalog-eylem">
+        <button type="button" class="dugme ikincil" data-kapat>Vazgeç</button>
+        <button type="submit" class="dugme birincil">Üye ekle</button>
+      </div>
+    </form>
+  </dialog>
+
   <!-- EĞİTİM -->
   <dialog class="diyalog" id="egitimDiyalog" aria-labelledby="egitimBaslik">
     <form method="dialog" id="egitimForm" novalidate>
@@ -1263,11 +1329,11 @@
 
   <script src="assets/js/varsayilan-veri.js?v=f09c3d34"></script>
   <script src="assets/js/kontrol-listeleri.js?v=abb6396b"></script>
-  <script src="assets/js/depo.js?v=9c7e6f88"></script>
+  <script src="assets/js/depo.js?v=14e9e0f0"></script>
   <script src="assets/js/bicim.js?v=df2337ea"></script>
   <script src="assets/js/bulut-kimlik.js?v=711254ae"></script>
-  <script src="assets/js/bulut.js?v=61e733ab"></script>
-  <script src="assets/js/yetki.js?v=1b3757fa"></script>
+  <script src="assets/js/bulut.js?v=62de22d3"></script>
+  <script src="assets/js/yetki.js?v=86da0c06"></script>
   <script src="assets/js/saglik-takip.js?v=a950fcf8"></script>
   <script src="assets/js/saglik-toplu.js?v=b1ebc366"></script>
   <script src="assets/js/saglik-calisma-kitabi.js?v=6ec1066d"></script>
@@ -1276,9 +1342,9 @@
   <script src="assets/js/plan-toplu.js?v=200e3c61"></script>
   <script src="assets/js/sayfalar.js?v=d61045e7"></script>
   <script src="assets/js/sayfalar-kayit.js?v=72be2dd0"></script>
-  <script src="assets/js/sayfalar-rapor.js?v=519197af"></script>
+  <script src="assets/js/sayfalar-rapor.js?v=5c7d6eb9"></script>
   <script src="assets/js/giris.js?v=0ce1af4f"></script>
-  <script src="assets/js/uygulama.js?v=26153b60"></script>
+  <script src="assets/js/uygulama.js?v=923801bb"></script>
 </body>
 </html>
 

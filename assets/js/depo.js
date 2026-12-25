@@ -2580,6 +2580,64 @@
     return sonuc;
   };
 
+  /* ---------- FAZ-3.11: pilot kurum adı eşitlemesi (bulut → yerel) ----------
+
+     Pilot oturumda başlık (`sayfalar.js` sayfaBaslik) ve kurum şeridi yerel
+     `ayarlar.kurum` alanından çizilir. Bu alanın pilot moddaki TEK kaynağı
+     sunucudaki `isg_osgb.ad` satırıdır: `bulut.js` `pilotKapsamOku()` okunan
+     `isg_osgb` satırlarından oturumdaki `osgb_id` ile eşleşeni bulur ve
+     buraya verir (OSGB kimliği çağırandan ALINMAZ).
+
+       · Eşleşme VARSA: `ayarlar.kurum = ad`; aynı kimlikle (`osgb_id`) bir
+         kurum kaydı varsa adı da eşitlenir, yoksa oluşturulur — böylece
+         serbest metin ile `kurumlar` listesi birbirinden kopmaz (işyeri
+         kartındaki "Bağlı kurum" ve kurum seçicisi aynı adı gösterir).
+       · Eşleşme YOKSA (fail-closed): `ayarlar.kurum` BOŞALTILIR. Aynı
+         tarayıcıda önceki oturumdan kalmış başka bir OSGB'nin adı başlıkta
+         ve kurum şeridinde gösterilmez.
+       · Idempotenttir: yazılacak bir değer yoksa `depo.kaydet()` HİÇ
+         çağrılmaz (gereksiz kayıt/damga sürüklenmesi olmaz).
+
+     Eski (pilot dışı) modda bu yol HİÇ çağrılmaz; `ayarlar.kurum` davranışı
+     `ayarKaydet` üzerinden aynen korunur.
+     Dönüş: { kurum, osgbId, degisti }. */
+  ISG.depo.pilotKurumEsitle = function (kayit) {
+    var girdi = (kayit && typeof kayit === 'object') ? kayit : {};
+    var osgbId = String(girdi.osgbId || '').trim();
+    var ad = String(girdi.ad || '').trim().slice(0, 200);
+    if (osgbId && !BULUT_UUID_DESENI.test(osgbId)) { osgbId = ''; }
+    var veri = depo.al();
+    veri.ayarlar = veri.ayarlar || {};
+    veri.kurumlar = Array.isArray(veri.kurumlar) ? veri.kurumlar : [];
+    var degisti = false;
+
+    if (String(veri.ayarlar.kurum || '').trim() !== ad) {
+      veri.ayarlar.kurum = ad;
+      degisti = true;
+    }
+
+    /* Kurum kaydı yalnız eşleşen OSGB için tutulur; başka kayıtlar
+       (yerel mod kurumları, başka OSGB'ler) SİLİNMEZ. */
+    if (osgbId && ad) {
+      var kurum = veri.kurumlar.filter(function (kayit2) {
+        return kayit2 && String(kayit2.id) === osgbId;
+      })[0] || null;
+      if (!kurum) {
+        veri.kurumlar.push({
+          id: osgbId, ad: ad,
+          olusturma: veri.olusturma || new Date().toISOString()
+        });
+        degisti = true;
+      } else if (String(kurum.ad || '').trim() !== ad) {
+        kurum.ad = ad;
+        degisti = true;
+      }
+    }
+
+    if (degisti) { depo.kaydet(); }
+    return { kurum: ad, osgbId: osgbId, degisti: degisti };
+  };
+
   ISG.depo.personelKaydet = function (kayit) {
     var veri = depo.al();
     kayit.sicil = String(kayit.sicil || '');

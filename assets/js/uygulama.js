@@ -139,6 +139,21 @@
     UI.saglikToplu = null;
   }
 
+  /* FAZ-3.11: seçili işyeri kapsamı (`UI.kapsam`) artık görünür işyerleri
+     listesinde yoksa temizlenir. Aynı tarayıcıda önceki OSGB oturumundan
+     kalan işyeri kimliği filtre olarak kalmaz (aksi hâlde işyerleri ekranı
+     boş görünür, seçim hiçbir kayda karşılık gelmez). Dönüş: temizlendiyse true. */
+  function kapsamSeciminiDogrula() {
+    if (!UI.kapsam) { return false; }
+    var varMi = (veri().isyerleri || []).some(function (isyeri) {
+      return isyeri && String(isyeri.id) === String(UI.kapsam);
+    });
+    if (varMi) { return false; }
+    UI.kapsam = '';
+    kapsamDurumunuTemizle();
+    return true;
+  }
+
   function git(sayfa, kapsam) {
     if (typeof kapsam !== 'undefined') { UI.kapsam = kapsam; }
     if (aktifSayfa() === sayfa) { ciz(); }
@@ -192,10 +207,16 @@
     if (!rol) { return false; }
     if (YONETICI_SAYFALARI[sayfa]) {
       /* FAZ-3.8: yalnız `isyerleri` sayfası `isyeriYonetir` rolüne açıktır;
-         `ekip` ve `sistem` yönetim yetkisi (`yonetir`) ister. */
-      var sayfaAcik = (sayfa === 'isyerleri')
-        ? (rol.yonetir === true || rol.isyeriYonetir === true)
-        : rol.yonetir === true;
+         `ekip` ve `sistem` yönetim yetkisi (`yonetir`) ister.
+         FAZ-4.1: `ekip` sayfası ayrıca OSGB Müdürüne DAR kapıdan açılır
+         (`ekipYonetir` + pilot mod). Karar tek noktadan, `yetki.js`
+         `ekipKapisi()` üzerinden alınır; `sistem` sayfası kapalı kalır. */
+      var sayfaAcik;
+      if (sayfa === 'isyerleri') { sayfaAcik = (rol.yonetir === true || rol.isyeriYonetir === true); }
+      else if (sayfa === 'ekip') {
+        sayfaAcik = (rol.yonetir === true) ||
+          (typeof ISG.yetki.ekipKapisi === 'function' && ISG.yetki.ekipKapisi(rol) === true);
+      } else { sayfaAcik = rol.yonetir === true; }
       if (!sayfaAcik) { return false; }
     }
     if (sayfa === 'onaylar' && !(rol.onaylar || rol.id === 'yetkili')) { return false; }
@@ -366,6 +387,10 @@
     });
 
     rozetleriGuncelle();
+
+    /* FAZ-4.1: pilot ekip listesi yalnız #ekip ekranı açıldığında ve dar
+       ekip kapısı açıkken bir kez okunur (giriş akışında ek istek yok). */
+    if (sayfa === 'ekip' && izinli && !UI.pilotEkipYuklendi) { pilotEkipListesiYenile(); }
 
     var katla = el('menuKatla');
     if (katla) {
@@ -3500,6 +3525,10 @@
       case 'kullanici-yeni':
         kullaniciAc('');
         break;
+      /* FAZ-4.1: pilot OSGB ekip üyesi ekleme diyaloğu (kayıt sunucuda). */
+      case 'ekip-uye-ekle':
+        uyeEkleAc();
+        break;
       case 'kullanici-duzenle':
         kullaniciAc(id);
         break;
@@ -3836,6 +3865,237 @@
     } catch (hata) {
       uyariGoster('kullaniciUyari', hata.message);
     }
+  }
+
+  /* ---------- FAZ-4.1: OSGB ekip üyesi ekleme (pilot) ----------
+
+     `#ekip` ekranındaki "Üye Ekle" diyaloğu. Kayıt istemcide DEPOYA YAZMAZ:
+     `ISG.bulut.pilot.ekipUyeEkle()` üyeyi `ekip-uye-ekle` Edge Function'ına
+     gönderir (Bearer JWT; rol/OSGB/işyeri doğrulaması sunucuda). Buradaki
+     kontroller kullanıcıyı boşuna tur atmaktan kurtarmak içindir; asıl
+     karar sunucudadır. Parola ÜRETİLMEZ/İSTENMEZ: üye, e-posta ile gönderilen
+     tek kullanımlık bağlantıyla şifresini kendisi belirler. */
+
+  /* Eklenebilir üye tipleri → 02 şemasındaki (rol, nitelik) çifti. */
+  var UYE_EKLE_TIPLERI = {
+    isyeriYetkilisi: { rol: 'yonetici', nitelik: '', ad: 'İşyeri Yetkilisi' },
+    isgUzmani: { rol: 'yetkili', nitelik: 'isgUzmani', ad: 'İSG Uzmanı' },
+    isyeriHekimi: { rol: 'yetkili', nitelik: 'isyeriHekimi', ad: 'İşyeri Hekimi' },
+    dsp: { rol: 'yetkili', nitelik: 'dsp', ad: 'DSP' },
+    goruntuleyici: { rol: 'goruntuleyici', nitelik: '', ad: 'Görüntüleyici' }
+  };
+  var UYE_EKLE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  var UYE_EKLE_TARIH = /^\d{4}-\d{2}-\d{2}$/;
+  var UYE_EKLE_EPOSTA = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+  var pilotEkipIstegi = null;
+
+  /* Ekip üye ekleme kapısı: pilot mod + açık pilot oturum + dar ekip kapısı
+     (`yetki.js ekipKapisi()`). Üçünden biri yoksa form açılmaz, istek de
+     atılmaz (fail-closed). */
+  function pilotEkipKullanilabilir() {
+    var b = ISG.bulut;
+    var pilot = b && b.pilot;
+    if (!pilot || typeof pilot.modu !== 'function' || pilot.modu() !== true) { return false; }
+    if (typeof pilot.oturumVar === 'function' && pilot.oturumVar() !== true) { return false; }
+    if (typeof pilot.ekipUyeEkle !== 'function') { return false; }
+    return typeof ISG.yetki.ekipKapisi === 'function' && ISG.yetki.ekipKapisi() === true;
+  }
+
+  function pilotEkipOsgbId() {
+    var b = ISG.bulut;
+    var pilot = b && b.pilot;
+    if (!pilot || typeof pilot.osgbId !== 'function') { return ''; }
+    var kimlik = String(pilot.osgbId() || '').trim();
+    return UYE_EKLE_UUID.test(kimlik) ? kimlik : '';
+  }
+
+  /* Yalnız kullanıcının KENDİ OSGB'sindeki, bulut karşılığı (`bulutUuid`)
+     olan işyerleri seçilebilir: sunucu `isyeri_ids` içindeki her uuid'yi
+     `isg_isyeri` tablosunda `osgb_id = hedef` + `aktif` diye doğrular. */
+  function uyeEkleIsyeriKutulari() {
+    var osgb = pilotEkipOsgbId();
+    var isyerleri = (veri().isyerleri || []).filter(function (isyeri) {
+      if (!isyeri || typeof isyeri !== 'object') { return false; }
+      if (!UYE_EKLE_UUID.test(String(isyeri.bulutUuid || '').trim())) { return false; }
+      if (osgb && String(isyeri.kurumId || '').trim().toLowerCase() !== osgb) { return false; }
+      return true;
+    });
+    if (!isyerleri.length) {
+      return '<p class="form-uyari" role="alert">Bu OSGB için bulutla eşitlenmiş işyeri yok. ' +
+        'Önce İşyerleri ekranından işyeri ekleyin; üye ancak bir işyerine bağlanabilir.</p>';
+    }
+    return isyerleri.map(function (isyeri) {
+      return '<label><input type="checkbox" class="uye-ekle-isyeri" value="' +
+        B.kacis(String(isyeri.bulutUuid).toLowerCase()) + '">' +
+        '<span><strong>' + B.kacis(isyeri.ad) + '</strong>' +
+        '<small>' + B.kacis(isyeri.sehir || isyeri.bolum || '—') + '</small></span></label>';
+    }).join('');
+  }
+
+  /* Üye tipine göre dinamik alanlar: İSG uzmanı → uzman sınıfı (A/B/C);
+     hekim/DSP → belge bitiş tarihi; diğerleri → hiçbiri. Gizli alan hem
+     `hidden` hem `disabled` olur (FormData'ya girmez). */
+  function uyeEkleAlanlari(tip) {
+    var form = el('uyeEkleForm');
+    var secim = UYE_EKLE_TIPLERI[tip] || UYE_EKLE_TIPLERI.isyeriYetkilisi;
+    var sinifAlani = el('uyeEkleSinifAlani');
+    var belgeAlani = el('uyeEkleBelgeAlani');
+    var sinifGerekli = secim.nitelik === 'isgUzmani';
+    var belgeGerekli = secim.nitelik === 'isyeriHekimi' || secim.nitelik === 'dsp';
+    if (sinifAlani) { sinifAlani.hidden = !sinifGerekli; }
+    if (belgeAlani) { belgeAlani.hidden = !belgeGerekli; }
+    if (form && form.elements) {
+      if (form.elements.uzmanSinifi) {
+        form.elements.uzmanSinifi.disabled = !sinifGerekli;
+        if (!sinifGerekli) { form.elements.uzmanSinifi.value = ''; }
+      }
+      if (form.elements.belgeBitis) {
+        form.elements.belgeBitis.disabled = !belgeGerekli;
+        if (!belgeGerekli) { form.elements.belgeBitis.value = ''; }
+      }
+    }
+  }
+
+  function uyeEkleAlanHata(form, alanAdi, mesaj) {
+    uyariGoster('uyeEkleUyari', mesaj);
+    var alan = form && form.elements ? form.elements[alanAdi] : null;
+    if (!alan) { return; }
+    alan.setAttribute('aria-invalid', 'true');
+    if (typeof alan.focus === 'function') {
+      try { alan.focus(); } catch (hata) { /* yok say */ }
+    }
+  }
+
+  function uyeEkleAc() {
+    var form = el('uyeEkleForm');
+    if (!form) { return; }
+    if (!pilotEkipKullanilabilir()) {
+      B.bildir('Üye ekleme yalnız pilot modda ve yetkili hesaplarla kullanılabilir.', 'uyari');
+      return;
+    }
+    form.reset();
+    if (form.elements.rol) { form.elements.rol.value = 'isyeriYetkilisi'; }
+    var isyeriKutusu = el('uyeEkleIsyerleri');
+    if (isyeriKutusu) { isyeriKutusu.innerHTML = uyeEkleIsyeriKutulari(); }
+    uyeEkleAlanlari('isyeriYetkilisi');
+    uyariGoster('uyeEkleUyari', '');
+    alanUyariTemizle(form);
+    diyalogAc(el('uyeEkleDiyalog'), form.elements.eposta);
+  }
+
+  /* Form gönderimi: istemci doğrulaması → `bulut.pilot.ekipUyeEkle()`.
+     Başarıda diyalog kapanır, açıklayıcı bildirim çıkar ve ekip listesi
+     buluttan yeniden okunur; hatada sunucu gövdesi TAŞINMAZ (tek kapı:
+     `pilot.hataMetni`) ve form açık kalır. */
+  function uyeEkleKaydet(form) {
+    alanUyariTemizle(form);
+    uyariGoster('uyeEkleUyari', '');
+    if (!pilotEkipKullanilabilir()) {
+      uyariGoster('uyeEkleUyari', 'Üye ekleme yalnız pilot modda ve yetkili hesaplarla kullanılabilir.');
+      return;
+    }
+    var data = formVerisi(form);
+    var tip = String(form.elements.rol ? form.elements.rol.value : '');
+    var secim = UYE_EKLE_TIPLERI[tip];
+    if (!secim) { uyariGoster('uyeEkleUyari', 'Geçerli bir üye tipi seçin.'); return; }
+
+    var eposta = String(data.eposta || '').trim().toLowerCase();
+    if (!eposta || eposta.length > 254 || !UYE_EKLE_EPOSTA.test(eposta)) {
+      uyeEkleAlanHata(form, 'eposta', 'Geçerli bir e-posta adresi girin.');
+      return;
+    }
+    var adSoyad = String(data.adSoyad || '').trim();
+    if (adSoyad.length < 2 || adSoyad.length > 120) {
+      uyeEkleAlanHata(form, 'adSoyad', 'Ad soyad 2–120 karakter olmalı.');
+      return;
+    }
+    var secili = [];
+    Array.prototype.forEach.call(form.querySelectorAll('.uye-ekle-isyeri:checked'), function (kutu) {
+      secili.push(String(kutu.value || '').toLowerCase());
+    });
+    if (!secili.length) {
+      uyariGoster('uyeEkleUyari', 'En az bir işyeri seçin.');
+      return;
+    }
+    var sinif = String(data.uzmanSinifi || '');
+    if (secim.nitelik === 'isgUzmani' && ['A', 'B', 'C'].indexOf(sinif) < 0) {
+      uyeEkleAlanHata(form, 'uzmanSinifi', 'İSG uzmanı için uzman sınıfı (A/B/C) seçin.');
+      return;
+    }
+    var belge = String(data.belgeBitis || '');
+    if (secim.nitelik === 'isgUzmani' || secim.nitelik === '') { belge = ''; }
+    if (belge && !UYE_EKLE_TARIH.test(belge)) {
+      uyeEkleAlanHata(form, 'belgeBitis', 'Belge bitiş tarihi YYYY-AA-GG biçiminde olmalı.');
+      return;
+    }
+    var bas = String(data.baslangicTarihi || '');
+    var bit = String(data.bitisTarihi || '');
+    if (bas && !UYE_EKLE_TARIH.test(bas)) {
+      uyeEkleAlanHata(form, 'baslangicTarihi', 'Başlangıç tarihi YYYY-AA-GG biçiminde olmalı.');
+      return;
+    }
+    if (bit && !UYE_EKLE_TARIH.test(bit)) {
+      uyeEkleAlanHata(form, 'bitisTarihi', 'Bitiş tarihi YYYY-AA-GG biçiminde olmalı.');
+      return;
+    }
+    if (bas && bit && bit < bas) {
+      uyeEkleAlanHata(form, 'bitisTarihi', 'Bitiş tarihi başlangıçtan önce olamaz.');
+      return;
+    }
+
+    var pilot = ISG.bulut.pilot;
+    var dugme = form.querySelector('button[type="submit"]');
+    if (dugme) { dugme.disabled = true; }
+    var bitir = function () { if (dugme) { dugme.disabled = false; } };
+    pilot.ekipUyeEkle({
+      eposta: eposta,
+      ad_soyad: adSoyad,
+      rol: secim.rol,
+      nitelik: secim.nitelik || null,
+      uzman_sinifi: secim.nitelik === 'isgUzmani' ? sinif : null,
+      belge_bitis: belge || null,
+      isyeri_ids: secili,
+      baslangic_tarihi: bas || null,
+      bitis_tarihi: bit || null
+    }).then(function (sonuc) {
+      bitir();
+      if (!sonuc || sonuc.tamam !== true) {
+        uyariGoster('uyeEkleUyari', 'Üye eklenemedi; lütfen yeniden deneyin.');
+        return null;
+      }
+      diyalogKapat(el('uyeEkleDiyalog'));
+      B.bildir('Üye eklendi: ' + secim.ad + ' · ' + B.sayi(secili.length) +
+        ' işyeri. Şifre belirleme bağlantısı e-posta ile gönderildi.', 'basari');
+      return pilotEkipListesiYenile(true);
+    }, function (hata) {
+      bitir();
+      var metin = (typeof pilot.hataMetni === 'function')
+        ? pilot.hataMetni(hata) : 'Üye eklenemedi; lütfen yeniden deneyin.';
+      uyariGoster('uyeEkleUyari', metin);
+      return null;
+    });
+  }
+
+  /* Pilot ekip listesini buluttan okur (`ISG.ui.pilotEkip`). Yalnız dar
+     ekip kapısı açıkken ve pilot oturumda çalışır; aynı anda tek istek
+     vardır (çift çizim ikinci GET üretmez). Liste değiştiyse ve #ekip
+     ekranı açıksa bir kez yeniden çizilir. */
+  function pilotEkipListesiYenile(zorla) {
+    if (!pilotEkipKullanilabilir()) { return Promise.resolve(null); }
+    if (pilotEkipIstegi && !zorla) { return pilotEkipIstegi; }
+    pilotEkipIstegi = ISG.bulut.pilot.ekipListele().then(function (sonuc) {
+      pilotEkipIstegi = null;
+      var yeni = (sonuc && Array.isArray(sonuc.uyeler)) ? sonuc.uyeler : [];
+      var degisti = JSON.stringify(UI.pilotEkip || []) !== JSON.stringify(yeni);
+      UI.pilotEkip = yeni;
+      UI.pilotEkipYuklendi = true;
+      if (degisti && aktifSayfa() === 'ekip') { ciz(); }
+      return sonuc;
+    }, function () {
+      pilotEkipIstegi = null;
+      return null;
+    });
+    return pilotEkipIstegi;
   }
 
   /* ---------- Bulut eşitleme arayüzü ---------- */
@@ -4192,6 +4452,25 @@
 
   function formlariBagla() {
     formuBagla('kullaniciForm', kullaniciKaydetIsle);
+
+    /* FAZ-4.1: pilot ekip üyesi ekleme formu. Üye tipi değişince dinamik
+       alanlar (uzman sınıfı / belge bitişi) güncellenir; `aria-invalid`
+       işareti düzeltilen alandan kaldırılır. */
+    formuBagla('uyeEkleForm', uyeEkleKaydet);
+    var uyeEkleForm = el('uyeEkleForm');
+    if (uyeEkleForm) {
+      if (uyeEkleForm.elements.rol) {
+        uyeEkleForm.elements.rol.addEventListener('change', function () {
+          uyeEkleAlanlari(String(uyeEkleForm.elements.rol.value || ''));
+        });
+      }
+      uyeEkleForm.addEventListener('input', function (olay) {
+        var hedef = olay.target;
+        if (hedef && hedef.getAttribute && hedef.getAttribute('aria-invalid') === 'true') {
+          hedef.removeAttribute('aria-invalid');
+        }
+      });
+    }
 
     /* P0-B.1: nitelik değişince belge alanlarının görünürlüğü ve pasifliği
        güncellenir. Düzeltilen alandan `aria-invalid` işareti de kaldırılır:
@@ -5016,7 +5295,13 @@
      (`isg_osgb` + `isg_isyeri`). Yalnız pilot mod + açık pilot oturumunda
      çalışır; `Bearer <access_token>` kullanılır. Eski GitHub Pages
      (`liosxpgtdbtpharkirmt`) ve yerel çevrimdışı modda HİÇ istek atılmaz.
-     Hata sessiz geçilir: durum satırı zaten "oturum gerekli" yazar. */
+     Hata sessiz geçilir: durum satırı zaten "oturum gerekli" yazar.
+
+     FAZ-3.11: kapsam okuması kurum adını da yerel `ayarlar.kurum` alanına
+     eşitler (`kapsam.kurum`). Ad değiştiyse ekran bir kez yeniden çizilir;
+     okuma başarısızsa eski kurum adı TEMİZLENİR (fail-closed) ve önceki
+     oturumdan kalan işyeri seçimi (`UI.kapsam`) görünür kapsamda değilse
+     boşaltılır. */
   function pilotKapsamOkuTetikle() {
     var b = ISG.bulut;
     var pilot = b && b.pilot;
@@ -5027,15 +5312,27 @@
       /* FAZ-3.6: kapsam okumasından sonra `isg_isyeri` satırları yerel
          işyerleri listesiyle eşitlenir (bulut uuid ↔ yerel `id`). Satırlar
          kapsam okumasından geldiği için İKİNCİ bir okuma isteği atılmaz.
-         Yalnız yeni/değişen kayıt varsa ekran bir kez yenilenir; hata sessiz
-         geçilir (durum satırı zaten "oturum gerekli" yazar). Eski modda bu
-         adım HİÇ çalışmaz: kapılar yukarıdaki sırayı korur. */
-      if (typeof pilot.isyeriEsitle !== 'function') { return; }
+         Yalnız yeni/değişen kayıt, kurum adı ya da kapsam seçimi değiştiyse
+         ekran bir kez yenilenir; hata sessiz geçilir (durum satırı zaten
+         "oturum gerekli" yazar). Eski modda bu adım HİÇ çalışmaz: kapılar
+         yukarıdaki sırayı korur. */
+      var kurumDegisti = !!(kapsam && kapsam.kurum && kapsam.kurum.degisti);
+      var yenile = function (ekDegisim) {
+        var secimTemizlendi = kapsamSeciminiDogrula();
+        if (kurumDegisti || secimTemizlendi || ekDegisim) { ciz(); }
+      };
+      if (typeof pilot.isyeriEsitle !== 'function') { yenile(false); return; }
       var satirlar = (kapsam && Array.isArray(kapsam.isyeri)) ? kapsam.isyeri : null;
       pilot.isyeriEsitle(satirlar).then(function (sonuc) {
-        if (sonuc && sonuc.degisen > 0) { ciz(); }
-      }, function () { /* sessiz */ });
-    }, function () { /* sessiz */ });
+        yenile(!!(sonuc && sonuc.degisen > 0));
+      }, function () { yenile(false); });
+    }, function () {
+      /* FAZ-3.11 (fail-closed): kapsam okunamadı; önceki oturumdan kalan
+         kurum adı başlıkta/kurum şeridinde bırakılmaz. */
+      if (typeof pilot.kurumEsitle !== 'function') { return; }
+      var temiz = pilot.kurumEsitle([]);
+      if (temiz && temiz.degisti) { ciz(); }
+    });
   }
 
   /* Oturum açıldıktan sonra arayüzü hazırlar ve ilk çizimi yapar. */
@@ -5103,7 +5400,10 @@
     saglikTopluDiyalogCiz: saglikTopluDiyalogCiz,
     saglikTopluDurum: function () { return UI.saglikToplu; },
     saglikSablon: saglikSablon,
-    saglikExcel: saglikExcel
+    saglikExcel: saglikExcel,
+    /* FAZ-3.11: giriş sonrası pilot kapsam okuması (kurum adı + işyeri
+       eşitlemesi + kapsam seçimi doğrulaması) tek kapıdan tetiklenir. */
+    pilotKapsamOkuTetikle: pilotKapsamOkuTetikle
   };
 
   if (document.readyState === 'loading') {

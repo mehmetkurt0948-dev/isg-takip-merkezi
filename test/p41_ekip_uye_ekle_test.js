@@ -1,0 +1,782 @@
+/* İSG Takip Merkezi — FAZ-4.1 · OSGB bazlı ekip yönetimi testi
+   (`ekip-uye-ekle` Edge Function + `#ekip` "Üye Ekle" akışı)
+
+   Ağsız/mocked: sahte Supabase GoTrue/PostgREST + sahte Edge Function ucu.
+   Canlı ağa HİÇ istek gitmez; bütün kimlikler sentetiktir.
+
+   Kanıtlanan davranışlar:
+     S1) Edge Function saf doğrulama katmanı (`supabase/functions/ekip-uye-ekle/
+         dogrulama.ts`) NODE'DA AYNI dosyadan çalıştırılır (tip soyma):
+         · çağıran kapısı: aktif üyelik + rol ∈ {osgbMuduru, sistemYoneticisi};
+           yetkili/goruntuleyici/pasif üyelik → ret (`rol_yok`).
+         · hedef OSGB: osgbMuduru için DAİMA çağıranın kendi `osgb_id`'si;
+           gövdedeki `osgb_id` YOK SAYILIR. sistemYoneticisi için uuid zorunlu.
+         · eklenebilir roller: yalnız yonetici | yetkili | goruntuleyici;
+           `sistemYoneticisi` / `osgbMuduru` istenirse ret.
+         · nitelik / uzman_sinifi / belge_bitis kısıtları (02 şemasıyla aynı).
+         · işyeri kapsamı: tek bir yabancı/bulunamayan/pasif işyeri tüm isteği
+           reddeder (kapsam_disi).
+         · CORS: yalnız üretim sitesi + localhost; joker `*` YOK.
+         · denetim kaydı: modul='ekip', tur='uye_ekle', özet PII'siz.
+     K1) İstemci kapıları: `ROLLER.osgbMuduru.ekipYonetir === true`; `yonetir`,
+         `onaylar`, `dogrudanYazar` false, `saltOkunur` true KALIR; K-03=A
+         sağlık okuma/yazma/dışa aktarma kapalı kalır.
+     K2) `#ekip` pilot modda OSGB Müdürüne dar kapıdan açılır ("Üye Ekle"),
+         yerel kullanıcı listesi/düğmeleri ve `#sistem` kapalı kalır. Pilot
+         dışı modda `#ekip` yine "Erişim yok" (eski davranış korunur).
+     K3) "Üye Ekle" diyaloğu: işyeri kutuları YALNIZ kendi OSGB'sinin bulut
+         karşılığı olan işyerleri (uuid değeri); üye tipine göre dinamik alanlar
+         (uzman sınıfı / belge bitişi) açılıp kapanır.
+     K4) Form gönderimi: `POST https://pilot-test.supabase.co/functions/v1/
+         ekip-uye-ekle` + `Authorization: Bearer <access_token>` + `apikey`
+         (publishable). Gövde 02 şemasına uygun; `osgb_id` çağırandan ALINMAZ.
+         Başarıda diyalog kapanır, açıklayıcı bildirim çıkar, ekip listesi
+         buluttan yeniden okunur.
+     K5) Sunucu reddi (403) sabit/güvenli mesajla gösterilir; sunucunun
+         `message`/`hint` alanları ekrana TAŞINMAZ, diyalog açık kalır.
+     K6) İstemciden rol yükseltme denemesi (`rol: 'sistemYoneticisi'`) istek
+         ATILMADAN reddedilir.
+     K7) Kaynak taraması: istemcide `service_role`/`sb_secret_` yok, yeni formda
+         parola alanı yok, Edge Function `console.log` ile token/PII yazmıyor,
+         CORS'ta joker origin yok, `_headers` CSP `connect-src` Edge Function
+         adresini (`https://*.supabase.co`) zaten kapsıyor.
+
+   Çalıştırma: node test/p41_ekip_uye_ekle_test.js
+   (Node ≥ 22.22: `.ts` dosyası tip soyma ile doğrudan import edilir; Node'un
+   "MODULE_TYPELESS_PACKAGE_JSON" uyarısı bilgilendirmedir, hata değildir.) */
+const fs = require('fs');
+const path = require('path');
+const { pathToFileURL } = require('url');
+const { JSDOM, VirtualConsole } = require('jsdom');
+
+const KOK = path.join(__dirname, '..');
+process.on('uncaughtException', (hata) => {
+  console.error('BEKLENMEDIK HATA: ' + ((hata && hata.stack) || hata));
+  process.exit(1);
+});
+const dosyaOku = (goreli) => fs.readFileSync(path.join(KOK, goreli), 'utf8');
+function ok(kosul, ad, ek) {
+  console.log((kosul ? 'PASS' : 'FAIL') + ': ' + ad + (ek ? ' | ' + ek : ''));
+  if (!kosul) { process.exitCode = 1; }
+  return !!kosul;
+}
+const bekle = (ms) => new Promise((coz) => setTimeout(coz, ms));
+async function hataYakala(islev) {
+  try { await islev(); } catch (hata) { return hata; }
+  return null;
+}
+
+/* Üretim sayfasıyla aynı sırada yüklenen betikler */
+const indexMetni = dosyaOku('index.html');
+const ISG_SCRIPTLER = [];
+indexMetni.replace(/<script[^>]+src="(assets\/js\/[^"'?]+)/g, function (_eslesme, yol) {
+  ISG_SCRIPTLER.push(yol);
+  return _eslesme;
+});
+
+/* Sentetik kimlikler: gerçek proje/anahtar/kullanıcı KULLANILMAZ. */
+const JWT_BASLIK = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9';
+const ANON_JWT = JWT_BASLIK + '.eyJyb2xlIjoiYW5vbiJ9.pilot-test-imza-0123456789';
+const PILOT_KIMLIK = {
+  url: 'https://pilot-test.supabase.co', anahtar: ANON_JWT,
+  oda: 'pilot-test-oda', sifreAktarimi: false
+};
+const ESKI_PROJE_KIMLIGI = {
+  url: 'https://liosxpgtdbtpharkirmt.supabase.co', anahtar: ANON_JWT,
+  oda: 'eski-oda', sifreAktarimi: false
+};
+const AUTH_UID = 'auth-uid-p41';
+const OSGB_UUID = '11111111-1111-4111-8111-111111111111';
+const BASKA_OSGB = '99999999-9999-4999-8999-999999999999';
+const ISYERI_UUID = '22222222-2222-4222-8222-222222222222';
+const YABANCI_UUID = '33333333-3333-4333-8333-333333333333';
+const TOKEN = 'tok-p41-A';
+const REFRESH = 'refresh-p41-A1';
+
+function yanitla(govde, kod) {
+  return {
+    ok: (kod || 200) < 400,
+    status: kod || 200,
+    headers: { get: () => null },
+    text: () => Promise.resolve((govde === null || govde === undefined) ? '' : JSON.stringify(govde))
+  };
+}
+const PENCELER = [];
+function hepsiniKapat() {
+  PENCELER.forEach(function (dom) { try { dom.window.close(); } catch (hata) { /* yok say */ } });
+  PENCELER.length = 0;
+}
+function uclari(gunluk, parca) { return gunluk.filter((k) => k.url.indexOf(parca) >= 0); }
+
+function pencereKur(secenek) {
+  const sec = secenek || {};
+  const sanal = new VirtualConsole();
+  sanal.on('jsdomError', (e) => {
+    if (!/Not implemented/.test(String(e && e.message))) { console.log('JSDOMERR: ' + (e && e.message)); }
+  });
+  const dom = new JSDOM(indexMetni, {
+    url: 'https://pilot.example/', runScripts: 'outside-only',
+    pretendToBeVisual: true, virtualConsole: sanal
+  });
+  const pencere = dom.window;
+  PENCELER.push(dom);
+  pencere.matchMedia = pencere.matchMedia || ((sorgu) => ({
+    matches: false, media: sorgu, onchange: null,
+    addEventListener() {}, removeEventListener() {},
+    addListener() {}, removeListener() {}, dispatchEvent() { return false; }
+  }));
+  pencere.scrollTo = () => {};
+  pencere.HTMLElement.prototype.scrollIntoView = () => {};
+
+  const gunluk = [];
+  const durum = {
+    tokenGovde: {
+      access_token: TOKEN, refresh_token: REFRESH, expires_in: 3600,
+      user: {
+        id: AUTH_UID, email: 'pilot@test.local',
+        user_metadata: { ad_soyad: 'Pilot Yönetici', gorev: 'Sistem yöneticisi' }
+      }
+    },
+    uyelikSatirlari: [{
+      id: 'uy-1', user_id: AUTH_UID, osgb_id: OSGB_UUID, rol: 'sistemYoneticisi',
+      nitelik: null, uzman_sinifi: null, belge_bitis: null, aktif: true
+    }],
+    osgbSatirlari: [{ id: OSGB_UUID, ad: 'Pilot OSGB', aktif: true }],
+    isyeriSatirlari: [{
+      id: ISYERI_UUID, osgb_id: OSGB_UUID, ad: 'Pilot İşyeri',
+      tehlike_sinifi: 'tehlikeli', aktif: true
+    }],
+    /* `isg_uyelik` / `isg_uyelik_isyeri` (ekip listesi) yanıtları */
+    ekipUyeleri: [{
+      user_id: AUTH_UID, rol: 'osgbMuduru', nitelik: null,
+      uzman_sinifi: null, belge_bitis: null, aktif: true
+    }],
+    ekipAtamalari: [{ user_id: AUTH_UID, isyeri_id: ISYERI_UUID, erisim_izni: true }],
+    /* Edge Function yanıtı */
+    fonksiyonDurum: 200,
+    fonksiyonGovde: null,
+    fonksiyonGovdeMetni: null,
+    fonksiyonIstekleri: []
+  };
+  pencere.fetch = function (adres, istek) {
+    const url = String(adres);
+    const yontem = (istek && istek.method) || 'GET';
+    let govde = null;
+    try { govde = (istek && istek.body) ? JSON.parse(istek.body) : null; } catch (hata) { govde = null; }
+    gunluk.push({ url: url, yontem: yontem, basliklar: (istek && istek.headers) || {}, govde: govde });
+    if (url.indexOf('/functions/v1/ekip-uye-ekle') >= 0) {
+      durum.fonksiyonIstekleri.push({ url: url, basliklar: (istek && istek.headers) || {}, govde: govde });
+      if (durum.fonksiyonGovdeMetni !== null) {
+        return Promise.resolve({
+          ok: durum.fonksiyonDurum < 400, status: durum.fonksiyonDurum,
+          headers: { get: () => null },
+          text: () => Promise.resolve(String(durum.fonksiyonGovdeMetni))
+        });
+      }
+      if (durum.fonksiyonDurum >= 400) {
+        return Promise.resolve(yanitla({ message: 'gizli sunucu mesaji', hint: 'gizli ipucu' }, durum.fonksiyonDurum));
+      }
+      /* Sunucu davranışı taklidi: yeni üye İSTEK GÖVDESİNDEN türetilir. */
+      const eklenecek = {
+        rol: (govde && govde.rol) || 'yetkili',
+        nitelik: (govde && govde.nitelik) || null,
+        uzman_sinifi: (govde && govde.uzman_sinifi) || null,
+        belge_bitis: (govde && govde.belge_bitis) || null
+      };
+      durum.ekipUyeleri = durum.ekipUyeleri.concat([{
+        user_id: 'yeni-uye-1', rol: eklenecek.rol || 'yetkili',
+        nitelik: eklenecek.nitelik || null, uzman_sinifi: eklenecek.uzman_sinifi || null,
+        belge_bitis: eklenecek.belge_bitis || null, aktif: true
+      }]);
+      durum.ekipAtamalari = durum.ekipAtamalari.concat(
+        ((govde && Array.isArray(govde.isyeri_ids)) ? govde.isyeri_ids : []).map(function (id) {
+          return { user_id: 'yeni-uye-1', isyeri_id: id, erisim_izni: true };
+        }));
+      return Promise.resolve(yanitla(durum.fonksiyonGovde || {
+        tamam: true,
+        uye: { rol: eklenecek.rol || 'yetkili', nitelik: eklenecek.nitelik || null, isyeri_sayisi: 1 },
+        davet: true
+      }, 200));
+    }
+    if (url.indexOf('/auth/v1/token?grant_type=refresh_token') >= 0) {
+      return Promise.resolve(yanitla({
+        access_token: TOKEN, refresh_token: REFRESH, expires_in: 3600,
+        user: { id: AUTH_UID, email: 'pilot@test.local' }
+      }, 200));
+    }
+    if (url.indexOf('/auth/v1/token?grant_type=password') >= 0) {
+      return Promise.resolve(yanitla(durum.tokenGovde, 200));
+    }
+    if (url.indexOf('/auth/v1/logout') >= 0) { return Promise.resolve(yanitla({}, 204)); }
+    if (url.indexOf('/rest/v1/isg_uyelik_isyeri') >= 0) {
+      return Promise.resolve(yanitla(durum.ekipAtamalari, 200));
+    }
+    if (url.indexOf('/rest/v1/isg_uyelik') >= 0) {
+      /* Ekip listesi sorgusu kendi OSGB'sine süzer (`osgb_id=eq.`); giriş
+         akışındaki üyelik okuması `user_id=eq.` taşır. */
+      if (url.indexOf('osgb_id=eq.') >= 0) { return Promise.resolve(yanitla(durum.ekipUyeleri, 200)); }
+      return Promise.resolve(yanitla(durum.uyelikSatirlari, 200));
+    }
+    if (url.indexOf('/rest/v1/isg_osgb') >= 0) { return Promise.resolve(yanitla(durum.osgbSatirlari, 200)); }
+    if (url.indexOf('/rest/v1/isg_isyeri') >= 0) { return Promise.resolve(yanitla(durum.isyeriSatirlari, 200)); }
+    if (url.indexOf('/rest/v1/isg_denetim_iz') >= 0) { return Promise.resolve(yanitla([], 201)); }
+    return Promise.resolve(yanitla({ message: 'beklenmeyen uc' }, 404));
+  };
+
+  const kimlik = sec.kimlik === undefined ? PILOT_KIMLIK : sec.kimlik;
+  ISG_SCRIPTLER.forEach((yol) => {
+    pencere.eval(dosyaOku(yol));
+    if (/bulut-kimlik\.js$/.test(yol)) {
+      pencere.eval('window.ISG_KIMLIK = ' + JSON.stringify(kimlik) + ';');
+    }
+  });
+  if (!pencere.document.getElementById('girisEposta')) { pencere.ISG.giris.baslat(); }
+  return { pencere: pencere, ISG: pencere.ISG, gunluk: gunluk, durum: durum, doc: pencere.document };
+}
+
+function formuGonder(pencere, eposta, sifre) {
+  const belge = pencere.document;
+  belge.getElementById('girisEposta').value = eposta;
+  belge.getElementById('girisSifre').value = sifre;
+  belge.getElementById('girisForm').dispatchEvent(
+    new pencere.Event('submit', { bubbles: true, cancelable: true }));
+  return belge.getElementById('girisForm');
+}
+
+/* Pilot giriş (sistem yöneticisi) → oturum + ilk kapsam okuması. */
+async function pilotGiris(kurulum) {
+  formuGonder(kurulum.pencere, 'pilot@test.local', 'dogru-sifre');
+  await bekle(240);
+  return kurulum;
+}
+
+/* OSGB Müdürü oturumu: pilot yansıma kaydı + `girisSonrasi` (kapsam okuması
+   ve işyeri eşitlemesi). */
+async function mudurOturumu(kurulum) {
+  kurulum.ISG.depo.pilotKullaniciKaydet({
+    pilotUserId: 'mudur-p41', eposta: 'mudur@test.local', adSoyad: 'Pilot Müdür',
+    rol: 'osgbMuduru', osgbId: OSGB_UUID
+  });
+  const kayit = kurulum.ISG.depo.kullaniciEpostaBul('mudur@test.local');
+  kurulum.ISG.yetki.oturumAc(kayit);
+  kurulum.ISG.uygulama.girisSonrasi();
+  await bekle(240);
+  return kayit;
+}
+
+(async function main() {
+  /* ================= S1: Edge Function saf doğrulama katmanı ============== */
+  const dogrulama = await import(pathToFileURL(
+    path.join(KOK, 'supabase/functions/ekip-uye-ekle/dogrulama.ts')).href);
+  ok(typeof dogrulama.cagiranKapisi === 'function' &&
+    typeof dogrulama.hedefOsgbBelirle === 'function' &&
+    typeof dogrulama.uyeIstegiDogrula === 'function' &&
+    typeof dogrulama.isyeriKapsamiDogrula === 'function' &&
+    typeof dogrulama.corsOriginIzinli === 'function',
+    'S1: dogrulama.ts Node tip-soyma ile yüklendi (aynı kaynak, kopya yok)');
+
+  /* S1a) Çağıran kapısı: fail-closed. */
+  const osgbAktif = [{
+    user_id: AUTH_UID, osgb_id: OSGB_UUID, rol: 'osgbMuduru', aktif: true
+  }];
+  const kapiMudur = dogrulama.cagiranKapisi(osgbAktif, AUTH_UID);
+  ok(kapiMudur.izinli === true && kapiMudur.rol === 'osgbMuduru' && kapiMudur.osgbId === OSGB_UUID,
+    'S1a: aktif osgbMuduru üyeliği kapıyı açar (kendi osgb_id)', JSON.stringify(kapiMudur));
+  const kapiSistem = dogrulama.cagiranKapisi([{
+    user_id: AUTH_UID, osgb_id: OSGB_UUID, rol: 'sistemYoneticisi', aktif: true
+  }], AUTH_UID);
+  ok(kapiSistem.izinli === true && kapiSistem.rol === 'sistemYoneticisi',
+    'S1a: aktif sistemYoneticisi kapıyı açar', JSON.stringify(kapiSistem));
+  const kapiYetkili = dogrulama.cagiranKapisi([{
+    user_id: AUTH_UID, osgb_id: OSGB_UUID, rol: 'yetkili', aktif: true
+  }], AUTH_UID);
+  ok(kapiYetkili.izinli === false && kapiYetkili.kod === 'rol_yok',
+    'S1a: yetkili rolü 403 (rol_yok) ile reddedilir', JSON.stringify(kapiYetkili));
+  const kapiPasif = dogrulama.cagiranKapisi([{
+    user_id: AUTH_UID, osgb_id: OSGB_UUID, rol: 'osgbMuduru', aktif: false
+  }], AUTH_UID);
+  ok(kapiPasif.izinli === false && kapiPasif.kod === 'rol_yok',
+    'S1a: pasif üyelik kapıyı AÇMAZ (fail-closed)');
+  const kapiBaskaKullanici = dogrulama.cagiranKapisi(osgbAktif, 'baska-uid');
+  ok(kapiBaskaKullanici.izinli === false,
+    'S1a: başka kullanıcının üyelik satırı kapıyı açmaz');
+  const kapiBozukOsgb = dogrulama.cagiranKapisi([{
+    user_id: AUTH_UID, osgb_id: 'uuid-degil', rol: 'osgbMuduru', aktif: true
+  }], AUTH_UID);
+  ok(kapiBozukOsgb.izinli === false && kapiBozukOsgb.kod === 'osgb_yok',
+    'S1a: osgb_id geçersizse osgbMuduru reddedilir (osgb_yok)');
+
+  /* S1b) Hedef OSGB: osgbMuduru için GÖVDEDEKİ DEĞER YOK SAYILIR. */
+  const hedefMudur = dogrulama.hedefOsgbBelirle('osgbMuduru', OSGB_UUID, BASKA_OSGB);
+  ok(hedefMudur.kod === '' && hedefMudur.osgbId === OSGB_UUID,
+    'S1b: osgbMuduru başka OSGB gönderemez — hedef DAİMA kendi OSGB’si',
+    JSON.stringify(hedefMudur));
+  const hedefSistem = dogrulama.hedefOsgbBelirle('sistemYoneticisi', OSGB_UUID, BASKA_OSGB);
+  ok(hedefSistem.kod === '' && hedefSistem.osgbId === BASKA_OSGB,
+    'S1b: sistemYoneticisi hedef OSGB’yi gövdeden verir (uuid doğrulanır)');
+  const hedefSistemYok = dogrulama.hedefOsgbBelirle('sistemYoneticisi', OSGB_UUID, 'yok');
+  ok(hedefSistemYok.kod === 'osgb_yok' && hedefSistemYok.osgbId === '',
+    'S1b: sistemYoneticisi geçersiz osgb_id gönderirse ret (osgb_yok)');
+  const hedefYetkili = dogrulama.hedefOsgbBelirle('yetkili', OSGB_UUID, OSGB_UUID);
+  ok(hedefYetkili.kod === 'rol_yok',
+    'S1b: yetkili rolü hedef OSGB belirleyemez (rol_yok)');
+
+  /* S1c) Eklenebilir roller: rol yükseltme reddedilir. */
+  ok(dogrulama.rolIzinliMi('yonetici') && dogrulama.rolIzinliMi('yetkili') &&
+    dogrulama.rolIzinliMi('goruntuleyici'),
+    'S1c: yonetici/yetkili/goruntuleyici eklenebilir');
+  ok(!dogrulama.rolIzinliMi('sistemYoneticisi') && !dogrulama.rolIzinliMi('osgbMuduru') &&
+    !dogrulama.rolIzinliMi('') && !dogrulama.rolIzinliMi(null),
+    'S1c: sistemYoneticisi / osgbMuduru / boş rol eklenemez (fail-closed)');
+
+  /* S1d) İstek gövdesi: 02 şeması kısıtlarıyla birebir. */
+  const uzmanSonuc = dogrulama.uyeIstegiDogrula({
+    eposta: ' Uzman@Ornek.INVALID ', ad_soyad: 'Test Uzman',
+    rol: 'yetkili', nitelik: 'isgUzmani', uzman_sinifi: 'A',
+    isyeri_ids: [ISYERI_UUID]
+  });
+  ok(uzmanSonuc.gecerli === true && uzmanSonuc.istek.eposta === 'uzman@ornek.invalid' &&
+    uzmanSonuc.istek.uzmanSinifi === 'A' && uzmanSonuc.istek.belgeBitis === null &&
+    uzmanSonuc.istek.isyeriIds.length === 1,
+    'S1d: geçerli İSG uzmanı paketi normalize edildi', JSON.stringify(uzmanSonuc));
+  const hekimSonuc = dogrulama.uyeIstegiDogrula({
+    eposta: 'hekim@ornek.invalid', ad_soyad: 'Test Hekim',
+    rol: 'yetkili', nitelik: 'isyeriHekimi', belge_bitis: '2028-02-29',
+    isyeri_ids: [ISYERI_UUID]
+  });
+  ok(hekimSonuc.gecerli === true && hekimSonuc.istek.belgeBitis === '2028-02-29' &&
+    hekimSonuc.istek.uzmanSinifi === null,
+    'S1d: işyeri hekimi + belge_bitis kabul edildi (artık yıl tarihi)');
+  const dspSonuc = dogrulama.uyeIstegiDogrula({
+    eposta: 'dsp@ornek.invalid', ad_soyad: 'Test DSP',
+    rol: 'yetkili', nitelik: 'dsp', isyeri_ids: [ISYERI_UUID]
+  });
+  ok(dspSonuc.gecerli === true && dspSonuc.istek.belgeBitis === null,
+    'S1d: DSP belgesiz (süresiz) kabul edildi');
+  const yetkiliSonuc = dogrulama.uyeIstegiDogrula({
+    eposta: 'ytk@ornek.invalid', ad_soyad: 'Isyeri Yetkilisi',
+    rol: 'yonetici', nitelik: null, isyeri_ids: [ISYERI_UUID]
+  });
+  const goruntuleyiciSonuc = dogrulama.uyeIstegiDogrula({
+    eposta: 'gor@ornek.invalid', ad_soyad: 'Goruntuleyici Kisi',
+    rol: 'goruntuleyici', isyeri_ids: [ISYERI_UUID],
+    baslangic_tarihi: '2026-01-01', bitis_tarihi: '2026-12-31'
+  });
+  ok(yetkiliSonuc.gecerli === true && yetkiliSonuc.istek.nitelik === null &&
+    goruntuleyiciSonuc.gecerli === true &&
+    goruntuleyiciSonuc.istek.baslangicTarihi === '2026-01-01' &&
+    goruntuleyiciSonuc.istek.bitisTarihi === '2026-12-31',
+    'S1d: işyeri yetkilisi (nitelik null) ve görüntüleyici + tarih aralığı kabul edildi');
+
+  function redKodu(govde) {
+    const s = dogrulama.uyeIstegiDogrula(govde);
+    return s.gecerli ? '' : s.kod;
+  }
+
+  ok(redKodu({ eposta: 'gecersiz', ad_soyad: 'Ad Soyad', rol: 'yetkili', nitelik: 'isgUzmani', uzman_sinifi: 'A', isyeri_ids: [ISYERI_UUID] }) === 'gecersiz_eposta',
+    'S1d: geçersiz e-posta reddedildi');
+  ok(redKodu({ eposta: 'a@b.invalid', ad_soyad: 'A', rol: 'yetkili', nitelik: 'isgUzmani', uzman_sinifi: 'A', isyeri_ids: [ISYERI_UUID] }) === 'gecersiz_ad',
+    'S1d: tek karakter ad reddedildi');
+  ok(redKodu({ eposta: 'a@b.invalid', ad_soyad: 'Ad Soyad', rol: 'sistemYoneticisi', isyeri_ids: [ISYERI_UUID] }) === 'rol_secilemez',
+    'S1d: sistemYoneticisi rolü isteği reddedildi (rol_secilemez)');
+  ok(redKodu({ eposta: 'a@b.invalid', ad_soyad: 'Ad Soyad', rol: 'osgbMuduru', isyeri_ids: [ISYERI_UUID] }) === 'rol_secilemez',
+    'S1d: osgbMuduru rolü isteği reddedildi (rol_secilemez)');
+  ok(redKodu({ eposta: 'a@b.invalid', ad_soyad: 'Ad Soyad', rol: 'yetkili', nitelik: null, isyeri_ids: [ISYERI_UUID] }) === 'gecersiz_nitelik',
+    'S1d: yetkili niteliksiz olamaz (gecersiz_nitelik)');
+  ok(redKodu({ eposta: 'a@b.invalid', ad_soyad: 'Ad Soyad', rol: 'goruntuleyici', nitelik: 'dsp', isyeri_ids: [ISYERI_UUID] }) === 'gecersiz_nitelik',
+    'S1d: görüntüleyici nitelik taşıyamaz');
+  ok(redKodu({ eposta: 'a@b.invalid', ad_soyad: 'Ad Soyad', rol: 'yetkili', nitelik: 'isgUzmani', isyeri_ids: [ISYERI_UUID] }) === 'gecersiz_sinif',
+    'S1d: İSG uzmanı uzman sınıfı olmadan eklenemez (gecersiz_sinif)');
+  ok(redKodu({ eposta: 'a@b.invalid', ad_soyad: 'Ad Soyad', rol: 'yetkili', nitelik: 'isgUzmani', uzman_sinifi: 'D', isyeri_ids: [ISYERI_UUID] }) === 'gecersiz_sinif',
+    'S1d: uzman sınıfı yalnız A/B/C (gecersiz_sinif)');
+  ok(redKodu({ eposta: 'a@b.invalid', ad_soyad: 'Ad Soyad', rol: 'yetkili', nitelik: 'isgUzmani', uzman_sinifi: 'A', belge_bitis: '2028-01-01', isyeri_ids: [ISYERI_UUID] }) === 'gecersiz_belge',
+    'S1d: İSG uzmanına belge_bitis yazılamaz (gecersiz_belge)');
+  ok(redKodu({ eposta: 'a@b.invalid', ad_soyad: 'Ad Soyad', rol: 'yetkili', nitelik: 'isyeriHekimi', uzman_sinifi: 'A', isyeri_ids: [ISYERI_UUID] }) === 'gecersiz_sinif',
+    'S1d: hekime uzman_sinifi yazılamaz (gecersiz_sinif)');
+  ok(redKodu({ eposta: 'a@b.invalid', ad_soyad: 'Ad Soyad', rol: 'yetkili', nitelik: 'dsp', belge_bitis: '2027-02-30', isyeri_ids: [ISYERI_UUID] }) === 'gecersiz_belge',
+    'S1d: takvimde olmayan belge_bitis reddedildi (2027-02-30)');
+  ok(redKodu({ eposta: 'a@b.invalid', ad_soyad: 'Ad Soyad', rol: 'yetkili', nitelik: 'dsp', belge_bitis: '31.12.2027', isyeri_ids: [ISYERI_UUID] }) === 'gecersiz_belge',
+    'S1d: YYYY-AA-GG dışı belge_bitis reddedildi');
+  ok(redKodu({ eposta: 'a@b.invalid', ad_soyad: 'Ad Soyad', rol: 'goruntuleyici', isyeri_ids: [] }) === 'gecersiz_isyeri',
+    'S1d: boş işyeri listesi reddedildi (gecersiz_isyeri)');
+  ok(redKodu({ eposta: 'a@b.invalid', ad_soyad: 'Ad Soyad', rol: 'goruntuleyici', isyeri_ids: ['uuid-degil'] }) === 'gecersiz_isyeri',
+    'S1d: uuid olmayan işyeri kimliği reddedildi');
+  ok(redKodu({ eposta: 'a@b.invalid', ad_soyad: 'Ad Soyad', rol: 'goruntuleyici', isyeri_ids: [ISYERI_UUID], baslangic_tarihi: '2026-12-31', bitis_tarihi: '2026-01-01' }) === 'gecersiz_tarih',
+    'S1d: bitiş < başlangıç reddedildi (gecersiz_tarih)');
+  ok(redKodu({ eposta: 'a@b.invalid', ad_soyad: 'Ad Soyad', rol: 'goruntuleyici', isyeri_ids: [ISYERI_UUID], baslangic_tarihi: '2026-13-01' }) === 'gecersiz_tarih',
+    'S1d: geçersiz ay reddedildi (2026-13-01)');
+  ok(redKodu(null) === 'gecersiz_istek' && redKodu('metin') === 'gecersiz_istek',
+    'S1d: nesne olmayan gövde reddedildi');
+
+  /* S1e) İşyeri kapsamı: tek bir yabancı/bulunamayan/pasif işyeri tüm isteği
+     reddeder. */
+  const isyeriSatirlari = [
+    { id: ISYERI_UUID, osgb_id: OSGB_UUID, aktif: true },
+    { id: YABANCI_UUID, osgb_id: BASKA_OSGB, aktif: true }
+  ];
+  const kapsamTamam = dogrulama.isyeriKapsamiDogrula([ISYERI_UUID], isyeriSatirlari, OSGB_UUID);
+  ok(kapsamTamam.tamam === true, 'S1e: kendi OSGB işyeri kapsam denetiminden geçti');
+  const kapsamYabanci = dogrulama.isyeriKapsamiDogrula([ISYERI_UUID, YABANCI_UUID], isyeriSatirlari, OSGB_UUID);
+  ok(kapsamYabanci.tamam === false && kapsamYabanci.kod === 'kapsam_disi',
+    'S1e: başka OSGB’nin işyeri listede varsa TÜM istek reddedilir (kapsam_disi)');
+  const kapsamBulunamadi = dogrulama.isyeriKapsamiDogrula(
+    ['44444444-4444-4444-8444-444444444444'], isyeriSatirlari, OSGB_UUID);
+  ok(kapsamBulunamadi.tamam === false && kapsamBulunamadi.kod === 'kapsam_disi',
+    'S1e: bulunamayan işyeri reddedildi (kapsam_disi)');
+  const kapsamPasif = dogrulama.isyeriKapsamiDogrula(
+    [ISYERI_UUID], [{ id: ISYERI_UUID, osgb_id: OSGB_UUID, aktif: false }], OSGB_UUID);
+  ok(kapsamPasif.tamam === false && kapsamPasif.kod === 'kapsam_disi',
+    'S1e: pasif işyeri reddedildi (kapsam_disi)');
+  const kapsamBos = dogrulama.isyeriKapsamiDogrula([], isyeriSatirlari, OSGB_UUID);
+  ok(kapsamBos.tamam === false, 'S1e: boş işyeri listesi ret');
+
+  /* S1f) CORS: joker yok; yalnız üretim sitesi + localhost. */
+  ok(dogrulama.corsOriginIzinli('https://isgtakipmerkezi.com.tr') === true &&
+    dogrulama.corsOriginIzinli('http://localhost:8080') === true &&
+    dogrulama.corsOriginIzinli('http://localhost') === true &&
+    dogrulama.corsOriginIzinli('http://127.0.0.1:5500') === true,
+    'S1f: üretim sitesi + yerel geliştirme origin’i izinli');
+  ok(dogrulama.corsOriginIzinli('https://kotu.example') === false &&
+    dogrulama.corsOriginIzinli('https://isgtakipmerkezi.com.tr.kotu.example') === false &&
+    dogrulama.corsOriginIzinli('http://localhost.kotu.example') === false &&
+    dogrulama.corsOriginIzinli('https://localhost') === false &&
+    dogrulama.corsOriginIzinli('*') === false &&
+    dogrulama.corsOriginIzinli('') === false,
+    'S1f: yabancı origin / joker / boş origin reddedildi');
+  const corsBaslik = dogrulama.corsBasliklari('https://isgtakipmerkezi.com.tr');
+  const corsYabanci = dogrulama.corsBasliklari('https://kotu.example');
+  ok(corsBaslik['Access-Control-Allow-Origin'] === 'https://isgtakipmerkezi.com.tr' &&
+    !('Access-Control-Allow-Credentials' in corsBaslik) &&
+    Object.keys(corsYabanci).length === 0,
+    'S1f: izinli origin’e tam başlık, yabancıya BOŞ başlık (joker yok, çerez yok)',
+    JSON.stringify(corsBaslik));
+
+  /* S1g) Denetim izi: modul='ekip', tur='uye_ekle', PII/token yok. */
+  const iz = dogrulama.denetimKaydi(AUTH_UID, uzmanSonuc.istek);
+  ok(iz.modul === 'ekip' && iz.tur === 'uye_ekle' && iz.islem === 'ekip.uye_ekle' &&
+    iz.kullanici_id === AUTH_UID && iz.isyeri_id === null,
+    'S1g: denetim kaydı modul/tur/islem alanları doğru', JSON.stringify(iz));
+  ok(JSON.stringify(iz).indexOf('uzman@ornek.invalid') < 0 &&
+    JSON.stringify(iz).indexOf('Test Uzman') < 0 &&
+    /^Ekip üyesi eklendi: rol=yetkili/.test(String(iz.ozet)) && String(iz.ozet).length <= 500,
+    'S1g: denetim özeti ham PII (e-posta/ad) taşımıyor', String(iz.ozet));
+  const meta = dogrulama.kullaniciMetaVerisi(uzmanSonuc.istek);
+  ok(meta.ad_soyad === 'Test Uzman' && meta.gorev === 'İş güvenliği uzmanı' &&
+    !('password' in meta) && !('sifre' in meta),
+    'S1g: kullanıcı meta verisi parola içermiyor', JSON.stringify(meta));
+
+  /* ================= K1-K6: istemci (jsdom + sahte uçlar) ================= */
+  const a = await pilotGiris(pencereKur());
+  ok(a.ISG.bulut.pilot.modu() === true && a.ISG.bulut.pilot.oturumVar() === true,
+    'K1: pilot mod + oturum açık');
+  const rolMudur = a.ISG.yetki.ROLLER.osgbMuduru;
+  ok(rolMudur.ekipYonetir === true && rolMudur.isyeriYonetir === true &&
+    rolMudur.yonetir === false && rolMudur.onaylar === false &&
+    rolMudur.dogrudanYazar === false && rolMudur.saltOkunur === true,
+    'K1: osgbMuduru yalnız dar `ekipYonetir` kazandı; yönetim/onay/yazma bayrakları DEĞİŞMEDİ',
+    JSON.stringify(rolMudur));
+
+  const mudurKayit = await mudurOturumu(a);
+  ok(!!mudurKayit && a.ISG.yetki.ekipKapisi() === true,
+    'K1: pilot modda OSGB Müdürü için dar ekip kapısı açık');
+  ok(a.ISG.yetki.saglikGoruntule() === false && a.ISG.yetki.saglikIzin('ekle') === false &&
+    a.ISG.yetki.saglikIzin('disaAktar') === false && a.ISG.yetki.saglikIzin('sil') === false,
+    'K1: K-03=A korunuyor — sağlık okuma/yazma/silme/dışa aktarma kapalı');
+  const mudurIsyeri = (a.ISG.yetki.gorunum().isyerleri || [])[0];
+  ok(!!mudurIsyeri && mudurIsyeri.bulutUuid === ISYERI_UUID &&
+    String(mudurIsyeri.kurumId).toLowerCase() === OSGB_UUID,
+    'K1: pilot işyeri eşitlemesi yerel kayda bulutUuid + kurumId yazdı',
+    JSON.stringify(mudurIsyeri));
+
+  /* K2: menü + #ekip dar kapısı + #sistem kapalı. */
+  const menuEkip = a.doc.querySelector('.menu-oge[data-sayfa="ekip"]');
+  const menuSistem = a.doc.querySelector('.menu-oge[data-sayfa="sistem"]');
+  ok(!!menuEkip && menuEkip.hidden === false && !!menuSistem && menuSistem.hidden === true,
+    'K2: menüde Ekip açık, Sistem gizli');
+  a.pencere.location.hash = '#ekip';
+  a.ISG.uygulama.ciz();
+  await bekle(240);
+  const ekipHtml = String((a.doc.getElementById('gorunum') || {}).innerHTML || '');
+  ok(ekipHtml.indexOf('Erişim yok') < 0 && /OSGB ekibi/.test(ekipHtml) &&
+    !!a.doc.querySelector('[data-islem="ekip-uye-ekle"]') &&
+    !a.doc.querySelector('[data-islem="kullanici-yeni"]') &&
+    !a.doc.querySelector('[data-islem="kullanici-sifre"]') &&
+    ekipHtml.indexOf('mudur@test.local') < 0,
+    'K2: #ekip dar kapıdan açıldı (Üye Ekle), yerel kullanıcı listesi/parola düğmesi yok',
+    ekipHtml.slice(0, 200));
+  const ekipListeIstekleri = uclari(a.gunluk, '/rest/v1/isg_uyelik?select=user_id,rol,nitelik')
+    .filter((k) => k.url.indexOf('osgb_id=eq.' + OSGB_UUID) >= 0);
+  ok(ekipListeIstekleri.length >= 1 &&
+    ekipListeIstekleri[0].basliklar.Authorization === 'Bearer ' + TOKEN &&
+    ekipListeIstekleri[0].url.indexOf('aktif=eq.true') >= 0,
+    'K2: ekip listesi kendi OSGB’sine süzülüp Bearer token ile okundu',
+    ekipListeIstekleri[0] && ekipListeIstekleri[0].url);
+  ok(Array.isArray(a.ISG.ui.pilotEkip) && a.ISG.ui.pilotEkip.length === 1 &&
+    a.ISG.ui.pilotEkip[0].rol === 'osgbMuduru' && a.ISG.ui.pilotEkip[0].isyeriSayisi === 1,
+    'K2: ekip listesi PII’siz özet döndü (rol + işyeri sayısı)',
+    JSON.stringify(a.ISG.ui.pilotEkip));
+  ok(JSON.stringify(a.ISG.ui.pilotEkip).indexOf(AUTH_UID) < 0 &&
+    JSON.stringify(a.ISG.ui.pilotEkip).indexOf('@') < 0,
+    'K2: ekip listesi user_id/e-posta TAŞIMIYOR');
+  ok(ekipHtml.indexOf(AUTH_UID) < 0 && ekipHtml.indexOf(OSGB_UUID) < 0,
+    'K2: #ekip HTML’ine kullanıcı/OSGB uuid’si basılmadı');
+  a.pencere.location.hash = '#sistem';
+  a.ISG.uygulama.ciz();
+  ok(/Erişim yok/.test(String((a.doc.getElementById('gorunum') || {}).innerHTML || '')),
+    'K2: #sistem OSGB Müdürüne kapalı kaldı');
+
+  /* K3: "Üye Ekle" diyaloğu — işyeri kutuları ve dinamik alanlar. */
+  const veriKutu = a.ISG.depo.al();
+  veriKutu.isyerleri.push({
+    id: 'iy-yabanci-p41', ad: 'Baska OSGB Isyeri', kurumId: BASKA_OSGB,
+    tehlikeSinifi: 'az', bulutUuid: YABANCI_UUID
+  });
+  veriKutu.isyerleri.push({
+    id: 'iy-esitlenmemis-p41', ad: 'Esitlenmemis Isyeri', kurumId: OSGB_UUID,
+    tehlikeSinifi: 'az'
+  });
+  a.ISG.depo.kaydet();
+  a.pencere.location.hash = '#ekip';
+  a.ISG.uygulama.ciz();
+  await bekle(120);
+  a.doc.querySelector('[data-islem="ekip-uye-ekle"]').click();
+  await bekle(120);
+  const uyeForm = a.doc.getElementById('uyeEkleForm');
+  ok(a.doc.getElementById('uyeEkleDiyalog').open === true && !!uyeForm,
+    'K3: "Üye Ekle" diyaloğu açıldı');
+  const isyeriKutulari = Array.prototype.slice.call(
+    a.doc.querySelectorAll('#uyeEkleIsyerleri .uye-ekle-isyeri'));
+  ok(isyeriKutulari.length === 1 && isyeriKutulari[0].value === ISYERI_UUID,
+    'K3: yalnız kendi OSGB’sinin eşitlenmiş işyeri seçilebiliyor (uuid değeri)',
+    isyeriKutulari.map((k) => k.value).join(','));
+  ok(uyeForm.elements.rol.value === 'isyeriYetkilisi' &&
+    a.doc.getElementById('uyeEkleSinifAlani').hidden === true &&
+    a.doc.getElementById('uyeEkleBelgeAlani').hidden === true &&
+    uyeForm.elements.uzmanSinifi.disabled === true &&
+    uyeForm.elements.belgeBitis.disabled === true,
+    'K3: varsayılan tipte (İşyeri Yetkilisi) dinamik alanlar kapalı ve pasif');
+  uyeForm.elements.rol.value = 'isgUzmani';
+  uyeForm.elements.rol.dispatchEvent(new a.pencere.Event('change', { bubbles: true }));
+  ok(a.doc.getElementById('uyeEkleSinifAlani').hidden === false &&
+    a.doc.getElementById('uyeEkleBelgeAlani').hidden === true &&
+    uyeForm.elements.uzmanSinifi.disabled === false &&
+    uyeForm.elements.belgeBitis.disabled === true,
+    'K3: İSG Uzmanı seçilince uzman sınıfı alanı açıldı, belge alanı kapalı');
+  uyeForm.elements.rol.value = 'isyeriHekimi';
+  uyeForm.elements.rol.dispatchEvent(new a.pencere.Event('change', { bubbles: true }));
+  ok(a.doc.getElementById('uyeEkleSinifAlani').hidden === true &&
+    a.doc.getElementById('uyeEkleBelgeAlani').hidden === false &&
+    uyeForm.elements.uzmanSinifi.disabled === true &&
+    uyeForm.elements.belgeBitis.disabled === false,
+    'K3: İşyeri Hekimi seçilince belge bitişi alanı açıldı, sınıf kapalı');
+  ok(uyeForm.querySelectorAll('input[type="password"]').length === 0 &&
+    !uyeForm.elements.sifre,
+    'K3: formda parola alanı YOK (parola sunucuda üretilmez/istenmez)');
+
+  /* K4: geçersiz gönderim istek ATMAZ; geçerli gönderim Edge Function’a gider. */
+  const fonksiyonOnce = a.durum.fonksiyonIstekleri.length;
+  uyeForm.elements.eposta.value = 'gecersiz';
+  uyeForm.elements.adSoyad.value = 'Test Uzman';
+  uyeForm.dispatchEvent(new a.pencere.Event('submit', { bubbles: true, cancelable: true }));
+  await bekle(60);
+  ok(a.durum.fonksiyonIstekleri.length === fonksiyonOnce &&
+    a.doc.getElementById('uyeEkleUyari').hidden === false &&
+    /e-posta/i.test(a.doc.getElementById('uyeEkleUyari').textContent) &&
+    a.doc.getElementById('uyeEkleDiyalog').open === true,
+    'K4: geçersiz e-posta istemcide reddedildi, istek atılmadı',
+    a.doc.getElementById('uyeEkleUyari').textContent);
+
+  uyeForm.elements.rol.value = 'isgUzmani';
+  uyeForm.elements.rol.dispatchEvent(new a.pencere.Event('change', { bubbles: true }));
+  uyeForm.elements.eposta.value = ' Yeni.Uzman@Ornek.INVALID ';
+  uyeForm.elements.adSoyad.value = 'Yeni Uzman';
+  uyeForm.elements.uzmanSinifi.value = '';
+  isyeriKutulari[0].checked = true;
+  const fonksiyonOnce2 = a.durum.fonksiyonIstekleri.length;
+  uyeForm.dispatchEvent(new a.pencere.Event('submit', { bubbles: true, cancelable: true }));
+  await bekle(60);
+  ok(a.durum.fonksiyonIstekleri.length === fonksiyonOnce2 &&
+    /uzman sınıfı/i.test(a.doc.getElementById('uyeEkleUyari').textContent),
+    'K4: uzman sınıfı seçilmeden gönderim engellendi',
+    a.doc.getElementById('uyeEkleUyari').textContent);
+
+  uyeForm.elements.uzmanSinifi.value = 'A';
+  uyeForm.elements.baslangicTarihi.value = '2026-02-01';
+  uyeForm.elements.bitisTarihi.value = '2027-02-01';
+  const bildirimOnce = String((a.doc.getElementById('bildirimler') || {}).innerHTML || '');
+  uyeForm.dispatchEvent(new a.pencere.Event('submit', { bubbles: true, cancelable: true }));
+  await bekle(300);
+  const fonksiyonIstegi = a.durum.fonksiyonIstekleri[a.durum.fonksiyonIstekleri.length - 1];
+  ok(a.durum.fonksiyonIstekleri.length === fonksiyonOnce2 + 1 &&
+    fonksiyonIstegi.url === 'https://pilot-test.supabase.co/functions/v1/ekip-uye-ekle' &&
+    fonksiyonIstegi.basliklar.Authorization === 'Bearer ' + TOKEN &&
+    fonksiyonIstegi.basliklar.apikey === ANON_JWT &&
+    fonksiyonIstegi.basliklar['Content-Type'] === 'application/json',
+    'K4: istek pilot projedeki sabit Edge Function yoluna Bearer + apikey ile gitti',
+    fonksiyonIstegi && fonksiyonIstegi.url + ' / ' + JSON.stringify(fonksiyonIstegi.basliklar));
+  const govde4 = fonksiyonIstegi ? fonksiyonIstegi.govde : {};
+  ok(govde4.eposta === 'yeni.uzman@ornek.invalid' && govde4.ad_soyad === 'Yeni Uzman' &&
+    govde4.rol === 'yetkili' && govde4.nitelik === 'isgUzmani' &&
+    govde4.uzman_sinifi === 'A' && govde4.belge_bitis === null &&
+    Array.isArray(govde4.isyeri_ids) && govde4.isyeri_ids.length === 1 &&
+    govde4.isyeri_ids[0] === ISYERI_UUID &&
+    govde4.baslangic_tarihi === '2026-02-01' && govde4.bitis_tarihi === '2027-02-01',
+    'K4: gövde 02 şemasına uygun (rol/nitelik/sınıf/tarih/işyeri_ids)',
+    JSON.stringify(govde4));
+  ok(govde4.osgb_id === OSGB_UUID,
+    'K4: osgb_id oturumdaki OSGB kimliğinden geldi (çağırandan değil)', String(govde4.osgb_id));
+  ok(a.doc.getElementById('uyeEkleDiyalog').open === false,
+    'K4: başarılı eklemeden sonra diyalog kapandı');
+  ok(/Üye eklendi/.test(String((a.doc.getElementById('bildirimler') || {}).innerHTML || '')) &&
+    String((a.doc.getElementById('bildirimler') || {}).innerHTML || '') !== bildirimOnce,
+    'K4: açıklayıcı başarı bildirimi gösterildi');
+  await bekle(160);
+  ok(Array.isArray(a.ISG.ui.pilotEkip) && a.ISG.ui.pilotEkip.length === 2 &&
+    a.ISG.ui.pilotEkip.some((uye) => uye.rol === 'yetkili' && uye.nitelik === 'isgUzmani'),
+    'K4: ekip listesi buluttan yenilendi (yeni üye göründü)',
+    JSON.stringify(a.ISG.ui.pilotEkip));
+
+  /* K5: sunucu 403 → sabit/güvenli mesaj; sunucu gövdesi ekrana taşınmaz. */
+  a.durum.fonksiyonDurum = 403;
+  a.doc.querySelector('[data-islem="ekip-uye-ekle"]').click();
+  await bekle(100);
+  uyeForm.elements.eposta.value = 'baska.mudur@ornek.invalid';
+  uyeForm.elements.adSoyad.value = 'Baska Mudur';
+  uyeForm.elements.rol.value = 'isyeriYetkilisi';
+  uyeForm.elements.rol.dispatchEvent(new a.pencere.Event('change', { bubbles: true }));
+  a.doc.querySelector('#uyeEkleIsyerleri .uye-ekle-isyeri').checked = true;
+  uyeForm.dispatchEvent(new a.pencere.Event('submit', { bubbles: true, cancelable: true }));
+  await bekle(200);
+  const uyariKutu = a.doc.getElementById('uyeEkleUyari');
+  ok(uyariKutu.hidden === false && uyariKutu.textContent.length > 0 &&
+    uyariKutu.textContent.indexOf('gizli sunucu mesaji') < 0 &&
+    uyariKutu.textContent.indexOf('gizli ipucu') < 0 &&
+    a.doc.getElementById('uyeEkleDiyalog').open === true,
+    'K5: 403 ret sabit mesajla gösterildi; sunucu message/hint TAŞINMADI',
+    uyariKutu.textContent);
+  a.durum.fonksiyonDurum = 200;
+
+  /* K6: istemciden rol yükseltme / OSGB değiştirme denemesi. */
+  const once6 = a.durum.fonksiyonIstekleri.length;
+  const yukseltmeHatasi = await hataYakala(() => a.ISG.bulut.pilot.ekipUyeEkle({
+    eposta: 'yukselt@ornek.invalid', ad_soyad: 'Yukseltme Denemesi',
+    rol: 'sistemYoneticisi', isyeri_ids: [ISYERI_UUID]
+  }));
+  ok(!!yukseltmeHatasi && yukseltmeHatasi.tur === 'ekip_gecersiz' &&
+    a.durum.fonksiyonIstekleri.length === once6,
+    'K6: sistemYoneticisi rolü istemcide reddedildi, istek ATILMADI',
+    yukseltmeHatasi && yukseltmeHatasi.tur);
+  const baskaOsgbHatasi = await hataYakala(() => a.ISG.bulut.pilot.ekipUyeEkle({
+    eposta: 'baska@ornek.invalid', ad_soyad: 'Baska OSGB Denemesi',
+    rol: 'goruntuleyici', isyeri_ids: [YABANCI_UUID], osgb_id: BASKA_OSGB
+  }));
+  const sonIstek6 = a.durum.fonksiyonIstekleri[a.durum.fonksiyonIstekleri.length - 1];
+  ok(baskaOsgbHatasi === null && a.durum.fonksiyonIstekleri.length === once6 + 1 &&
+    sonIstek6.govde.osgb_id === OSGB_UUID && sonIstek6.govde.osgb_id !== BASKA_OSGB &&
+    sonIstek6.govde.isyeri_ids[0] === YABANCI_UUID,
+    'K6: gövdeye yazılan osgb_id YOK SAYILDI (oturumdaki OSGB kullanıldı); yabancı işyeri sunucuda reddedilecek',
+    JSON.stringify(sonIstek6.govde));
+
+  /* K2b: pilot dışı (eski proje) modda dar kapı KAPALI kalır. */
+  const b = pencereKur({ kimlik: ESKI_PROJE_KIMLIGI });
+  b.ISG.depo.pilotKullaniciKaydet({
+    pilotUserId: 'mudur-eski', eposta: 'mudur.eski@test.local',
+    adSoyad: 'Eski Müdür', rol: 'osgbMuduru', osgbId: OSGB_UUID
+  });
+  b.ISG.yetki.oturumAc(b.ISG.depo.kullaniciEpostaBul('mudur.eski@test.local'));
+  b.ISG.uygulama.girisSonrasi();
+  await bekle(160);
+  b.pencere.location.hash = '#ekip';
+  b.ISG.uygulama.ciz();
+  await bekle(160);
+  const eskiHtml = String((b.doc.getElementById('gorunum') || {}).innerHTML || '');
+  ok(b.ISG.bulut.pilot.modu() === false && b.ISG.yetki.ekipKapisi() === false &&
+    /Erişim yok/.test(eskiHtml) &&
+    !b.doc.querySelector('[data-islem="ekip-uye-ekle"]'),
+    'K2b: pilot dışı modda #ekip OSGB Müdürüne kapalı (eski davranış korunur)',
+    eskiHtml.slice(0, 120));
+  const eskiHata = await hataYakala(() => b.ISG.bulut.pilot.ekipUyeEkle({
+    eposta: 'eski@ornek.invalid', ad_soyad: 'Eski Deneme',
+    rol: 'goruntuleyici', isyeri_ids: [ISYERI_UUID]
+  }));
+  ok(!!eskiHata && eskiHata.tur === 'pilot_yok' &&
+    uclari(b.gunluk, '/functions/v1/').length === 0,
+    'K2b: pilot dışı modda ekipUyeEkle istek ATMAZ (pilot_yok)',
+    eskiHata && eskiHata.tur);
+
+  /* ================= K7: kaynak taraması ================================== */
+  /* Yorumlar ayıklanır: tarama GERÇEK KOD üzerinde yapılır (yorumda
+     "service_role yazılmaz" gibi uyarı metinleri yanlış pozitif üretmesin). */
+  function yorumsuz(metin) {
+    return String(metin)
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/(^|[^:])\/\/[^\n]*/g, '$1');
+  }
+  const bulutKaynak = dosyaOku('assets/js/bulut.js');
+  const uygulamaKaynak = dosyaOku('assets/js/uygulama.js');
+  const yetkiKaynak = dosyaOku('assets/js/yetki.js');
+  const sayfalarKaynak = dosyaOku('assets/js/sayfalar-rapor.js');
+  const musteriKod = yorumsuz([bulutKaynak, uygulamaKaynak, yetkiKaynak, sayfalarKaynak].join('\n'));
+  ok(!/service_role|SERVICE_ROLE/i.test(musteriKod),
+    'K7: istemci KODUNDA service_role anahtarı YOK');
+  ok((musteriKod.match(/sb_secret_/g) || []).length === 1 &&
+    /var PILOT_GIZLI_ONEK = \/\^sb_secret_\/i;/.test(musteriKod),
+    'K7: sb_secret_ yalnız REDDETME deseninde geçiyor (gömülü gizli anahtar yok)');
+  ok(!/functions\/v1/i.test(yorumsuz(yetkiKaynak)) &&
+    !/functions\/v1/i.test(yorumsuz(sayfalarKaynak)) &&
+    !/functions\/v1/i.test(yorumsuz(uygulamaKaynak)),
+    'K7: Edge Function adresi yalnız bulut.js içindeki sabit yolda');
+  const ekipBlok = (uygulamaKaynak.match(
+    /FAZ-4\.1: OSGB ekip üyesi ekleme[\s\S]*?\/\* ---------- Bulut eşitleme arayüzü/) || [''])[0];
+  ok(ekipBlok.length > 0 && !/Math\.random|crypto\.|getRandomValues|sifre\s*:/.test(ekipBlok) &&
+    !/service_role/i.test(ekipBlok),
+    'K7: yeni istemci bloğu parola/rastgele değer ÜRETMİYOR', String(ekipBlok.length));
+  ok(/function pilotEkipUyeEkle/.test(bulutKaynak) &&
+    /var PILOT_EKIP_YOLU = '\/functions\/v1\/ekip-uye-ekle';/.test(bulutKaynak) &&
+    /Authorization: 'Bearer ' \+ token/.test(bulutKaynak) &&
+    /ekipUyeEkle: pilotEkipUyeEkle/.test(bulutKaynak) &&
+    /ekipListele: pilotEkipListele/.test(bulutKaynak),
+    'K7: bulut.js pilot API’si ekipUyeEkle/ekipListele yüzeyini açtı');
+  ok(!/Access-Control-Allow-Origin':\s*'\*'/.test(dosyaOku('supabase/functions/ekip-uye-ekle/dogrulama.ts')) &&
+    !/'Access-Control-Allow-Origin':\s*"\*"/.test(dosyaOku('supabase/functions/ekip-uye-ekle/dogrulama.ts')),
+    'K7: Edge Function CORS’unda joker origin YOK');
+
+  const indexTs = dosyaOku('supabase/functions/ekip-uye-ekle/index.ts');
+  const dogrulamaTs = dosyaOku('supabase/functions/ekip-uye-ekle/dogrulama.ts');
+  ok(indexTs.indexOf("from './dogrulama.ts'") > 0 &&
+    indexTs.indexOf('Deno.env.get(\'SUPABASE_SERVICE_ROLE_KEY\')') > 0 &&
+    indexTs.indexOf('Deno.env.get(\'SUPABASE_ANON_KEY\')') < 0,
+    'K7: Edge Function saf kuralları dogrulama.ts’ten alır; gizli anahtar yalnız sunucu ortamından');
+  ok(indexTs.indexOf('admin.auth.getUser(jwt)') > 0 &&
+    /if \(!jwt \|\| jwt\.length < 20\) \{ return hataCevabi\('yetki_yok'/.test(indexTs),
+    'K7: JWT yoksa/geçersizse 401 (yetki_yok)');
+  ok(indexTs.indexOf('.from(\'isg_uyelik\')') > 0 &&
+    indexTs.indexOf('.from(\'isg_isyeri\')') > 0 &&
+    indexTs.indexOf('.from(\'isg_denetim_iz\')') > 0 &&
+    indexTs.indexOf('cagiranKapisi(') > 0 &&
+    indexTs.indexOf('hedefOsgbBelirle(') > 0 &&
+    indexTs.indexOf('isyeriKapsamiDogrula(') > 0,
+    'K7: üyelik/işyeri/denetim izi yazımı ve kapsam kapıları index.ts’te bağlı');
+  ok(indexTs.indexOf('createUser') > 0 && indexTs.indexOf('resetPasswordForEmail') > 0 &&
+    indexTs.indexOf('password:') < 0 && indexTs.indexOf('password :') < 0 &&
+    indexTs.indexOf('deleteUser') > 0,
+    'K7: kullanıcı PAROLASIZ oluşturulur + tek kullanımlık bağlantı; parola üretimi yok');
+  ok(!/console\.(log|info|warn)\(/.test(yorumsuz(indexTs)) &&
+    !/console\.(log|info|warn)\(/.test(yorumsuz(dogrulamaTs)) &&
+    yorumsuz(indexTs).indexOf('access_token') < 0 &&
+    !/console\.error\([^)]*(jwt|token|eposta|email)/i.test(yorumsuz(indexTs)),
+    'K7: Edge Function token/PII’yi loglamaz (yalnız sabit kodlu console.error)');
+  ok(!/eyJ|Bearer\s+eyJ|supabase\.co/i.test(dogrulamaTs) &&
+    !/fetch\(/.test(dogrulamaTs),
+    'K7: dogrulama.ts ağa çıkmaz, gömülü anahtar/adres taşımaz');
+
+  const headers = dosyaOku('_headers');
+  ok(/connect-src 'self' https:\/\/\*\.supabase\.co wss:\/\/\*\.supabase\.co/.test(headers) &&
+    headers.indexOf('https://*.supabase.co') > 0,
+    'K7: _headers CSP connect-src Edge Function adresini (https://*.supabase.co) kapsıyor (değişiklik gerekmedi)');
+
+  hepsiniKapat();
+  console.log('SONUC: ' + (process.exitCode ? 'FAIL' : 'PASS'));
+})();
+
+

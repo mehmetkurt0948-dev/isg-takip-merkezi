@@ -617,7 +617,13 @@
   SAYFALAR.ekip = function () {
     var oturum = ISG.yetki.oturum();
     var yonetici = !!(oturum && ISG.yetki.rolTanimi(oturum.rol).yonetir);
-    if (!yonetici) {
+    /* FAZ-4.1: OSGB Müdürüne açılan DAR kapı — `ekipYonetir` bayrağı VE
+       pilot mod. Tek karar noktası yetki.js `ekipKapisi()`; `yonetir`,
+       `onaylar`, `dogrudanYazar`, `saltOkunur` bayrakları DEĞİŞMEDİ ve
+       pilot dışı (yerel/eski) modda bu ekran OSGB Müdürüne kapalı kalır. */
+    var ekipKapisi = typeof ISG.yetki.ekipKapisi === 'function'
+      ? ISG.yetki.ekipKapisi() === true : false;
+    if (!yonetici && !ekipKapisi) {
       /* OP-SEC-04 (L2): kullanıcı listesi yalnızca yönetim yetkisi olan hesaba
          açılır. Görüntüleyici/yetkili/OSGB Müdürü ile oturumsuz çağrıda liste,
          e-posta ve parola alanları basılmaz; #sistem kapısıyla aynı sabit
@@ -742,26 +748,74 @@
         '</section>'
       : '';
 
+    /* FAZ-4.1: pilot OSGB ekip bölümü. Yalnız PİLOT modda ve yalnız yetkili
+       rolde (yönetici ya da dar ekip kapısı) çizilir. Üye listesi bulut
+       kaydından gelir (`ISG.ui.pilotEkip`; `bulut.pilot.ekipListele`):
+       ad/e-posta/user_id TAŞIMAZ, yalnız rol + nitelik + işyeri sayısı. */
+    var ekipListe = (ISG.ui && Array.isArray(ISG.ui.pilotEkip)) ? ISG.ui.pilotEkip : [];
+    var ekipSatirlari = ekipListe.map(function (uye) {
+      if (!uye || typeof uye !== 'object') { return ''; }
+      var tanim = ISG.yetki.rolTanimi(uye.rol);
+      var nitelikAdi = uye.nitelik
+        ? (typeof ISG.nitelikAdi === 'function' ? ISG.nitelikAdi(uye.nitelik) : String(uye.nitelik)) : '';
+      var sinifAdi = uye.uzmanSinifi && typeof ISG.uzmanSinifiAdi === 'function'
+        ? ISG.uzmanSinifiAdi(uye.uzmanSinifi) : '';
+      var ekBilgi = [
+        nitelikAdi, sinifAdi,
+        uye.belgeBitis ? 'Belge bitişi ' + B.tarih(String(uye.belgeBitis).slice(0, 10)) : ''
+      ].filter(function (parca) { return parca; }).join(' · ');
+      var sayi = Number(uye.isyeriSayisi) || 0;
+      return '<div class="rol-satir">' +
+        '<span>' + kacis(tanim.ad) +
+          (ekBilgi ? '<small class="muted"> · ' + kacis(ekBilgi) + '</small>' : '') + '</span>' +
+        '<b>' + B.rozet(B.sayi(sayi) + ' işyeri', sayi > 0 ? 'bilgi' : 'notr') + '</b>' +
+      '</div>';
+    }).join('');
+    var pilotEkipBolumu = (pilotModu && (yonetici || ekipKapisi))
+      ? '<section class="kart ekip-kart">' +
+          '<div class="kart-baslik" style="flex-direction:column;align-items:flex-start">' +
+            '<h2>OSGB ekibi</h2>' +
+            '<p>Kendi OSGB\'nize gerçek giriş hesabı olan üye eklersiniz: İşyeri Yetkilisi, İSG Uzmanı, ' +
+              'İşyeri Hekimi, DSP veya Görüntüleyici. Üye yalnız seçtiğiniz işyerlerine erişir; ' +
+              'başka OSGB\'nin işyeri seçilemez.</p>' +
+          '</div>' +
+          '<div class="kart-ic">' +
+            '<p style="margin-bottom:10px"><button type="button" class="dugme birincil" data-islem="ekip-uye-ekle">' +
+              B.ikon('i-plus') + 'Üye Ekle</button></p>' +
+            '<p class="bolum-aciklama">Şifre belirleme bağlantısı e-posta ile gönderilir, şifreyi üye kendisi belirler. ' +
+              'Ad ve e-posta bulut kimlik doğrulamasında tutulur; bu listede gösterilmez.</p>' +
+          '</div>' +
+          (ekipSatirlari ? '<div class="kullanici-list">' + ekipSatirlari + '</div>' :
+            '<div class="kart-ic">' + B.bosDurum('Ekip üyesi yok', 'Üye Ekle düğmesiyle ilk hesabı davet edin.', 'i-team') + '</div>') +
+        '</section>'
+      : '';
+
+    /* Kullanıcı listesi (yerel yönetim ekranı) YALNIZ `yonetir` rolünde
+       çizilir; dar ekip kapısı bu listeyi AÇMAZ (`yonetimVerisi` zaten
+       `yonetir` ister). */
+    var kullaniciBolumu = yonetici
+      ? '<section class="kart ekip-kart">' +
+          '<div class="kart-baslik" style="flex-direction:column;align-items:flex-start">' +
+            '<h2>Kullanıcılar</h2>' +
+            '<p>' + B.sayi(kullanicilar.length) + ' kayıtlı kullanıcı · Rol ve işyeri yetkisi yalnızca yöneticiden değiştirilir.</p>' +
+          '</div>' +
+          '<div class="kart-ic">' +
+            '<p class="bolum-aciklama">Kullanıcıları yalnızca yönetici ekler; davet kodu veya kendi kendine kayıt yoktur. ' +
+              'E-posta adresi giriş kimliğidir, ilk şifreyi de yönetici belirler. Şifresini unutan kullanıcıya yine bu ekrandan yeni şifre verilir.</p>' +
+            '<p style="margin-top:12px"><button type="button" class="dugme birincil" data-islem="kullanici-yeni">' +
+              B.ikon('i-plus') + 'Yeni kullanıcı</button></p>' +
+          '</div>' +
+          (satirlar ? '<div class="kullanici-list">' + satirlar + '</div>' :
+            '<div class="kart-ic">' + B.bosDurum('Kayıtlı kullanıcı yok', 'Yeni kullanıcı düğmesiyle ilk hesabı tanımlayın.', 'i-team') + '</div>') +
+        '</section>' +
+        eksikBlok
+      : '';
+
     return P.sayfaBaslik('KULLANICILAR VE YETKİLER', 'Kullanıcılar ve yetkiler', 'Siteye giriş yapacak kişiler ve erişim kapsamları') +
       pilotBilgisi +
       atamaUyarisi +
-      '<section class="kart ekip-kart">' +
-        '<div class="kart-baslik" style="flex-direction:column;align-items:flex-start">' +
-          '<h2>Kullanıcılar</h2>' +
-          '<p>' + B.sayi(kullanicilar.length) + ' kayıtlı kullanıcı · Rol ve işyeri yetkisi yalnızca yöneticiden değiştirilir.</p>' +
-        '</div>' +
-        '<div class="kart-ic">' +
-          '<p class="bolum-aciklama">Kullanıcıları yalnızca yönetici ekler; davet kodu veya kendi kendine kayıt yoktur. ' +
-            'E-posta adresi giriş kimliğidir, ilk şifreyi de yönetici belirler. Şifresini unutan kullanıcıya yine bu ekrandan yeni şifre verilir.</p>' +
-          (yonetici
-            ? '<p style="margin-top:12px"><button type="button" class="dugme birincil" data-islem="kullanici-yeni">' +
-              B.ikon('i-plus') + 'Yeni kullanıcı</button></p>'
-            : '<p class="bolum-aciklama" style="margin-top:8px">Yetki değişikliği için yöneticinize başvurun.</p>') +
-        '</div>' +
-        (satirlar ? '<div class="kullanici-list">' + satirlar + '</div>' :
-          '<div class="kart-ic">' + B.bosDurum('Kayıtlı kullanıcı yok', 'Yeni kullanıcı düğmesiyle ilk hesabı tanımlayın.', 'i-team') + '</div>') +
-      '</section>' +
-      eksikBlok;
+      pilotEkipBolumu +
+      kullaniciBolumu;
   };
 
   /* ---------- Kurum denetim panosu (salt okunur) ---------- */

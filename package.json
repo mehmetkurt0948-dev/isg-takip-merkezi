@@ -8,7 +8,7 @@
     "node": ">=22.22.2"
   },
   "scripts": {
-    "test": "node tools/kontrol.js && node tools/belge-test.js && node tools/acil-tarih-dogrula.js --sessiz && node test/yetkikapsam.js && node test/uzmanatama_ui_test.js && node test/dinamik_yetki_test.js && node test/sifirlamaguvenlik_test.js && node test/yetkirol_test.js && node test/p0a_yetki_test.js && node test/p0a_uzman_matris_test.js && node test/aski1_yetki_test.js && node test/rolparite_test.js && node test/sema_rls_test.js && node test/p0b_guvenlik_test.js && node test/nitelik_model_test.js && node test/p0b2_saglik_karar_test.js && node test/p0b3_pii_maskeleme_test.js && node test/p0b4_csp_xlsx_test.js && node test/kullanicitest.js && node test/opsec04_ekip_test.js && node test/opsec04_f2_10_test.js && node test/opsec04_f2_10_a1_a4_test.js && node test/opsec04_r1_test.js && node test/senkrontest.js && node test/t1t20_senkron_test.js && node test/denetim_yerel_test.js && node test/p7_senaryo_test.js && node test/mc3_faz0_denetim_test.js && node test/yayin_kalici_test.js && node test/p1_supabase_auth_test.js && node test/p2_pilot_token_bulut_test.js && node test/p3_pilot_refresh_test.js && node test/p3_pilot_tablo_sync_test.js && node test/p37_anonim_sablon_test.js",
+    "test": "node tools/kontrol.js && node tools/belge-test.js && node tools/acil-tarih-dogrula.js --sessiz && node test/yetkikapsam.js && node test/uzmanatama_ui_test.js && node test/dinamik_yetki_test.js && node test/sifirlamaguvenlik_test.js && node test/yetkirol_test.js && node test/p0a_yetki_test.js && node test/p0a_uzman_matris_test.js && node test/aski1_yetki_test.js && node test/rolparite_test.js && node test/sema_rls_test.js && node test/p0b_guvenlik_test.js && node test/nitelik_model_test.js && node test/p0b2_saglik_karar_test.js && node test/p0b3_pii_maskeleme_test.js && node test/p0b4_csp_xlsx_test.js && node test/kullanicitest.js && node test/opsec04_ekip_test.js && node test/opsec04_f2_10_test.js && node test/opsec04_f2_10_a1_a4_test.js && node test/opsec04_r1_test.js && node test/senkrontest.js && node test/t1t20_senkron_test.js && node test/denetim_yerel_test.js && node test/p7_senaryo_test.js && node test/mc3_faz0_denetim_test.js && node test/yayin_kalici_test.js && node test/p1_supabase_auth_test.js && node test/p2_pilot_token_bulut_test.js && node test/p3_pilot_refresh_test.js && node test/p3_pilot_tablo_sync_test.js && node test/p37_anonim_sablon_test.js && node test/p41_ekip_uye_ekle_test.js",
     "test:kontrol": "node tools/kontrol.js",
     "test:belge": "node tools/belge-test.js",
     "test:acil": "node tools/acil-tarih-dogrula.js",
@@ -23,6 +23,7 @@
     "test:p3refresh": "node test/p3_pilot_refresh_test.js",
     "test:p3tablo": "node test/p3_pilot_tablo_sync_test.js",
     "test:p37": "node test/p37_anonim_sablon_test.js",
+    "test:p41": "node test/p41_ekip_uye_ekle_test.js",
     "test:senaryo": "node test/p7_senaryo_test.js",
     "test:uzmanatama": "node test/uzmanatama_ui_test.js",
     "test:dinamik": "node test/dinamik_yetki_test.js",

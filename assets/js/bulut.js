@@ -868,6 +868,11 @@
       var kalan = metin.slice(onek.length);
       if (kalan === '' || kalan.charAt(0) === '?') { return true; }
     }
+    /* FAZ-4.1: tek Edge Function yolu (`ekip-uye-ekle`). Tam eşleşme:
+       sorgu dizesi, ek yol parçası ya da başka bir fonksiyon adı kabul
+       edilmez. Böylece üye ekleme isteği de aynı Bearer + 401-yenileme
+       kapısından (`pilotIstekYenilemeli`) geçer. */
+    if (metin === PILOT_EKIP_YOLU) { return true; }
     return false;
   }
 
@@ -1213,9 +1218,51 @@
     });
   }
 
+  /* ---------- FAZ-3.11: OSGB adı → yerel `ayarlar.kurum` ---------------------
+
+     Başlık (`sayfalar.js` sayfaBaslik) ve kurum şeridi yerel `ayarlar.kurum`
+     alanından çizilir. Pilot oturumda bu alanın TEK kaynağı sunucudaki
+     `isg_osgb.ad` satırıdır. Oturumdaki OSGB kimliği `pilotOsgbKimligi()`
+     üzerinden gelir (çağırandan ALINMAZ):
+
+       · eşleşen `isg_osgb` satırı varsa → `ad` yerel kuruma yazılır,
+       · eşleşen satır YOKSA → boş yazılır (fail-closed): aynı tarayıcıda
+         önceki oturumdan kalan başka OSGB'nin adı başlıkta gösterilmez.
+
+     Yerel yazma `ISG.depo.pilotKurumEsitle` içindedir (kurum kaydı + serbest
+     metin tutarlılığı, idempotent kayıt orada uygulanır).
+     Dönüş: { kurum, osgbId, degisti }. */
+  function pilotKurumAdi(osgbSatirlari) {
+    var kimlik = String(pilotOsgbKimligi() || '').trim();
+    if (!kimlik) { return ''; }
+    var liste = Array.isArray(osgbSatirlari) ? osgbSatirlari : [];
+    for (var i = 0; i < liste.length; i += 1) {
+      var satir = liste[i];
+      if (!satir || typeof satir !== 'object') { continue; }
+      if (String(satir.id || '').trim() !== kimlik) { continue; }
+      if (satir.aktif === false) { continue; }
+      return String(satir.ad || '').trim();
+    }
+    return '';
+  }
+
+  function pilotKurumEsitle(osgbSatirlari) {
+    var kimlik = String(pilotOsgbKimligi() || '').trim();
+    var ad = pilotKurumAdi(osgbSatirlari);
+    var bos = { kurum: ad, osgbId: kimlik, degisti: false };
+    var yerel = (typeof ISG !== 'undefined' && ISG && ISG.depo) ? ISG.depo : null;
+    if (!yerel || typeof yerel.pilotKurumEsitle !== 'function') { return bos; }
+    return yerel.pilotKurumEsitle({ osgbId: kimlik, ad: ad }) || bos;
+  }
+
   /* Pilot oturum açıldıktan sonraki ilk tablo okuması: `isg_osgb` ve
      `isg_isyeri`. RLS zaten yalnız aktif kullanıcının kapsamını gösterir;
-     sorgu ayrıca `aktif=eq.true` süzer. Dönüş: Promise<{ osgb, isyeri }>. */
+     sorgu ayrıca `aktif=eq.true` süzer.
+     Dönüş: Promise<{ osgb, isyeri, kurum }>.
+
+     FAZ-3.11: okunan `isg_osgb` satırlarından oturumdaki `osgb_id` ile
+     eşleşen satırın adı yerel `ayarlar.kurum` alanına eşitlenir; eşleşme
+     yoksa eski değer temizlenir (fail-closed). */
   function pilotKapsamOku() {
     if (!pilotModu()) {
       return Promise.reject(pilotGecersizHata('Pilot mod kapalı.', 'pilot_yok'));
@@ -1224,10 +1271,9 @@
       pilotListele('isg_osgb', PILOT_OSGB_SORGUSU),
       pilotListele('isg_isyeri', PILOT_ISYERI_SORGUSU)
     ]).then(function (sonuc) {
-      var kapsam = {
-        osgb: Array.isArray(sonuc[0]) ? sonuc[0] : [],
-        isyeri: Array.isArray(sonuc[1]) ? sonuc[1] : []
-      };
+      var osgb = Array.isArray(sonuc[0]) ? sonuc[0] : [];
+      var isyeri = Array.isArray(sonuc[1]) ? sonuc[1] : [];
+      var kapsam = { osgb: osgb, isyeri: isyeri, kurum: pilotKurumEsitle(osgb) };
       pilotSonKapsam = kapsam;
       return kapsam;
     });
@@ -1304,6 +1350,159 @@
           };
         });
       });
+    });
+  }
+
+  /* ---------- FAZ-4.1: OSGB ekip yönetimi (Edge Function) ----------
+
+     `#ekip` ekranındaki "Üye Ekle" akışı istemcide DEPOYA YAZMAZ: kayıt
+     JWT + rol doğrulaması yapan `ekip-uye-ekle` Edge Function'ında yapılır.
+     Bu katman yalnız:
+       · paketi şekillendirir (bilinmeyen alanlar atılır; `osgb_id` ÇAĞIRANDAN
+         değil oturumdaki OSGB kimliğinden gelir),
+       · isteği DAİMA pilot projedeki SABİT yola (`/functions/v1/ekip-uye-ekle`)
+         `Authorization: Bearer <access_token>` + `apikey` (publishable) ile
+         gönderir,
+       · sunucu hata gövdesini TAŞIMAZ (H.8-C), 401'de en fazla BİR kez
+         `pilotTokenYenile()` dener,
+       · gizli sunucu anahtarı, parola ya da token ÜRETMEZ/SAKLAMAZ/LOGlamaz.
+     Pilot mod kapalıyken veya oturum yokken HİÇ istek oluşmaz (fail-closed). */
+  var PILOT_EKIP_YOLU = '/functions/v1/ekip-uye-ekle';
+  var PILOT_EKIP_ROLLERI = ['yonetici', 'yetkili', 'goruntuleyici'];
+  var PILOT_EKIP_NITELIKLERI = ['isgUzmani', 'isyeriHekimi', 'dsp'];
+  var PILOT_EKIP_SINIFLARI = ['A', 'B', 'C'];
+  var PILOT_EKIP_EPOSTA = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+  var PILOT_EKIP_TARIH = /^\d{4}-\d{2}-\d{2}$/;
+
+  /* İstek gövdesi: YALNIZ beyaz listedeki alanlar, 02 şemasına uygun adlarla.
+     Geçersiz paket `null` döner ve istek HİÇ atılmaz (sunucu yine doğrular). */
+  function pilotEkipGovde(govde) {
+    if (!govde || typeof govde !== 'object' || Array.isArray(govde)) { return null; }
+    var eposta = String(govde.eposta || '').trim().toLowerCase();
+    var adSoyad = String(govde.ad_soyad || '').trim();
+    var rol = String(govde.rol || '').trim();
+    var nitelik = govde.nitelik ? String(govde.nitelik).trim() : '';
+    var sinif = govde.uzman_sinifi ? String(govde.uzman_sinifi).trim() : '';
+    var belge = govde.belge_bitis ? String(govde.belge_bitis).trim() : '';
+    var bas = govde.baslangic_tarihi ? String(govde.baslangic_tarihi).trim() : '';
+    var bitis = govde.bitis_tarihi ? String(govde.bitis_tarihi).trim() : '';
+    if (!eposta || eposta.length > 254 || !PILOT_EKIP_EPOSTA.test(eposta)) { return null; }
+    if (adSoyad.length < 2 || adSoyad.length > 120) { return null; }
+    if (PILOT_EKIP_ROLLERI.indexOf(rol) < 0) { return null; }
+    if (nitelik && PILOT_EKIP_NITELIKLERI.indexOf(nitelik) < 0) { return null; }
+    if (rol === 'yetkili' && !nitelik) { return null; }
+    if (rol !== 'yetkili' && nitelik) { return null; }
+    if (nitelik === 'isgUzmani') {
+      if (PILOT_EKIP_SINIFLARI.indexOf(sinif) < 0) { return null; }
+    } else if (sinif) {
+      return null;
+    }
+    if (belge) {
+      if (nitelik !== 'isyeriHekimi' && nitelik !== 'dsp') { return null; }
+      if (!PILOT_EKIP_TARIH.test(belge)) { return null; }
+    }
+    if (bas && !PILOT_EKIP_TARIH.test(bas)) { return null; }
+    if (bitis && !PILOT_EKIP_TARIH.test(bitis)) { return null; }
+    if (bas && bitis && bitis < bas) { return null; }
+    if (!Array.isArray(govde.isyeri_ids)) { return null; }
+    var gorulen = {};
+    var isyeriIds = [];
+    for (var i = 0; i < govde.isyeri_ids.length; i += 1) {
+      var kimlik = String(govde.isyeri_ids[i] || '').trim().toLowerCase();
+      if (!PILOT_UUID_DESENI.test(kimlik)) { return null; }
+      if (gorulen[kimlik]) { continue; }
+      gorulen[kimlik] = true;
+      isyeriIds.push(kimlik);
+    }
+    if (!isyeriIds.length || isyeriIds.length > 50) { return null; }
+    var paket = {
+      eposta: eposta, ad_soyad: adSoyad, rol: rol,
+      nitelik: nitelik || null, uzman_sinifi: sinif || null, belge_bitis: belge || null,
+      isyeri_ids: isyeriIds,
+      baslangic_tarihi: bas || null, bitis_tarihi: bitis || null
+    };
+    /* `osgb_id` ÇAĞIRANDAN ALINMAZ: oturumdaki OSGB kimliği eklenir.
+       osgbMuduru için sunucu bu alanı zaten YOK SAYAR; sistemYoneticisi
+       için hedef OSGB budur ve sunucu `isg_osgb` içinde doğrular. */
+    var osgb = String(pilotOsgbKimligi() || '').trim();
+    if (PILOT_UUID_DESENI.test(osgb)) { paket.osgb_id = osgb; }
+    return paket;
+  }
+
+  /* Sabit yola tek HTTP turu — MEVCUT TEK KAPI: `pilotIstekYenilemeli`
+     (Bearer + 401'de en fazla bir kez `pilotTokenYenile`). Yol
+     `pilotYolIzinliMi` içindeki BEYAZ LİSTEDE (yalnız `/rest/v1/<7 tablo>`
+     ve bu tek Edge Function yolu) olduğu için başka bir adrese/fonksiyona
+     istek kurulamaz. Sözleşme `pilotIstek` ile aynıdır. */
+  function pilotEkipIstek(paket) {
+    return pilotIstekYenilemeli(PILOT_EKIP_YOLU, { method: 'POST', body: paket });
+  }
+
+  /* Ekip üyesi ekleme: POST /functions/v1/ekip-uye-ekle.
+     Dönüş: Promise<{ tamam, rol, isyeriSayisi }>. 401'da token yenileme TEK
+     noktadan (`pilotIstekYenilemeli`) yapılır; ikinci 401 `oturum_yok` ile
+     kapanır. Sunucu yanıtındaki fazla alanlar çağırana TAŞINMAZ. */
+  function pilotEkipUyeEkle(govde) {
+    if (!pilotModu()) {
+      return Promise.reject(pilotGecersizHata('Pilot mod kapalı.', 'pilot_yok'));
+    }
+    var paket = pilotEkipGovde(govde);
+    if (!paket) {
+      return Promise.reject(pilotGecersizHata('Üye bilgileri geçersiz.', 'ekip_gecersiz'));
+    }
+    return pilotEkipIstek(paket).then(function (yanit) {
+      var govdeYanit = (yanit && yanit.govde && typeof yanit.govde === 'object') ? yanit.govde : {};
+      var uye = (govdeYanit.uye && typeof govdeYanit.uye === 'object') ? govdeYanit.uye : {};
+      return {
+        tamam: govdeYanit.tamam === true,
+        rol: String(uye.rol || ''),
+        isyeriSayisi: Number(uye.isyeri_sayisi) || 0
+      };
+    });
+  }
+
+  /* OSGB ekip listesi: `isg_uyelik` + `isg_uyelik_isyeri` (RLS zaten yalnız
+     çağıranın kapsamını gösterir; sorgu ayrıca kendi `osgb_id`'sine süzer).
+     GİZLİLİK: dönen satırlarda `user_id`, e-posta ve ad YOKTUR — her üye
+     yalnız rol/nitelik/sınıf/belge ve atandığı işyeri SAYISI ile temsil
+     edilir (PII minimizasyonu). Dönüş: Promise<{ uyeler: [...] }>. */
+  function pilotEkipListele() {
+    if (!pilotModu()) {
+      return Promise.reject(pilotGecersizHata('Pilot mod kapalı.', 'pilot_yok'));
+    }
+    var osgb = String(pilotOsgbKimligi() || '').trim();
+    if (!PILOT_UUID_DESENI.test(osgb)) {
+      return Promise.reject(pilotGecersizHata('OSGB kimliği bulunamadı.', 'osgb_yok'));
+    }
+    var uyeSorgu = '?select=user_id,rol,nitelik,uzman_sinifi,belge_bitis,aktif&osgb_id=eq.' +
+      encodeURIComponent(osgb) + '&aktif=eq.true&order=rol.asc';
+    var atamaSorgu = '?select=user_id,isyeri_id,erisim_izni';
+    return Promise.all([
+      pilotListele('isg_uyelik', uyeSorgu),
+      pilotListele('isg_uyelik_isyeri', atamaSorgu)
+    ]).then(function (sonuc) {
+      var uyeler = Array.isArray(sonuc[0]) ? sonuc[0] : [];
+      var atamalar = Array.isArray(sonuc[1]) ? sonuc[1] : [];
+      var sayim = {};
+      atamalar.forEach(function (satir) {
+        if (!satir || typeof satir !== 'object') { return; }
+        if (satir.erisim_izni !== true) { return; }
+        var anahtar = String(satir.user_id || '');
+        if (!anahtar) { return; }
+        sayim[anahtar] = (sayim[anahtar] || 0) + 1;
+      });
+      var liste = [];
+      uyeler.forEach(function (uye) {
+        if (!uye || typeof uye !== 'object') { return; }
+        liste.push({
+          rol: String(uye.rol || ''),
+          nitelik: uye.nitelik ? String(uye.nitelik) : '',
+          uzmanSinifi: uye.uzman_sinifi ? String(uye.uzman_sinifi) : '',
+          belgeBitis: uye.belge_bitis ? String(uye.belge_bitis).slice(0, 10) : '',
+          isyeriSayisi: Number(sayim[String(uye.user_id || '')]) || 0
+        });
+      });
+      return { uyeler: liste };
     });
   }
 
@@ -2934,6 +3133,18 @@
       /* FAZ-3.2: pilot oturum açıldıktan sonraki ilk tablo okuması ve işyeri
          yazma akışı (`isg_isyeri` + `isg_denetim_iz`). */
       kapsamOku: pilotKapsamOku,
+      /* FAZ-3.11: `isg_osgb` satırlarından oturumdaki OSGB'nin adını yerel
+         `ayarlar.kurum` alanına eşitler (eşleşme yoksa temizler). Boş dizi
+         "eşleşme yok" anlamına gelir: fail-closed temizlik. */
+      kurumEsitle: pilotKurumEsitle,
+      /* FAZ-4.1: OSGB ekip yönetimi. `ekipUyeEkle` üyeyi `ekip-uye-ekle` Edge
+         Function'ına ekler (Bearer JWT, sabit yol); `ekipListele` kendi
+         OSGB'sinin üye özetini (rol/nitelik/işyeri sayısı) döndürür. */
+      ekipUyeEkle: pilotEkipUyeEkle,
+      ekipListele: pilotEkipListele,
+      /* Oturumdaki OSGB kimliği (`isg_uyelik.osgb_id`); pilot yansıma yoksa
+         boş döner. Çağırandan ALINMAZ — yalnız görüntüleme/şekillendirme. */
+      osgbId: pilotOsgbKimligi,
       sonKapsam: function () {
         return (pilotModu() && pilotToken()) ? pilotSonKapsam : null;
       },
