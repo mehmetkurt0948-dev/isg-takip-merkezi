@@ -41,7 +41,7 @@
      açık yetkidir: yönetici rolü tek başına kapsam sağlamaz (2.26.0). */
   function yoneticiHesap() {
     return [{
-      id: 'u1', adSoyad: 'Mehmet Kurt', eposta: 'mehmetkurt0948@gmail.com', sifre: '1234',
+      id: 'u1', adSoyad: 'Yönetici', eposta: 'yonetici@ornek.invalid', sifre: '1234',
       rol: 'yonetici', gorev: 'İSG yöneticisi', isyerleri: [], tumIsyerleri: true,
       aktif: true, sonGiris: ''
     }];
@@ -314,12 +314,12 @@
   ISG.ORNEK_KULLANICILAR = function () {
     return yoneticiHesap().concat([
       {
-        id: 'u2', adSoyad: 'Buse Şenol', eposta: 'buse.senol@ornek.com', sifre: '1234',
+        id: 'u2', adSoyad: 'Örnek Uzman B', eposta: 'uzman.b@ornek.invalid', sifre: '1234',
         rol: 'yetkili', gorev: 'B sınıfı İSG uzmanı', uzmanSinifi: 'B',
         isyerleri: ['iy1', 'iy2'], aktif: true, sonGiris: ''
       },
       {
-        id: 'u3', adSoyad: 'Selin Aydın', eposta: 'selin.aydin@ornek.com', sifre: '1234',
+        id: 'u3', adSoyad: 'Örnek Kullanıcı C', eposta: 'kullanici.c@ornek.invalid', sifre: '1234',
         rol: 'goruntuleyici', gorev: 'İdari işler sorumlusu', isyerleri: ['iy1'], aktif: true, sonGiris: ''
       }
     ]);
@@ -327,19 +327,19 @@
 
   ISG.ORNEK_VERI = function () {
     var isyerleri = [
-      { id: 'iy1', ad: 'Aypaş OSGB', tehlikeSinifi: 'tehlikeli', calisanSayisi: 17, sgkSicil: '2-1234-01-01-1234567-01', ana: true, yetkili: 'Mehmet Kurt', adres: 'Aydın / Efeler', sektor: 'İSG hizmetleri' },
-      { id: 'iy2', ad: 'AYULAŞ AYDIN ULAŞIM HİZMETLERİ SAN. TİC. A.Ş', tehlikeSinifi: 'az', calisanSayisi: 219, sgkSicil: '2-1234-02-02-2234567-02', ana: false, yetkili: 'Selin Aydın', adres: 'Aydın / Efeler', sektor: 'Ulaşım' },
-      { id: 'iy3', ad: 'DİĞER DAİRE BAŞKANLIKLARI', tehlikeSinifi: 'az', calisanSayisi: 315, sgkSicil: '2-1234-03-03-3234567-03', ana: false, yetkili: 'Merve Aydın', adres: 'Aydın / Merkez', sektor: 'Kamu hizmetleri' },
-      { id: 'iy4', ad: 'DESTEK HİZMETLERİ DAİRE BAŞKANLIĞI', tehlikeSinifi: 'tehlikeli', calisanSayisi: 354, sgkSicil: '2-1234-04-04-4234567-04', ana: false, yetkili: 'Fatma Öz', adres: 'Aydın / Merkez', sektor: 'Destek hizmetleri' },
-      { id: 'iy5', ad: 'ASKİ-1', tehlikeSinifi: 'tehlikeli', calisanSayisi: 120, sgkSicil: '2-1234-05-05-5234567-05', ana: false, yetkili: 'Emre Koç', adres: 'Aydın / Kuşadası', sektor: 'Su ve kanalizasyon' },
-      { id: 'iy6', ad: 'EGE ET VE MAMULLERİ YEM VE YAĞ SAN. TİC. A.Ş', tehlikeSinifi: 'tehlikeli', calisanSayisi: 122, sgkSicil: '2-1234-06-06-6234567-06', ana: false, yetkili: 'Hakan Çelik', adres: 'Aydın / Nazilli', sektor: 'Gıda üretimi' }
+      { id: 'iy1', ad: 'Örnek OSGB', tehlikeSinifi: 'tehlikeli', calisanSayisi: 17, sgkSicil: '2-1234-01-01-1234567-01', ana: true, yetkili: 'Örnek Yetkili', adres: 'Aydın / Efeler', sektor: 'İSG hizmetleri' },
+      { id: 'iy2', ad: 'Örnek İşyeri B', tehlikeSinifi: 'az', calisanSayisi: 219, sgkSicil: '2-1234-02-02-2234567-02', ana: false, yetkili: 'Örnek Yetkili B', adres: 'Aydın / Efeler', sektor: 'Ulaşım' },
+      { id: 'iy3', ad: 'Örnek İşyeri C', tehlikeSinifi: 'az', calisanSayisi: 315, sgkSicil: '2-1234-03-03-3234567-03', ana: false, yetkili: 'Merve Aydın', adres: 'Aydın / Merkez', sektor: 'Kamu hizmetleri' },
+      { id: 'iy4', ad: 'Örnek İşyeri D', tehlikeSinifi: 'tehlikeli', calisanSayisi: 354, sgkSicil: '2-1234-04-04-4234567-04', ana: false, yetkili: 'Fatma Öz', adres: 'Aydın / Merkez', sektor: 'Destek hizmetleri' },
+      { id: 'iy5', ad: 'Örnek İşyeri E', tehlikeSinifi: 'tehlikeli', calisanSayisi: 120, sgkSicil: '2-1234-05-05-5234567-05', ana: false, yetkili: 'Emre Koç', adres: 'Aydın / Kuşadası', sektor: 'Su ve kanalizasyon' },
+      { id: 'iy6', ad: 'Örnek İşyeri F', tehlikeSinifi: 'tehlikeli', calisanSayisi: 122, sgkSicil: '2-1234-06-06-6234567-06', ana: false, yetkili: 'Hakan Çelik', adres: 'Aydın / Nazilli', sektor: 'Gıda üretimi' }
     ];
 
     var personel = [
-      { id: 'p01', isyeriId: 'iy1', sicil: '1', adSoyad: 'Barış Taşdemir', meslek: 'A sınıfı İş Güvenliği Uzmanı', departman: 'İSG', grupKodu: '', sube: 'OSGB', iseBaslama: '2018-02-05', cinsiyet: 'Erkek', telefon: '', tc: '', durum: 'aktif' },
-      { id: 'p02', isyeriId: 'iy1', sicil: '2', adSoyad: 'Buse Şenol', meslek: 'B sınıfı İş Güvenliği Uzmanı', departman: 'İSG', grupKodu: '', sube: 'OSGB', iseBaslama: '2021-09-13', cinsiyet: 'Kadın', telefon: '', tc: '', durum: 'aktif' },
-      { id: 'p03', isyeriId: 'iy1', sicil: '3', adSoyad: 'Mehmet Kurt', meslek: 'İşyeri hekimi', departman: 'İSG', grupKodu: '', sube: 'OSGB', iseBaslama: '2017-11-20', cinsiyet: 'Erkek', telefon: '', tc: '', durum: 'aktif' },
-      { id: 'p04', isyeriId: 'iy1', sicil: '4', adSoyad: 'Selin Aydın', meslek: 'İdari işler sorumlusu', departman: 'İdari İşler', grupKodu: '', sube: 'Merkez', iseBaslama: '2019-04-01', cinsiyet: 'Kadın', telefon: '', tc: '', durum: 'aktif' },
+      { id: 'p01', isyeriId: 'iy1', sicil: '1', adSoyad: 'Örnek Uzman A', meslek: 'A sınıfı İş Güvenliği Uzmanı', departman: 'İSG', grupKodu: '', sube: 'OSGB', iseBaslama: '2018-02-05', cinsiyet: 'Erkek', telefon: '', tc: '', durum: 'aktif' },
+      { id: 'p02', isyeriId: 'iy1', sicil: '2', adSoyad: 'Örnek Uzman B', meslek: 'B sınıfı İş Güvenliği Uzmanı', departman: 'İSG', grupKodu: '', sube: 'OSGB', iseBaslama: '2021-09-13', cinsiyet: 'Kadın', telefon: '', tc: '', durum: 'aktif' },
+      { id: 'p03', isyeriId: 'iy1', sicil: '3', adSoyad: 'Örnek Hekim', meslek: 'İşyeri hekimi', departman: 'İSG', grupKodu: '', sube: 'OSGB', iseBaslama: '2017-11-20', cinsiyet: 'Erkek', telefon: '', tc: '', durum: 'aktif' },
+      { id: 'p04', isyeriId: 'iy1', sicil: '4', adSoyad: 'Örnek Kullanıcı C', meslek: 'İdari işler sorumlusu', departman: 'İdari İşler', grupKodu: '', sube: 'Merkez', iseBaslama: '2019-04-01', cinsiyet: 'Kadın', telefon: '', tc: '', durum: 'aktif' },
       { id: 'p05', isyeriId: 'iy1', sicil: '5', adSoyad: 'Fatma Öz', meslek: 'Depo sorumlusu', departman: 'Depo ve Lojistik', grupKodu: '', sube: 'Depo A', iseBaslama: '2019-07-22', cinsiyet: 'Kadın', telefon: '', tc: '', durum: 'aktif' },
       { id: 'p06', isyeriId: 'iy1', sicil: '6', adSoyad: 'Emre Koç', meslek: 'Elektrik teknisyeni', departman: 'Bakım', grupKodu: '', sube: 'Merkez', iseBaslama: '2020-10-05', cinsiyet: 'Erkek', telefon: '', tc: '', durum: 'aktif' },
       { id: 'p07', isyeriId: 'iy1', sicil: '7', adSoyad: 'Hakan Çelik', meslek: 'Bakım teknisyeni', departman: 'Bakım', grupKodu: '', sube: 'Merkez', iseBaslama: '2016-04-25', cinsiyet: 'Erkek', telefon: '', tc: '', durum: 'aktif' },
@@ -419,7 +419,7 @@
           tur: 'temel',
           tarih: temelTarih,
           sureSaat: 12,
-          egitmen: 'B. Şenol',
+          egitmen: 'Ö. Uzman B',
           gecerlilik: yilEkle(temelTarih, EK_TEMEL_YIL[isyeri.tehlikeSinifi] || 2)
         });
         ekEgitimNo += 1;
@@ -456,27 +456,27 @@
     }
 
     var egitimler = [
-      egitim('e01', 'p01', 'temel', 500, 12, 'B. Şenol'),
+      egitim('e01', 'p01', 'temel', 500, 12, 'Ö. Uzman B'),
       egitim('e02', 'p01', 'ilkYardim', 1000, 16, 'M. Kurt'),
-      egitim('e03', 'p02', 'temel', 700, 12, 'B. Şenol'),
+      egitim('e03', 'p02', 'temel', 700, 12, 'Ö. Uzman B'),
       egitim('e04', 'p02', 'yangin', 200, 4, 'İtfaiye eğitmeni'),
-      egitim('e05', 'p03', 'temel', 300, 12, 'B. Şenol'),
-      egitim('e06', 'p03', 'kurul', 180, 2, 'B. Şenol'),
-      egitim('e07', 'p04', 'temel', 900, 12, 'B. Şenol'),
-      egitim('e08', 'p05', 'temel', 450, 12, 'B. Şenol'),
-      egitim('e09', 'p05', 'kkd', 400, 2, 'B. Şenol'),
-      egitim('e10', 'p06', 'temel', 600, 12, 'B. Şenol'),
+      egitim('e05', 'p03', 'temel', 300, 12, 'Ö. Uzman B'),
+      egitim('e06', 'p03', 'kurul', 180, 2, 'Ö. Uzman B'),
+      egitim('e07', 'p04', 'temel', 900, 12, 'Ö. Uzman B'),
+      egitim('e08', 'p05', 'temel', 450, 12, 'Ö. Uzman B'),
+      egitim('e09', 'p05', 'kkd', 400, 2, 'Ö. Uzman B'),
+      egitim('e10', 'p06', 'temel', 600, 12, 'Ö. Uzman B'),
       egitim('e11', 'p06', 'yuksekte', 730, 8, 'Dış eğitmen'),
-      egitim('e12', 'p07', 'temel', 820, 12, 'B. Şenol'),
-      egitim('e13', 'p08', 'temel', 500, 12, 'B. Şenol'),
+      egitim('e12', 'p07', 'temel', 820, 12, 'Ö. Uzman B'),
+      egitim('e13', 'p08', 'temel', 500, 12, 'Ö. Uzman B'),
       egitim('e14', 'p08', 'yangin', 365, 4, 'İtfaiye eğitmeni'),
-      egitim('e15', 'p09', 'temel', 350, 12, 'B. Şenol'),
+      egitim('e15', 'p09', 'temel', 350, 12, 'Ö. Uzman B'),
       egitim('e16', 'p09', 'yuksekte', 300, 8, 'Dış eğitmen'),
-      egitim('e17', 'p10', 'temel', 250, 12, 'B. Şenol'),
+      egitim('e17', 'p10', 'temel', 250, 12, 'Ö. Uzman B'),
       egitim('e18', 'p10', 'ilkYardim', 500, 16, 'M. Kurt'),
-      egitim('e19', 'p11', 'temel', 150, 12, 'B. Şenol'),
-      egitim('e20', 'p11', 'kkd', 100, 2, 'B. Şenol'),
-      egitim('e21', 'p12', 'temel', 100, 12, 'B. Şenol')
+      egitim('e19', 'p11', 'temel', 150, 12, 'Ö. Uzman B'),
+      egitim('e20', 'p11', 'kkd', 100, 2, 'Ö. Uzman B'),
+      egitim('e21', 'p12', 'temel', 100, 12, 'Ö. Uzman B')
     ].concat(ekEgitimler);
 
     var riskler = [
@@ -496,7 +496,7 @@
       { id: 'o03', isyeriId: 'iy1', tur: 'isKazasi', tarih: gun(-21), yer: 'Bakım atölyesi', personelId: 'p06', aciklama: 'Pano kapağı açıkken ark oluştu, eldiven delindi; yaralanma yok.', kokNeden: 'Enerji kesme ve kilitleme adımı atlanmış.', neden: 'elektrik', siddet: 'hafifOrta', vardiya: '2', hastaneSevk: 'hayir', kayipGun: 0, durum: 'kapali' },
       { id: 'o04', isyeriId: 'iy1', tur: 'cevresel', tarih: gun(-5), yer: 'Kimyasal depo', personelId: 'p10', aciklama: 'Asit bidonunun altında yaklaşık 1 litre sızıntı görüldü.', kokNeden: 'Bidon contası ömrünü tamamlamış.', durum: 'kapali' },
       { id: 'o05', isyeriId: 'iy1', tur: 'isKazasi', tarih: gun(-34), yer: 'Depo A raf arası', personelId: 'p05', aciklama: 'Paleti elle çekerken belinde ani ağrı oluştu, işe devam edemedi.', kokNeden: 'Yük transpalet ile değil elle çekilmiş; zemin eğimi artırılmış.', neden: 'yontem', vucutBolgesi: 'sirt', yaralanmaTuru: 'burkulma', siddet: 'hafifOrta', vardiya: '1', hastaneSevk: 'evet', istirahatBaslangic: gun(-34), istirahatBitis: gun(-28), kayipGun: 7, saglikKurulusu: 'Aydın Devlet Hastanesi', durum: 'kapali' },
-      { id: 'o06', isyeriId: 'iy1', tur: 'isKazasi', tarih: gun(-16), yer: 'Kaynak atölyesi', personelId: 'p09', aciklama: 'Kaynak sıçraması eldiven manşetinden içeri girdi; el sırtında yanık oluştu.', kokNeden: 'Manşet bağcıkları açık bırakılmış, deri önlük kullanılmamış.', neden: 'kkd', vucutBolgesi: 'el', yaralanmaTuru: 'yanik', siddet: 'hafifOrta', vardiya: '2', hastaneSevk: 'evet', istirahatBaslangic: gun(-16), istirahatBitis: gun(-14), kayipGun: 3, saglikKurulusu: 'Aypa OSGB işyeri hekimliği', durum: 'acik' },
+      { id: 'o06', isyeriId: 'iy1', tur: 'isKazasi', tarih: gun(-16), yer: 'Kaynak atölyesi', personelId: 'p09', aciklama: 'Kaynak sıçraması eldiven manşetinden içeri girdi; el sırtında yanık oluştu.', kokNeden: 'Manşet bağcıkları açık bırakılmış, deri önlük kullanılmamış.', neden: 'kkd', vucutBolgesi: 'el', yaralanmaTuru: 'yanik', siddet: 'hafifOrta', vardiya: '2', hastaneSevk: 'evet', istirahatBaslangic: gun(-16), istirahatBitis: gun(-14), kayipGun: 3, saglikKurulusu: 'Örnek OSGB işyeri hekimliği', durum: 'acik' },
       { id: 'o07', isyeriId: 'iy1', tur: 'isKazasi', tarih: gun(-58), yer: 'Pres hattı 2', personelId: 'p08', aciklama: 'Kalıp değişimi sırasında pres üst kalıbı el üzerine kaydı; iki parmakta ezilme.', kokNeden: 'Kalıp kilitleme pimi takılmadan müdahale edilmiş.', neden: 'makine', vucutBolgesi: 'el', yaralanmaTuru: 'ezilme', siddet: 'uzuvKaybi', vardiya: '1', hastaneSevk: 'evet', istirahatBaslangic: gun(-58), istirahatBitis: gun(-47), kayipGun: 12, saglikKurulusu: 'Aydın Devlet Hastanesi', durum: 'kapali' },
       { id: 'o08', isyeriId: 'iy1', tur: 'isKazasi', tarih: gun(-96), yer: 'Yükleme rampası', personelId: 'p11', aciklama: 'Rampa kenarından inerken ayak bileği burkuldu; iki gün istirahat verildi.', kokNeden: 'Rampa kenarında sarı-siyah uyarı şeridi aşınmış.', neden: 'ortam', vucutBolgesi: 'ayak', yaralanmaTuru: 'burkulma', siddet: 'hafifOrta', vardiya: '3', hastaneSevk: 'evet', istirahatBaslangic: gun(-96), istirahatBitis: gun(-95), kayipGun: 2, saglikKurulusu: 'Özel Yaşam Hastanesi', durum: 'kapali' },
       { id: 'o09', isyeriId: 'iy1', tur: 'isKazasi', tarih: gun(-7), yer: 'Bakım atölyesi', personelId: 'p07', aciklama: 'Taşlama yaparken göze metal tozu kaçtı; acil serviste yıkama yapıldı.', kokNeden: 'Koruyucu gözlük takılmamış, yüz siperi yok.', neden: 'kkd', vucutBolgesi: 'goz', yaralanmaTuru: 'yabanciCisim', siddet: 'hafifOrta', vardiya: '2', hastaneSevk: 'evet', istirahatBaslangic: gun(-7), istirahatBitis: gun(-7), kayipGun: 1, saglikKurulusu: 'Aydın Devlet Hastanesi acil', durum: 'acik' },
@@ -571,9 +571,9 @@
         sonDegerlendirme: dolu ? gun(-380 - indeks * 30) : '',
         enGecYenileme: dolu ? gun(900 - indeks * 60) : '',
         uyeler: {
-          isveren: dolu ? 'Mehmet Kurt' : '',
-          uzman: dolu ? 'Barış Taşdemir' : '',
-          hekim: indeks === 0 ? 'Mehmet Kurt' : (dolu ? 'Buse Şenol' : ''),
+          isveren: dolu ? 'Örnek Yetkili' : '',
+          uzman: dolu ? 'Örnek Uzman A' : '',
+          hekim: indeks === 0 ? 'Örnek Hekim' : (dolu ? 'Örnek Hekim' : ''),
           temsilci: '',
           destek: '',
           birim: ''
@@ -589,7 +589,7 @@
         sonYenileme: hazir ? gun(-120) : '',
         tatbikat: hazir ? gun(-60) : '',
         ekip: hazir ? [
-          { rol: 'Acil durum koordinatörü', ad: 'Barış Taşdemir' },
+          { rol: 'Acil durum koordinatörü', ad: 'Örnek Uzman A' },
           { rol: 'Yangın söndürme ekibi', ad: 'Emre Koç' },
           { rol: 'İlk yardım ekibi', ad: 'Zeynep Arslan' }
         ] : []
@@ -601,7 +601,7 @@
 
     var talepler = [
       {
-        id: 'tp1', kullaniciId: 'u2', kullaniciAd: 'Buse Şenol', isyeriId: 'iy1', isyeriAd: 'Aypaş OSGB',
+        id: 'tp1', kullaniciId: 'u2', kullaniciAd: 'Örnek Uzman B', isyeriId: 'iy1', isyeriAd: 'Örnek OSGB',
         sayfa: 'personel', etiket: 'Personel kaydı', ozet: 'Yeni personel: Kaan Erdem (Forklift operatörü)',
         durum: 'bekliyor', olusturma: new Date().toISOString(),
         eylem: {
@@ -623,8 +623,8 @@
       surum: 4,
       olusturma: new Date().toISOString(),
       ayarlar: {
-        kurum: 'Aydın Büyükşehir Belediyesi Personel A.Ş',
-        kullanici: 'Mehmet Kurt',
+        kurum: 'Örnek Kurum A.Ş.',
+        kullanici: 'Yönetici',
         gorev: 'Yönetici oturumu',
         yillikCalismaSaati: 2250,
         sonMevzuatKontrolu: gun(-30)

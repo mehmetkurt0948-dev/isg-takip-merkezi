@@ -1,3 +1,4 @@
+-- FAZ-3.5 / B-1 — başlık, "Canlı uygulama kaydı" ile tutarlı hâle getirildi.
 -- UYGULANDI: 20.12.2026 canlıya uygulandı; 21.12.2026 katalog sorgusu ile
 -- doğrulandı (canlı pilot Supabase projesi, `information_schema` denetimi).
 -- Yalnızca pilot proje içindir; başka bir veritabanında çalıştırmadan önce

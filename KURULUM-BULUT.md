@@ -23,7 +23,7 @@ Toplam süre: yaklaşık 5 dakika.
 
 1. Tarayıcıda **supabase.com** adresini açın.
 2. **Start your project** → **Continue with Google** ile giriş yapın
-   (mehmetkurt0948@gmail.com).
+   (kendi hesabınızla).
 3. **New project** düğmesine basın:
    - **Name:** `isg-takip`
    - **Database Password:** boş bırakabilirsiniz (ücretsiz katmanda bu şifre

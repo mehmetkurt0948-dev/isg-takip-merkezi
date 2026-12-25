@@ -14,7 +14,7 @@
   <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="assets/css/style.css?v=debf835d">
+  <link rel="stylesheet" href="assets/css/style.css?v=04a164c4">
 </head>
 <body class="oturum-yok">
   <svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
@@ -126,9 +126,9 @@
           <svg class="ikon" aria-hidden="true"><use href="#i-sidebar"></use></svg><span>Menüyü gizle</span>
         </button>
         <div class="kullanici">
-          <span class="avatar" id="kullaniciAvatar">MK</span>
+          <span class="avatar" id="kullaniciAvatar">Y</span>
           <span class="kullanici-metin">
-            <strong id="kullaniciAd">Mehmet Kurt</strong>
+            <strong id="kullaniciAd">Yönetici</strong>
             <small id="kullaniciGorev">Yönetici oturumu</small>
           </span>
           <button type="button" class="kullanici-cikis" id="oturumKapat" data-islem="oturum-kapat" title="Oturumu kapat" aria-label="Oturumu kapat">
@@ -200,7 +200,7 @@
       <div class="form-izgara">
         <label class="alan genis">
           <span>İşyeri adı *</span>
-          <input type="text" name="ad" required maxlength="120" placeholder="Örn. Aypaş OSGB">
+          <input type="text" name="ad" required maxlength="120" placeholder="Örn. Örnek OSGB">
         </label>
         <label class="alan">
           <span>Tehlike sınıfı *</span>
@@ -1182,7 +1182,7 @@
       </button>
       <p class="ustyazi">BULUT</p>
       <h2 id="bulutBaslik">Cihazlar arası ortak kayıt</h2>
-      <p class="muted">
+      <p class="muted" id="bulutAyarNotu">
         Yerel kayıt her zaman açıktır. Aşağıdaki bilgileri girip bağlanırsanız aynı
         kayıtlar tüm cihazlarda görünür; internet kesilse bile çalışmaya devam eder.
       </p>
@@ -1222,7 +1222,7 @@
         </label>
       </div>
       <p class="muted" id="bulutDurumSatir">Durum: yerel kayıt açık.</p>
-      <details class="bulut-not">
+      <details class="bulut-not" id="bulutKurulumNotu">
         <summary>İlk kurulum: Supabase tablosu</summary>
         <p class="muted">RLS politikaları bu ekrandan oluşturulmaz; sunucu tarafı kurulum gerekir (aşağıdaki notu okuyun).</p>
         <pre id="bulutSql" class="bulut-kod"></pre>
@@ -1261,24 +1261,24 @@
 
   <noscript><p class="noscript">Bu uygulama JavaScript gerektirir. Lütfen tarayıcınızda JavaScript'i etkinleştirin.</p></noscript>
 
-  <script src="assets/js/varsayilan-veri.js?v=e2eb6760"></script>
-  <script src="assets/js/kontrol-listeleri.js?v=430de5a3"></script>
-  <script src="assets/js/depo.js?v=e00fd421"></script>
+  <script src="assets/js/varsayilan-veri.js?v=f09c3d34"></script>
+  <script src="assets/js/kontrol-listeleri.js?v=abb6396b"></script>
+  <script src="assets/js/depo.js?v=9c7e6f88"></script>
   <script src="assets/js/bicim.js?v=df2337ea"></script>
   <script src="assets/js/bulut-kimlik.js?v=711254ae"></script>
-  <script src="assets/js/bulut.js?v=7902251f"></script>
-  <script src="assets/js/yetki.js?v=f2719f35"></script>
-  <script src="assets/js/saglik-takip.js?v=31b0a49c"></script>
+  <script src="assets/js/bulut.js?v=61e733ab"></script>
+  <script src="assets/js/yetki.js?v=1b3757fa"></script>
+  <script src="assets/js/saglik-takip.js?v=a950fcf8"></script>
   <script src="assets/js/saglik-toplu.js?v=b1ebc366"></script>
   <script src="assets/js/saglik-calisma-kitabi.js?v=6ec1066d"></script>
   <script src="assets/js/excel.js?v=394d9d94"></script>
   <script src="assets/js/personel-toplu.js?v=c58f25cb"></script>
   <script src="assets/js/plan-toplu.js?v=200e3c61"></script>
-  <script src="assets/js/sayfalar.js?v=ec18aead"></script>
+  <script src="assets/js/sayfalar.js?v=d61045e7"></script>
   <script src="assets/js/sayfalar-kayit.js?v=72be2dd0"></script>
-  <script src="assets/js/sayfalar-rapor.js?v=33318f07"></script>
+  <script src="assets/js/sayfalar-rapor.js?v=519197af"></script>
   <script src="assets/js/giris.js?v=0ce1af4f"></script>
-  <script src="assets/js/uygulama.js?v=fcb6dde2"></script>
+  <script src="assets/js/uygulama.js?v=26153b60"></script>
 </body>
 </html>
 

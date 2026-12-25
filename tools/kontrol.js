@@ -120,11 +120,11 @@ function bekle(ms) {
      Yönetici şifresini kullanıcı yönetiminden belirler. Test, giriş yapabilmek
      için şifreyi fixture olarak yazar (test verisi, üretim yolu değil). */
   const ILK_SIFRE = 'Kurulum123';
-  const kurulumHesap = () => ISG.depo.kullaniciEpostaBul('mehmetkurt0948@gmail.com');
+  const kurulumHesap = () => ISG.depo.kullaniciEpostaBul('yonetici@ornek.invalid');
   kontrol('Kurulum hesabı şifresiz doğar', ISG.giris.ilkKurulumMu(kurulumHesap()));
   kontrol('B3: ortak kayıtlı kurulum algılanıyor', ISG.bulutYapilandirilmis() === true);
   let ilkSifreReddi = '';
-  try { ISG.depo.ilkSifreBelirle('mehmetkurt0948@gmail.com', ILK_SIFRE); }
+  try { ISG.depo.ilkSifreBelirle('yonetici@ornek.invalid', ILK_SIFRE); }
   catch (hata) { ilkSifreReddi = hata.message; }
   kontrol('B3: yetkisiz kişi ilk yönetici şifresini belirleyemez',
     /kapalı/i.test(ilkSifreReddi) && ISG.giris.ilkKurulumMu(kurulumHesap()), ilkSifreReddi);
@@ -134,7 +134,7 @@ function bekle(ms) {
      yetkisini AÇIKÇA verir; atamasız hesabın veri ekranlarından çevrilmesi
      test/yetkikapsam.js bölüm 19'da sınanır. */
   const acilisYonetici = (ISG.depo.al().kullanicilar || [])
-    .filter((k) => k.eposta === 'mehmetkurt0948@gmail.com')[0];
+    .filter((k) => k.eposta === 'yonetici@ornek.invalid')[0];
   if (acilisYonetici) { acilisYonetici.tumIsyerleri = true; ISG.depo.kaydet(); }
 
   /* Fixture: şifre test tarafından atanır (üretimde yönetici belirler). */
@@ -142,7 +142,7 @@ function bekle(ms) {
   kurulumHesap().ilkKurulum = false;
   ISG.depo.kaydet();
 
-  await girisYap('mehmetkurt0948@gmail.com', '1234');
+  await girisYap('yonetici@ornek.invalid', '1234');
   kontrol('Hatalı şifrede oturum açılmaz', !ISG.yetki.oturum());
   kontrol('B3: giriş yerine ilk kurulum formu açılmaz',
     doc.getElementById('kurulumForm').hidden === true);
@@ -150,30 +150,30 @@ function bekle(ms) {
     /E-posta veya şifre hatalı/i.test(metin('#girisUyari')) &&
     !/şifre belirlenmemiş/i.test(metin('#girisUyari')), metin('#girisUyari'));
 
-  await girisYap('mehmetkurt0948@gmail.com', ILK_SIFRE);
+  await girisYap('yonetici@ornek.invalid', ILK_SIFRE);
   kontrol('Yönetici oturumu açıldı', !!ISG.yetki.oturum() && ISG.yetki.oturum().rol === 'yonetici');
   kontrol('Giriş katmanı kapandı', doc.getElementById('girisKatman').hidden === true);
   kontrol('Gövde oturum sınıfı temizlendi', !doc.body.classList.contains('oturum-yok'));
   kontrol('Onay menüsü yöneticide görünür', doc.getElementById('menuOnaylar').hidden === false);
-  kontrol('Kullanıcı alanı oturum sahibini gösterir', /Mehmet Kurt/.test(metin('#kullaniciAd')), metin('#kullaniciAd'));
+  kontrol('Kullanıcı alanı oturum sahibini gösterir', /Yönetici/.test(metin('#kullaniciAd')), metin('#kullaniciAd'));
 
   /* Şifresi belirlenmiş hesapta normal giriş yolu: hatalı şifre reddi ve
      tanınmayan e-postada kayıtlı hesap ipucu. */
   ISG.yetki.oturumKapat();
   ISG.giris.goster();
-  await girisYap('mehmetkurt0948@gmail.com', 'yanlis');
+  await girisYap('yonetici@ornek.invalid', 'yanlis');
   kontrol('Hatalı şifre uyarısı', doc.getElementById('girisUyari').hidden === false && /şifre hatalı/i.test(metin('#girisUyari')), metin('#girisUyari'));
   kontrol('Hatalı girişte oturum açılmaz', !ISG.yetki.oturum());
 
   await girisYap('admin@isg.local', '1234');
   kontrol('B3: kayıtsız e-postada kayıtlı hesaplar ifşa edilmez',
     /E-posta veya şifre hatalı/i.test(metin('#girisUyari')) &&
-    !/mehmetkurt0948@gmail\.com/.test(metin('#girisUyari')) &&
+    !/yonetici@ornek\.invalid/.test(metin('#girisUyari')) &&
     !/Kayıtlı hesaplar/i.test(metin('#girisUyari')),
     metin('#girisUyari'));
   kontrol('Kayıtsız e-postada oturum açılmaz', !ISG.yetki.oturum());
 
-  await girisYap('mehmetkurt0948@gmail.com', ILK_SIFRE);
+  await girisYap('yonetici@ornek.invalid', ILK_SIFRE);
   kontrol('Belirlenen şifreyle oturum açılır', !!ISG.yetki.oturum() && ISG.yetki.oturum().rol === 'yonetici');
   kontrol('Giriş katmanı yeniden kapandı', doc.getElementById('girisKatman').hidden === true);
 
@@ -194,7 +194,7 @@ function bekle(ms) {
     !bos.kullanicilar.some((k) => /@ornek\.com$/i.test(String(k.eposta || ''))),
     bos.kullanicilar.map((k) => k.eposta).join(', '));
   kontrol('Boş açılışta yönetici hesabı duruyor (giriş açık)',
-    !!ISG.depo.kullaniciEpostaBul('mehmetkurt0948@gmail.com'));
+    !!ISG.depo.kullaniciEpostaBul('yonetici@ornek.invalid'));
   kontrol('Boş açılışta kurum adı boş', !bos.ayarlar.kurum, String(bos.ayarlar.kurum));
   kontrol('Boş açılışta yedek yazılmadı', window.localStorage.getItem('isgtakip.oncekiVeri') === null);
   /* Demo kayıtlar, yedekleme/geri yükleme düğmeleri ve örnek veri göçü arayüzden
@@ -287,7 +287,7 @@ function bekle(ms) {
   kontrol('Demo fixture kalıcı yazıma geçiyor',
     JSON.parse(window.localStorage.getItem(ISG.depo.anahtar)).isyerleri.length === 6);
   kontrol('Demo fixture kurum adını getiriyor',
-    demoda.ayarlar.kurum === 'Aydın Büyükşehir Belediyesi Personel A.Ş', String(demoda.ayarlar.kurum));
+    demoda.ayarlar.kurum === 'Örnek Kurum A.Ş.', String(demoda.ayarlar.kurum));
   kontrol('Demo fixture hesapları geçerli rollere sahip',
     demoda.kullanicilar.every((k) => ['yonetici', 'yetkili', 'goruntuleyici'].indexOf(k.rol) > -1),
     demoda.kullanicilar.map((k) => k.rol).join(', '));
@@ -300,7 +300,7 @@ function bekle(ms) {
   kontrol('Varsayılan sayfa Genel bakış', metin('.sayfa-baslik h1') === 'Genel bakış', metin('.sayfa-baslik h1'));
   kontrol('Dört KPI kartı var', doc.querySelectorAll('.kpi').length === 4, String(doc.querySelectorAll('.kpi').length));
   kontrol('Görev satırları basıldı', doc.querySelectorAll('.gorev-satir').length > 0, String(doc.querySelectorAll('.gorev-satir').length));
-  kontrol('Kurum adı görünür', /Aydın Büyükşehir/.test(metin('.sayfa-baslik .kurum')));
+  kontrol('Kurum adı görünür', /Örnek Kurum/.test(metin('.sayfa-baslik .kurum')));
   kontrol('Kapsam seçici dolu', doc.querySelectorAll('#kapsam option').length === 7, String(doc.querySelectorAll('#kapsam option').length));
 
   console.log('\n2) Tohum veri bütünlüğü');
@@ -368,14 +368,14 @@ function bekle(ms) {
   ISG.ui.kapsam = '';
   await sayfaAc('#personel');
   kontrol('Personel tabloları 6 blok', doc.querySelectorAll('.personel-blok').length === 6, String(doc.querySelectorAll('.personel-blok').length));
-  const aypasBlok = doc.querySelector('.personel-blok');
-  kontrol('Aypaş 16 satır (13 + 3 rastgele)', aypasBlok.querySelectorAll('tbody tr').length === 16, String(aypasBlok.querySelectorAll('tbody tr').length));
+  const osgbBlok = doc.querySelector('.personel-blok');
+  kontrol('Örnek OSGB 16 satır (13 + 3 rastgele)', osgbBlok.querySelectorAll('tbody tr').length === 16, String(osgbBlok.querySelectorAll('tbody tr').length));
   kontrol('Listede 37 personel satırı', doc.querySelectorAll('.personel-blok tbody tr').length === 37,
     String(doc.querySelectorAll('.personel-blok tbody tr').length));
   kontrol('Her işyeri bloğu dolu', Array.from(doc.querySelectorAll('.personel-blok tbody'))
     .every((govde) => govde.querySelectorAll('tr').length > 0));
-  kontrol('Çalışan sayısı farkı uyarısı', /farkı/.test(aypasBlok.textContent));
-  kontrol('Sicil ve meslek kolonları dolu', /Barış Taşdemir/.test(aypasBlok.textContent));
+  kontrol('Çalışan sayısı farkı uyarısı', /farkı/.test(osgbBlok.textContent));
+  kontrol('Sicil ve meslek kolonları dolu', /Örnek Uzman A/.test(osgbBlok.textContent));
 
   ISG.ui.personelArama = 'kaynakçı';
   ISG.uygulama.ciz();
@@ -935,7 +935,7 @@ function bekle(ms) {
   kontrol('Plan diyaloğu ekip ekleme düğmesi var',
     !!doc.querySelector('#acilPlanEkip [data-islem="ekip-uye"][data-kaynak="acil"][data-isyeri="iy1"][data-rol="İşyeri hekimi"]'));
   await planEkle('İşyeri hekimi', 'Dr. Ayla Yıldız');
-  await planEkle('İşyeri hekimi', 'Dr. Barış Taşdemir');
+  await planEkle('İşyeri hekimi', 'Dr. Örnek Uzman');
   const acilKayit = ISG.ilgiliKayit(ISG.depo.al(), 'acilPlanlar', 'iy1');
   kontrol('Acil planda aynı göreve iki hekim kaydedildi',
     acilKayit.ekip.filter((u) => u.rol === 'İşyeri hekimi').length === 2,
@@ -1067,7 +1067,7 @@ function bekle(ms) {
   const excelOncesi = ISG.depo.al().personel.length;
   const eklenenExcel = ISG.uygulama.personelSatirlariAktar([
     ['Sicil No', 'Adı Soyadı', 'İşe Başlama', 'İşyeri', 'Durum'],
-    ['501', 'Excel Kişi', '15.01.2024', 'Aypaş', 'Aktif'],
+    ['501', 'Excel Kişi', '15.01.2024', 'Örnek OSGB', 'Aktif'],
     ['502', 'Excel İkinci', '45306', '', 'Pasif']
   ]);
   const excelKisiler = ISG.depo.al().personel.filter((p) => p.sicil === '501' || p.sicil === '502');
@@ -1081,7 +1081,7 @@ function bekle(ms) {
   const eklenenBaslik = ISG.uygulama.personelSatirlariAktar([
     ['PERSONEL LİSTESİ'],
     ['Sicil No', 'Adı Soyadı', 'İşyeri'],
-    ['601', 'Başlık Testi', 'Aypaş']
+    ['601', 'Başlık Testi', 'Örnek OSGB']
   ]);
   const baslikKisi = ISG.depo.al().personel.filter((p) => p.adSoyad === 'Başlık Testi')[0];
   kontrol('Başlık satırı otomatik bulundu', eklenenBaslik === 1 && !!baslikKisi, String(eklenenBaslik));
@@ -1158,7 +1158,7 @@ function bekle(ms) {
   kontrol('Şablon indirme bildirimi kullanıcıya verildi',
     /şablon/i.test(metin('#bildirimler')), metin('#bildirimler').slice(0, 90));
 
-  /* ASKİ-1 (iy5) hedefli karışık dosya: geçerli, mükerrer, hatalı, boş ve örnek satırlar. */
+  /* Örnek İşyeri E (iy5) hedefli karışık dosya: geçerli, mükerrer, hatalı, boş ve örnek satırlar. */
   const topluHesap = ISG.depo.al();
   const iy5Mevcut = topluHesap.personel.filter((p) => p.isyeriId === 'iy5');
   const digerMevcut = topluHesap.personel.filter((p) => p.isyeriId !== 'iy5');
@@ -1168,7 +1168,7 @@ function bekle(ms) {
   const mevcutAd = iy5Mevcut[0].adSoyad;
   const karisik = [
     SABLON_BASLIK.slice(),
-    ['9001', 'Topluk Test Bir', '11111111110', 'Teknisyen', 'Bakım', '9112.11', 'ASKİ 1',
+    ['9001', 'Topluk Test Bir', '11111111110', 'Teknisyen', 'Bakım', '9112.11', 'Örnek Şube',
       '15.01.2024', '01.02.2024', '05551112233', 'E'],
     ['9002', 'Topluk Test İki', '', '', '', '', '', '45306', '', '', 'K'],
     ['9003', 'Topluk Test Üç', '222222', '', '', '', '', '31.12.2023', '', '', 'Erkek'],
@@ -1223,7 +1223,7 @@ function bekle(ms) {
     JSON.stringify(farkliIsyeri.satirlar[0].uyarilar));
   const isyeriSutunlu = Toplu.analizEt([
     ['Sicil No', 'Ad Soyad', 'İşyeri', 'Durum'],
-    ['9201', 'İşyeri Sütunlu', 'Aypaş', 'Pasif']
+    ['9201', 'İşyeri Sütunlu', 'Örnek OSGB', 'Pasif']
   ], { mevcut: [], digerIsyerleri: [] });
   kontrol('Dosyadaki İşyeri sütunu yok sayılıp uyarı veriliyor',
     /İşyeri" sütunu yok sayılıyor/.test(isyeriSutunlu.uyarilar.join(' ')) && isyeriSutunlu.ozet.hazir === 1 &&
@@ -1236,14 +1236,14 @@ function bekle(ms) {
   kontrol('Ön izleme diyaloğu açıldı', topluDiyalog.open === true);
   kontrol('İşyeri seçici altı iş yerini getiriyor', doc.querySelectorAll('#personelTopluIsyeri option').length === 6,
     String(doc.querySelectorAll('#personelTopluIsyeri option').length));
-  kontrol('Seçili işyeri ASKİ-1', doc.getElementById('personelTopluIsyeri').value === 'iy5',
+  kontrol('Seçili işyeri Örnek İşyeri E', doc.getElementById('personelTopluIsyeri').value === 'iy5',
     doc.getElementById('personelTopluIsyeri').value);
   kontrol('Özet kutuları beş sayım basıyor', doc.querySelectorAll('#personelTopluOzet .toplu-sayi').length === 5,
     String(doc.querySelectorAll('#personelTopluOzet .toplu-sayi').length));
   kontrol('Ön izlemede satır bazlı gerekçeler görünüyor',
     /11 hane/.test(metin('#personelTopluOnizleme')) && /Mükerrer/.test(metin('#personelTopluOnizleme')));
   kontrol('Dosya adı ve hedef işyeri yazılıyor',
-    /toplu-personel-test\.xlsx/.test(metin('#personelTopluDosya')) && /ASKİ-1/.test(metin('#personelTopluDosya')),
+    /toplu-personel-test\.xlsx/.test(metin('#personelTopluDosya')) && /Örnek İşyeri E/.test(metin('#personelTopluDosya')),
     metin('#personelTopluDosya'));
   kontrol('Onay düğmesi etkin ve metni kayıt içeriyor',
     doc.getElementById('personelTopluKaydet').disabled === false &&
@@ -1271,7 +1271,7 @@ function bekle(ms) {
     !ISG.depo.al().personel.some((p) => p.adSoyad === 'Yeniden Gelen Kişi') &&
     !ISG.depo.al().personel.some((p) => p.sicil === '9003') &&
     !ISG.depo.al().personel.some((p) => p.adSoyad === 'Örnek Personel'));
-  kontrol('Mevcut ASKİ-1 personeli silinmedi veya değişmedi',
+  kontrol('Mevcut Örnek İşyeri E personeli silinmedi veya değişmedi',
     iy5Mevcut.every((kisi) => ISG.depo.al().personel.some((p) =>
       p.id === kisi.id && p.adSoyad === kisi.adSoyad && p.isyeriId === 'iy5')));
   kontrol('Diğer iş yerlerinin kayıtlarına dokunulmadı',
@@ -1302,7 +1302,7 @@ function bekle(ms) {
   const buyukSatirlar = [SABLON_BASLIK.slice()];
   for (let b = 0; b < 120; b += 1) {
     buyukSatirlar.push([String(7000 + b), 'Toplu Ölçek ' + b, String(40000000000 + b), 'Operatör', 'Üretim',
-      '', 'ASKİ 1', '2024-03-01', '', '', 'E']);
+      '', 'Örnek Şube', '2024-03-01', '', '', 'E']);
   }
   const buyuk = Toplu.analizEt(buyukSatirlar, { mevcut: [], digerIsyerleri: [] });
   const buyukSonuc = Toplu.uygula(buyuk, { isyeriId: 'iy5' });
@@ -1557,7 +1557,7 @@ function bekle(ms) {
     JSON.stringify(planDurum().analiz.ozet));
   kontrol('Dosya adı, iş yeri ve yıl ön izlemede yazıyor',
     new RegExp(PLAN_YILI + '-yillik-plan\\.xlsx').test(metin('#planTopluDosya')) &&
-    /ASKİ-1/.test(metin('#planTopluDosya')) && /2031/.test(metin('#planTopluDosya')),
+    /Örnek İşyeri E/.test(metin('#planTopluDosya')) && /2031/.test(metin('#planTopluDosya')),
     metin('#planTopluDosya'));
   kontrol('Satır bazlı gerekçeler ve ay işaretleri görünüyor',
     /Mükerrer/.test(metin('#planTopluOnizleme')) && /Oca, Nis/.test(metin('#planTopluOnizleme')) &&
@@ -1615,7 +1615,7 @@ function bekle(ms) {
   kontrol('Diğer iş yerlerinin planlarına dokunulmadı',
     ISG.depo.al().planlar.filter((p) => p.isyeriId !== 'iy5').length === planOnce - iy5PlanOnce,
     String(ISG.depo.al().planlar.filter((p) => p.isyeriId !== 'iy5').length));
-  kontrol('ASKİ-1 mevcut planları korundu, yenileri eklendi',
+  kontrol('Örnek İşyeri E mevcut planları korundu, yenileri eklendi',
     ISG.depo.al().planlar.filter((p) => p.isyeriId === 'iy5').length === iy5PlanOnce + 4,
     String(ISG.depo.al().planlar.filter((p) => p.isyeriId === 'iy5').length));
   kontrol('Kayıt kalıcı yazıma geçti',
@@ -1835,12 +1835,12 @@ function bekle(ms) {
     ISG.depo.al().planlar.filter((p) => p.isyeriId === 'iy1').length === iy1PlanOnce,
     JSON.stringify(bosSilme));
 
-  /* Kurumlardan gelen plan dosyalarının biçimi (ASKİ-1 2026 dosyası bu kalıba
+  /* Kurumlardan gelen plan dosyalarının biçimi (kurumdan gelen 2026 dosyası bu kalıba
      birebir uyuyor): sayfa tekrarında Sorumlu sütunu kayıyor, ay işaretleri küçük
      "x", olay tabanlı satırların ayları boş, bazı satırlarda sıra no yok, her
      sayfada tablo başlığı + ay numarası satırı tekrar ediyor, imza alanı var. */
   const planKurumSatirlari = [
-    ['AYDIN BÜYÜKŞEHİR BELEDİYESİ PERSONEL A.Ş. İŞ SAĞLIĞI VE GÜVENLİĞİ YILLIK ÇALIŞMA ' +
+    ['ÖRNEK KURUM A.Ş. İŞ SAĞLIĞI VE GÜVENLİĞİ YILLIK ÇALIŞMA ' +
       'PROGRAMI ( ' + PLAN_YILI + ' YILI )', '', '', '', '', '', '', '', '', '', 'Doküman No', 'İSG.YÇP'],
     ['Bu doküman işyeri için hazırlanmış olup sunulacak İSG çalışmalarının planlandığı ' +
       'zamanlar belirtilmiştir.'],
@@ -1855,7 +1855,7 @@ function bekle(ms) {
     ['', 'İşe başlama eğitimi', '', '', '', '', 'İGU, İH', '', 'Yeni işe başlayan personele', '', '',
       'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x', 'x'],
     ['HAZIRLAYANLAR', '', '', '', '', '', '', '', '', '', '', 'ONAYLAYAN'],
-    ['A Sınıfı İş Güvenliği Uzmanı Barış TAŞDEMİR SERTİFİKA NO: İGU-108780'],
+    ['A Sınıfı İş Güvenliği Uzmanı Örnek Uzman SERTİFİKA NO: İGU-000000'],
     ['SIRA NO', 'ÇALIŞMA KONUSU', '', '', '', '', '', 'SORUMLU', 'AÇIKLAMA', '', '', 'AYLAR'],
     ['', '', '', '', '', '', '', '', '', '', '', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12'],
     ['6.12', 'Makine Cihaz Ekipman Kayıt Listeleri', '', '', '', '', '', 'İşveren/Vekili',
@@ -1970,13 +1970,13 @@ function bekle(ms) {
   const sifreOncesi = kurulumHesap().sifre;
   /* Sahte sıfırlama kaydı parola değiştirmez. */
   window.localStorage.setItem('isgtakip.sifirlama', JSON.stringify({
-    eposta: 'mehmetkurt0948@gmail.com', kod: '123456', olusturma: Date.now(),
+    eposta: 'yonetici@ornek.invalid', kod: '123456', olusturma: Date.now(),
     sonGecerlilik: Date.now() + 600000, deneme: 0, gonderildi: true
   }));
   let sifreDegisti = false;
   try {
     if (typeof ISG.giris.sifreSifirla === 'function') {
-      ISG.giris.sifreSifirla('mehmetkurt0948@gmail.com', '123456', 'yeniSifre9', 'yeniSifre9');
+      ISG.giris.sifreSifirla('yonetici@ornek.invalid', '123456', 'yeniSifre9', 'yeniSifre9');
       sifreDegisti = true;
     }
   } catch (hata) { sifreDegisti = false; }
@@ -1988,7 +1988,7 @@ function bekle(ms) {
   const oturumVardi = !!ISG.yetki.oturum();
   ISG.yetki.oturumKapat();
   let oturumsuzRed = '';
-  try { ISG.depo.sifreGuncelle('mehmetkurt0948@gmail.com', '1234'); }
+  try { ISG.depo.sifreGuncelle('yonetici@ornek.invalid', '1234'); }
   catch (hata) { oturumsuzRed = hata.message; }
   kontrol('B3: oturumsuz parola güncelleme reddedildi', /oturum/i.test(oturumsuzRed), oturumsuzRed);
   kontrol('B3: reddedilen istek parolayı değiştirmedi', kurulumHesap().sifre === sifreOncesi);
@@ -2066,7 +2066,7 @@ function bekle(ms) {
     doc.querySelectorAll('.kullanici-satir').length === ISG.depo.al().kullanicilar.length &&
     doc.querySelectorAll('.kullanici-satir').length > 0,
     doc.querySelectorAll('.kullanici-satir').length + ' / ' + ISG.depo.al().kullanicilar.length);
-  kontrol('Yönetici kendi hesabını listede görür', /mehmetkurt0948@gmail\.com/.test(metin('#gorunum')));
+  kontrol('Yönetici kendi hesabını listede görür', /yonetici@ornek\.invalid/.test(metin('#gorunum')));
 
   kontrol('Davet altyapısı arayüzde yok',
     doc.getElementById('davetEposta') === null && doc.querySelector('[data-islem="davet-gonder"]') === null &&
@@ -2098,7 +2098,7 @@ function bekle(ms) {
     kurumSecimi ? String(kurumSecimi.options.length) : 'yok');
   kontrol('Uzman sınıfı alanı formda', !!kullaniciForm.elements.uzmanSinifi);
   kullaniciForm.elements.adSoyad.value = 'Regresyon Kullanıcısı';
-  kullaniciForm.elements.eposta.value = 'regresyon.kullanicisi@ornek.com';
+  kullaniciForm.elements.eposta.value = 'regresyon.kullanicisi@ornek.invalid';
   kullaniciForm.elements.rol.value = 'yetkili';
   kullaniciForm.elements.sifre.value = '1234';
   if (kullaniciForm.elements.uzmanSinifi) { kullaniciForm.elements.uzmanSinifi.value = 'B'; }
@@ -2109,7 +2109,7 @@ function bekle(ms) {
   hedefKutu.checked = true;
   kullaniciForm.dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
   await bekle(180);
-  const eklenenKullanici = ISG.depo.kullaniciEpostaBul('regresyon.kullanicisi@ornek.com');
+  const eklenenKullanici = ISG.depo.kullaniciEpostaBul('regresyon.kullanicisi@ornek.invalid');
   kontrol('Kullanıcı eklendi', !!eklenenKullanici && eklenenKullanici.rol === 'yetkili',
     JSON.stringify(eklenenKullanici && eklenenKullanici.eposta));
   kontrol('Tek işyeri kapsamı yazıldı', !!eklenenKullanici && eklenenKullanici.isyerleri.length === 1,
@@ -2118,7 +2118,7 @@ function bekle(ms) {
     eklenenKullanici && eklenenKullanici.uzmanSinifi);
   kontrol('Kurum bağı kayda yazıldı', !!eklenenKullanici && eklenenKullanici.kurumId === seciliKurumId,
     eklenenKullanici && eklenenKullanici.kurumId);
-  kontrol('Yeni kullanıcı listelendi', /regresyon\.kullanicisi@ornek\.com/.test(metin('#gorunum')));
+  kontrol('Yeni kullanıcı listelendi', /regresyon\.kullanicisi@ornek\.invalid/.test(metin('#gorunum')));
   kontrol('Kullanıcı diyaloğu kayıt sonrası kapandı', doc.getElementById('kullaniciDiyalog').open === false);
 
   const kullaniciSilDugmesi = doc.querySelector('[data-islem="kullanici-sil"][data-id="' +
@@ -2130,7 +2130,7 @@ function bekle(ms) {
     kontrol('Kullanıcı silme onay istiyor', doc.getElementById('onayDiyalog').open === true);
     doc.getElementById('onayEvet').click();
     await bekle(200);
-    kontrol('Kullanıcı silindi', !ISG.depo.kullaniciEpostaBul('regresyon.kullanicisi@ornek.com'));
+    kontrol('Kullanıcı silindi', !ISG.depo.kullaniciEpostaBul('regresyon.kullanicisi@ornek.invalid'));
   }
   await sayfaAc('#panel');
 
@@ -2249,7 +2249,7 @@ function bekle(ms) {
   kontrol('Veri sıfırlama örnek veriyi geri getirmiyor',
     ISG.depo.al().mevzuat.length === 0 && ISG.depo.al().dosyalar.length === 0);
   kontrol('Veri sıfırlama hesapları koruyor',
-    ISG.depo.al().kullanicilar.some((k) => k.eposta === 'mehmetkurt0948@gmail.com'),
+    ISG.depo.al().kullanicilar.some((k) => k.eposta === 'yonetici@ornek.invalid'),
     ISG.depo.al().kullanicilar.map((k) => k.eposta).join(', '));
   kontrol('Sıfırlama silinen her kayıt için mezar taşı bırakıyor',
     Object.keys(ISG.depo.al().senkron.silinen).length > 600,
@@ -2264,7 +2264,7 @@ function bekle(ms) {
     ISG.depo.al().isyerleri.length === 6 && ISG.depo.al().personel.length === 37,
     ISG.depo.al().isyerleri.length + ' işyeri / ' + geriDemo.personel.length + ' personel');
   await sayfaAc('#isyerleri');
-  kontrol('Geri yükleme sonrası kurum adı geldi', /Aydın Büyükşehir/.test(metin('.kurum-serit')),
+  kontrol('Geri yükleme sonrası kurum adı geldi', /Örnek Kurum/.test(metin('.kurum-serit')),
     metin('.kurum-serit'));
   /* Ekran dolaşımı boş veriyle yapılacak: öncesinde yine boşlanıyor. */
   ISG.depo.sifirla();
@@ -2450,7 +2450,7 @@ function bekle(ms) {
   kontrol('Geri donus icin rol modeli acildi', ISG.yetki.onayModeli() === 'rol', ISG.yetki.onayModeli());
 
 
-  await girisAcVeYap('buse.senol@ornek.com', '1234');
+  await girisAcVeYap('uzman.b@ornek.invalid', '1234');
   kontrol('Yetkili oturumu açıldı', !!ISG.yetki.oturum() && ISG.yetki.oturum().rol === 'yetkili');
   kontrol('Yetkili iki işyeri kapsamında', ISG.yetki.gorunum().isyerleri.length === 2, String(ISG.yetki.gorunum().isyerleri.length));
   kontrol('Yetkili yalnız kendi personelini görür',
@@ -2469,7 +2469,7 @@ function bekle(ms) {
     tabanBekleyen + ' -> ' + ISG.yetki.bekleyenSayisi());
 
   await cikisYap();
-  await girisAcVeYap('selin.aydin@ornek.com', '1234');
+  await girisAcVeYap('kullanici.c@ornek.invalid', '1234');
   kontrol('Görüntüleyici oturumu açıldı', !!ISG.yetki.oturum() && ISG.yetki.oturum().rol === 'goruntuleyici');
   kontrol('Salt okunur gövde sınıfı', doc.body.classList.contains('salt-okunur'));
   kontrol('Görüntüleyici tek işyeri görür', ISG.yetki.gorunum().isyerleri.length === 1, String(ISG.yetki.gorunum().isyerleri.length));
@@ -2482,7 +2482,7 @@ function bekle(ms) {
   })());
 
   await cikisYap();
-  await girisAcVeYap('mehmetkurt0948@gmail.com', '1234');
+  await girisAcVeYap('yonetici@ornek.invalid', '1234');
   kontrol('Yönetici yazma yetkisi', ISG.yetki.izin('ekle', 'iy6') === true);
   kontrol('Yönetici tüm işyerlerini görür', ISG.yetki.gorunum().isyerleri.length === 6, String(ISG.yetki.gorunum().isyerleri.length));
   kontrol('Bekleyen talep rozeti görünür', doc.getElementById('rozetOnay').hidden === false, doc.getElementById('rozetOnay').textContent);
@@ -2931,7 +2931,7 @@ function bekle(ms) {
   ISG.depo.kaydet();
 
 
-  await girisAcVeYap('buse.senol@ornek.com', '1234');
+  await girisAcVeYap('uzman.b@ornek.invalid', '1234');
   const guncellemeSonucu = ISG.depo.personelKaydet(Object.assign({}, hedefKisi, { meslek: 'Yetkili meslek' }));
   kontrol('Yetkili güncellemesi talebe dönüşür', !!(guncellemeSonucu && guncellemeSonucu.bekliyor));
   const guncellemeTalebi = (guncellemeSonucu || {}).talep || {};
@@ -2954,7 +2954,7 @@ function bekle(ms) {
     ISG.depo.al().dosyalar.some((d) => d.id === silinecekDosya.id));
 
   await cikisYap();
-  await girisAcVeYap('mehmetkurt0948@gmail.com', '1234');
+  await girisAcVeYap('yonetici@ornek.invalid', '1234');
   await sayfaAc('#onaylar');
   kontrol('Onay ekranı eski/yeni değerleri gösterir',
     doc.querySelectorAll('.onay-degisim').length > 0, String(doc.querySelectorAll('.onay-degisim').length));
@@ -3190,7 +3190,7 @@ function bekle(ms) {
 
   /* İşyeri bu kuruma bağlanınca kapsam açılır ama yazma hakkı doğmaz. */
   ISG.yetki.oturumKapat();
-  await girisYap('mehmetkurt0948@gmail.com', '1234');
+  await girisYap('yonetici@ornek.invalid', '1234');
   ISG.depo.isyeriKaydet(Object.assign({}, anaIsyeri, { kurumId: denemeKurum.id }));
   ISG.yetki.oturumKapat();
   await girisYap('mudur@deneme.osgb', '1234');
@@ -3206,7 +3206,7 @@ function bekle(ms) {
 
   /* Temizlik: işyeri bağı, hesap ve kurum kaydı geri alınır. */
   ISG.yetki.oturumKapat();
-  await girisYap('mehmetkurt0948@gmail.com', '1234');
+  await girisYap('yonetici@ornek.invalid', '1234');
   ISG.depo.isyeriKaydet(Object.assign({}, anaIsyeri, { kurumId: ilkKurumId }));
   ISG.depo.kullaniciSil(denemeMudur.id);
   ISG.depo.kurumSil(denemeKurum.id);
@@ -3501,7 +3501,7 @@ function bekle(ms) {
 
   /* Temizlik: test hesapları, işyeri ve kurumları geri alınır. */
   ISG.yetki.oturumKapat();
-  await girisYap('mehmetkurt0948@gmail.com', '1234');
+  await girisYap('yonetici@ornek.invalid', '1234');
   const onayliKisi = ISG.depo.al().personel.filter((p) => p.adSoyad === 'Panel Onay Testi')[0];
   if (onayliKisi) { ISG.depo.personelSil(onayliKisi.id); }
   [sistemDeneme, panelKullanici, sinirMudur].forEach((kisi) => {
@@ -3527,16 +3527,16 @@ function bekle(ms) {
      kurulur; veri erişimi tek başına onay hesabına girmez (kapsam yedeği yok). */
   const iy1Baslangic = ISG.depo.al().isyerleri.filter((i) => i.id === 'iy1')[0];
   const iy1IlkAtamalar = JSON.parse(JSON.stringify(iy1Baslangic.uzmanGorevlendirmeleri || []));
-  const buseHesap = ISG.depo.al().kullanicilar.filter((k) => k.eposta === 'buse.senol@ornek.com')[0];
+  const uzmanHesap = ISG.depo.al().kullanicilar.filter((k) => k.eposta === 'uzman.b@ornek.invalid')[0];
   ISG.depo.isyeriKaydet(Object.assign({}, iy1Baslangic, {
-    uzmanGorevlendirmeleri: [{ kullaniciId: buseHesap.id, aktif: true }]
+    uzmanGorevlendirmeleri: [{ kullaniciId: uzmanHesap.id, aktif: true }]
   }));
   kontrol('Tek uzmanlı işyeri tekUzman modunda', ISG.yetki.onayDurumu('iy1').mod === 'tekUzman',
     ISG.yetki.onayDurumu('iy1').mod);
   kontrol('Uzmansız işyeri uzman-yok modunda', ISG.yetki.onayDurumu('iy3').mod === 'uzman-yok',
     ISG.yetki.onayDurumu('iy3').mod);
 
-  await girisYap('buse.senol@ornek.com', '1234');
+  await girisYap('uzman.b@ornek.invalid', '1234');
   kontrol('Tek uzmanlı işyerinde yetkili doğrudan yazar', ISG.yetki.yazmaModu('iy1') === 'dogrudan',
     ISG.yetki.yazmaModu('iy1'));
   kontrol('Kapsam dışı işyeri kapsam-disi döner', ISG.yetki.yazmaModu('iy3') === 'kapsam-disi',
@@ -3550,7 +3550,7 @@ function bekle(ms) {
 
   /* İşyeri çok tehlikeliye alınınca eşik yalnız A olur: B ve C sınıfı uzmanlar
      onaylayan sayılmaz, talep "yetkili eksik" durumunda bekler. */
-  await girisYap('mehmetkurt0948@gmail.com', '1234');
+  await girisYap('yonetici@ornek.invalid', '1234');
   const modelTestiKisi = ISG.depo.al().personel.filter((p) => p.adSoyad === 'Model Testi')[0];
   if (modelTestiKisi) { ISG.depo.personelSil(modelTestiKisi.id); }
   const iy1Kayit = ISG.depo.al().isyerleri.filter((i) => i.id === 'iy1')[0];
@@ -3563,7 +3563,7 @@ function bekle(ms) {
     tehlikeSinifi: 'cokTehlikeli',
     /* P0-A Görev 2: ikinci uzman da AÇIKÇA görevlendirilir; erişim yeterli değil. */
     uzmanGorevlendirmeleri: [
-      { kullaniciId: buseHesap.id, aktif: true },
+      { kullaniciId: uzmanHesap.id, aktif: true },
       { kullaniciId: cUzman.id, aktif: true }
     ]
   }));
@@ -3571,7 +3571,7 @@ function bekle(ms) {
   kontrol('İki uzmanlı işyerinde sınıf eşiği aranır', cokUzman.mod === 'eksik', cokUzman.mod);
   kontrol('Eşiği karşılamayan uzman onaylayan sayılmaz', cokUzman.onaylayanIdler.length === 0,
     String(cokUzman.onaylayanIdler.length));
-  await girisYap('buse.senol@ornek.com', '1234');
+  await girisYap('uzman.b@ornek.invalid', '1234');
   kontrol('Uygun onay yetkilisi yokken yazma eksik moduna düşer', ISG.yetki.yazmaModu('iy1') === 'eksik',
     ISG.yetki.yazmaModu('iy1'));
   const eksikTalep = ISG.depo.personelKaydet({
@@ -3583,7 +3583,7 @@ function bekle(ms) {
     eksikTalep && eksikTalep.yetkiDurumu);
   ISG.yetki.oturumKapat();
 
-  await girisYap('mehmetkurt0948@gmail.com', '1234');
+  await girisYap('yonetici@ornek.invalid', '1234');
   ISG.depo.ayarKaydet({ onayModeli: 'rol' });
   kontrol('Rol modeli geri yüklendi', ISG.yetki.onayModeli() === 'rol', ISG.yetki.onayModeli());
   ISG.depo.kullaniciSil(cUzman.id);

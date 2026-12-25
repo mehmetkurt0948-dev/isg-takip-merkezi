@@ -245,12 +245,29 @@
       '<div class="isyeri-satir"><span>Kayıtlı personel</span><b>' + B.sayi(calisan) + ' / ' + B.sayi(isyeri.calisanSayisi) + ' çalışan</b></div>' +
       '<div class="isyeri-satir"><span>Kontrol maddesi</span><b>' + B.sayi(dosyaSayisi) + ' madde</b></div>' +
       onayDurumSatiri(isyeri) +
-      '<div class="isyeri-eylem">' +
-        '<button type="button" class="dugme ince" data-islem="isyeri-duzenle" data-id="' + kacis(isyeri.id) + '">İşyerini düzenle</button>' +
-        '<button type="button" class="dugme ince birincil" data-islem="dosya-yeni" data-isyeri="' + kacis(isyeri.id) + '">' + B.ikon('i-plus') + 'Dosya kontrolü ekle</button>' +
-        '<button type="button" class="dugme ince tehlike-dugme" data-islem="isyeri-sil" data-id="' + kacis(isyeri.id) + '">' + B.ikon('i-trash') + 'İşyerini sil</button>' +
-      '</div>' +
+      /* FAZ-3.8: düğmeler yetki kararına bağlanır — OSGB Müdürü kendi
+         işyerini ekler/düzenler ama SİLMEZ, dosya kontrolü yazmaz. Yetkisi
+         olmayan role düğme hiç basılmaz (depo katmanı ayrıca kapalıdır). */
+      isyeriEylemleri(isyeri) +
     '</article>';
+  }
+
+  function isyeriEylemleri(isyeri) {
+    var parcalar = [];
+    if (Y.izin('isyeriKaydet', isyeri.id)) {
+      parcalar.push('<button type="button" class="dugme ince" data-islem="isyeri-duzenle" data-id="' +
+        kacis(isyeri.id) + '">İşyerini düzenle</button>');
+    }
+    if (Y.degistirebilir(isyeri.id)) {
+      parcalar.push('<button type="button" class="dugme ince birincil" data-islem="dosya-yeni" data-isyeri="' +
+        kacis(isyeri.id) + '">' + B.ikon('i-plus') + 'Dosya kontrolü ekle</button>');
+    }
+    if (Y.izin('isyeriSil', isyeri.id)) {
+      parcalar.push('<button type="button" class="dugme ince tehlike-dugme" data-islem="isyeri-sil" data-id="' +
+        kacis(isyeri.id) + '">' + B.ikon('i-trash') + 'İşyerini sil</button>');
+    }
+    if (!parcalar.length) { return ''; }
+    return '<div class="isyeri-eylem">' + parcalar.join('') + '</div>';
   }
 
   SAYFALAR.isyerleri = function () {
@@ -260,26 +277,41 @@
       return !UI.kapsam || isyeri.id === UI.kapsam;
     }).map(function (isyeri) { return isyeriKarti(isyeri, hesap); }).join('');
 
+    /* FAZ-3.8: sayfa iki ayrı yetkiye bakar — işyeri ekleme/düzenleme
+       (`isyeriKaydet`) ve kurum adı/sıfırlama (`ayarKaydet`/`sifirla`).
+       OSGB Müdüründe yalnız birincisi açıktır; kurum yönetimi düğmeleri
+       basılmaz. */
+    var isyeriEklenebilir = !!Y.izin('isyeriKaydet');
+    var kurumYonetilir = !!Y.izin('ayarKaydet');
+    var sifirlanabilir = !!Y.izin('sifirla');
+
     return sayfaBaslik('İŞYERLERİ', 'İşyerleri', 'İşyerleri ve faaliyet bilgileri',
       '<button type="button" class="dugme" data-islem="isyerleri-csv">' + B.ikon('i-download') + 'Excel indir</button>' +
-      '<button type="button" class="dugme birincil" data-islem="isyeri-yeni">' + B.ikon('i-plus') + 'İşyeri ekle</button>') +
+      (isyeriEklenebilir
+        ? '<button type="button" class="dugme birincil" data-islem="isyeri-yeni">' + B.ikon('i-plus') + 'İşyeri ekle</button>'
+        : '')) +
 
-      '<details class="kurum-katlanabilir">' +
-        '<summary>Çalışılan kurum: ' + (hesap.ayarlar.kurum ? kacis(hesap.ayarlar.kurum) : 'belirtilmedi') + ' · Kurum değiştir</summary>' +
-        '<p class="bolum-aciklama">Kurum adı değiştirildiğinde tüm ekranlardaki başlık güncellenir. ' +
-        'Site boş başlar; işyeri ve personel kayıtları buradan eklenir. "Tüm verileri sil" siteyi yeniden boş bırakır.</p>' +
-        '<div class="satir-arac" style="margin-top:10px">' +
-          '<button type="button" class="dugme ince" data-islem="kurum-duzenle">Kurum adını düzenle</button>' +
-          '<button type="button" class="dugme ince tehlike-dugme" data-islem="kurum-sil">Tüm verileri sil</button>' +
-        '</div>' +
-      '</details>' +
+      (kurumYonetilir
+        ? '<details class="kurum-katlanabilir">' +
+            '<summary>Çalışılan kurum: ' + (hesap.ayarlar.kurum ? kacis(hesap.ayarlar.kurum) : 'belirtilmedi') + ' · Kurum değiştir</summary>' +
+            '<p class="bolum-aciklama">Kurum adı değiştirildiğinde tüm ekranlardaki başlık güncellenir. ' +
+            'Site boş başlar; işyeri ve personel kayıtları buradan eklenir. "Tüm verileri sil" siteyi yeniden boş bırakır.</p>' +
+            '<div class="satir-arac" style="margin-top:10px">' +
+              '<button type="button" class="dugme ince" data-islem="kurum-duzenle">Kurum adını düzenle</button>' +
+              (sifirlanabilir
+                ? '<button type="button" class="dugme ince tehlike-dugme" data-islem="kurum-sil">Tüm verileri sil</button>' : '') +
+            '</div>' +
+          '</details>'
+        : '') +
 
       '<div class="kurum-serit">' +
         '<span>Kurum: <strong>' + (hesap.ayarlar.kurum ? kacis(hesap.ayarlar.kurum) : 'belirtilmedi — "Kurum adını düzenle" ile girin') + '</strong></span>' +
         '<span class="kurum-serit-sag">' +
           (anaKurum ? B.rozet('Ana kurum', 'bilgi') : '') +
-          '<button type="button" class="dugme ince" data-islem="kurum-duzenle">Kurum adını düzenle</button>' +
-          '<button type="button" class="dugme ince tehlike-dugme" data-islem="kurum-sil">' + B.ikon('i-trash') + 'Tüm verileri sil</button>' +
+          (kurumYonetilir
+            ? '<button type="button" class="dugme ince" data-islem="kurum-duzenle">Kurum adını düzenle</button>' : '') +
+          (sifirlanabilir
+            ? '<button type="button" class="dugme ince tehlike-dugme" data-islem="kurum-sil">' + B.ikon('i-trash') + 'Tüm verileri sil</button>' : '') +
         '</span>' +
       '</div>' +
 
@@ -721,19 +753,26 @@
       : { goruntule: false, ekle: false, duzenle: false, sil: false, disaAktar: false, karar: false };
     var yonetir = saglikIzinleri.ekle === true;
     var silebilir = saglikIzinleri.sil === true;
-    /* K-03: sistem yöneticisi sağlık verisi görmez; ekranda erişim talebi
-       düğmesi de sunulmaz (talep oluşturma kapısı da kapalıdır). */
-    var sistemRolu = rol.sistem === true;
+    /* K-03=A: Sistem Yöneticisi ve OSGB Müdürü sağlık verisine HİÇBİR yoldan
+       erişemez; yönetici onaylı erişim talebi de okuma açmaz (tek karar noktası:
+       yetki.js `saglikKarar`). Bu iki rolde ekran bir ENGEL ekranıdır: veri
+       satırı, dışa aktarma, yazma ve "erişim talep et" düğmesi sunulmaz —
+       sunucu RLS'i de talebi reddeder (`isg_saglik_talep_insert` →
+       `isg_k03_yasak`). İstemci böylece sunucuyla aynı sözleşmeyi uygular. */
+    var k03Rolu = rol.sistem === true || rol.id === 'osgbMuduru';
     if (!saglikIzinleri.goruntule) {
       var kendiTalep = ISG.depo.saglikErisimTalepleri().filter(function (t) { return t.kullaniciId === o.kullaniciId; })[0];
       /* P0 (K-03): `yonetir` tek başına erişim talebi listesini göstermez;
          sistem yöneticisi sağlık erişim talebi akışının dışındadır. */
       /* P0-B.2b: erişim kararı da tek karar noktasından gelir (saglikKarar
          'karar'): yalnız geçerli belgeli işyeri hekimi talep onaylayabilir. */
-      var onaylayabilir = saglikIzinleri.karar === true && !sistemRolu;
+      var onaylayabilir = saglikIzinleri.karar === true && !k03Rolu;
       var talepler = onaylayabilir ? ISG.saglikTakip.erisimTalepleri().filter(function (t) { return t.durum === 'bekliyor'; }) : [];
-      return '<section class="sayfa saglik-sayfa"><div class="sayfa-ust"><div class="sayfa-baslik"><span class="kurum">SAĞLIK TAKİBİ</span><h1>' + (sistemRolu ? 'Sağlık verisi bu rolde kapalı' : 'Yönetici onayı gerekli') + '</h1><p>' + (sistemRolu ? 'Sistem yöneticisi rolü sağlık verilerine erişemez ve sağlık verisi erişim talebi oluşturamaz. Sağlık kayıtları işyeri hekimi/yetkili ya da işyeri ataması bulunan yönetici hesabıyla yönetilir.' : 'Sağlık bilgileri yalnızca yönetici tarafından erişim izni verilen hesaplara açılır.') + '</p></div></div>' +
-        (onaylayabilir ? '<div class="kart"><h2>Bekleyen erişim talepleri</h2>' + (talepler.length ? talepler.map(function (t) { return '<div class="kullanici-satir"><strong>' + kacis(t.kullaniciAd) + '</strong><span>' + kacis(t.eposta) + '</span><button class="dugme ikincil" data-islem="saglik-erisim-ret" data-id="' + kacis(t.id) + '">Reddet</button><button class="dugme birincil" data-islem="saglik-erisim-onay" data-id="' + kacis(t.id) + '">Erişim ver</button></div>'; }).join('') : '<p>Bekleyen talep yok.</p>') + '</div>' : (sistemRolu ? '' : '<div class="kart"><h2>Sağlık verisi erişimi</h2><p>' + (kendiTalep && kendiTalep.durum === 'bekliyor' ? 'Erişim talebiniz yönetici onayı bekliyor.' : (kendiTalep && kendiTalep.durum === 'reddedildi' ? 'Talebiniz reddedildi. Yeniden erişim isteyebilirsiniz.' : 'Sağlık listesini ve kayıtlarını görüntülemek için erişim talep edin.')) + '</p>' + (kendiTalep && kendiTalep.durum === 'bekliyor' ? '' : '<button class="dugme birincil" data-islem="saglik-erisim-talep">Yönetici onayı iste</button>') + '</div>')) + '</section>';
+      var k03Metni = rol.sistem === true
+        ? 'Sistem yöneticisi rolü sağlık verilerine erişemez ve sağlık verisi erişim talebi oluşturamaz. Sağlık kayıtları işyeri hekimi/yetkili ya da işyeri ataması bulunan yönetici hesabıyla yönetilir.'
+        : 'OSGB Müdürü rolü sağlık verilerine erişemez ve sağlık verisi erişim talebi oluşturamaz (K-03). Sağlık kayıtları işyeri hekimi/yetkili ya da işyeri ataması bulunan yönetici hesabıyla yönetilir.';
+      return '<section class="sayfa saglik-sayfa"><div class="sayfa-ust"><div class="sayfa-baslik"><span class="kurum">SAĞLIK TAKİBİ</span><h1>' + (k03Rolu ? 'Sağlık verisi bu rolde kapalı' : 'Yönetici onayı gerekli') + '</h1><p>' + (k03Rolu ? k03Metni : 'Sağlık bilgileri yalnızca yönetici tarafından erişim izni verilen hesaplara açılır.') + '</p></div></div>' +
+        (onaylayabilir ? '<div class="kart"><h2>Bekleyen erişim talepleri</h2>' + (talepler.length ? talepler.map(function (t) { return '<div class="kullanici-satir"><strong>' + kacis(t.kullaniciAd) + '</strong><span>' + kacis(t.eposta) + '</span><button class="dugme ikincil" data-islem="saglik-erisim-ret" data-id="' + kacis(t.id) + '">Reddet</button><button class="dugme birincil" data-islem="saglik-erisim-onay" data-id="' + kacis(t.id) + '">Erişim ver</button></div>'; }).join('') : '<p>Bekleyen talep yok.</p>') + '</div>' : (k03Rolu ? '' : '<div class="kart"><h2>Sağlık verisi erişimi</h2><p>' + (kendiTalep && kendiTalep.durum === 'bekliyor' ? 'Erişim talebiniz yönetici onayı bekliyor.' : (kendiTalep && kendiTalep.durum === 'reddedildi' ? 'Talebiniz reddedildi. Yeniden erişim isteyebilirsiniz.' : 'Sağlık listesini ve kayıtlarını görüntülemek için erişim talep edin.')) + '</p>' + (kendiTalep && kendiTalep.durum === 'bekliyor' ? '' : '<button class="dugme birincil" data-islem="saglik-erisim-talep">Yönetici onayı iste</button>') + '</div>')) + '</section>';
     }
 
     var liste;
@@ -866,7 +905,7 @@
       '<div class="kart-ic">' + saglikFormu(duzenlenen || yeniKayit, hesap) + '</div>' +
     '</details>' : '';
     var talepKart = '';
-    if (saglikIzinleri.karar === true && !sistemRolu) {
+    if (saglikIzinleri.karar === true && !k03Rolu) {
       var bekleyenler = ISG.saglikTakip.erisimTalepleri().filter(function (t) { return t.durum === 'bekliyor'; });
       if (bekleyenler.length) {
         talepKart = '<div class="kart"><h3>Bekleyen erişim talepleri</h3>' +
@@ -914,8 +953,8 @@
 
     /* ---------- İşyeri hekimi çalışma kitabı: İŞYERİ BAŞINA ----------
        Kitap satırları bir işyerinin personelini, muayene tarihini ve tanı metnini
-       taşır. Tek ortak kayıt tutulduğunda ASKI-1'in satırları ASKI-2 görünümünde
-       okunuyordu. Bu yüzden kitap yalnızca SEÇİLİ İŞYERİ için açılır; işyeri
+       taşır. Tek ortak kayıt tutulduğunda bir işyerinin satırları başka işyerinin
+       görünümünde okunuyordu. Bu yüzden kitap yalnızca SEÇİLİ İŞYERİ için açılır;
        seçilmemişse hiçbir satır basılmaz, yalnızca hangi işyerinde kitap olduğunu
        söyleyen özet gösterilir. İşyeri bağı olmayan eski tek-kitap kaydı hiçbir
        görünüme taşınmaz (bkz. depo.saglikCalismaKitabiEski). */

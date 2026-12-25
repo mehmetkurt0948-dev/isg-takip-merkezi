@@ -1143,6 +1143,76 @@
     return { osgb_id: osgb, ad: ad, tehlike_sinifi: tehlike };
   }
 
+  /* FAZ-3.6: ters eşleme — `PILOT_TEHLIKE_ESLEME` tablosunun tersi.
+     `isg_isyeri.tehlike_sinifi` CHECK değerleri → yerel `tehlikeSinifi`. */
+  var PILOT_TEHLIKE_GERI = {
+    az: 'az', tehlikeli: 'tehlikeli', cok_tehlikeli: 'cokTehlikeli'
+  };
+
+  /* FAZ-3.6: `isg_isyeri` satırı → yerel işyeri alanları (okuma yönü).
+     Tabloda OLMAYAN yerel alanlar (çalışan sayısı, adres, SGK sicil, sektör,
+     yetkili, görevlendirme, onay yetkilisi, acil plan...) burada ÜRETİLMEZ;
+     birleştirme mevcut kaydın bu alanlarına dokunmaz. Satır geçersizse
+     (uuid yok, ad 2–200 dışı, tehlike sınıfı tanınmıyor) null döner ve satır
+     yok sayılır — uydurma kayıt üretilmez. `osgb_id` uuid değilse `kurumId`
+     boş bırakılır; yerel `kurumId`'yi çağıran (depo) korur. */
+  function pilotIsyeriYerelAlanlar(satir) {
+    var kaynak = (satir && typeof satir === 'object') ? satir : {};
+    var uuid = String(kaynak.id || '').trim();
+    if (!PILOT_UUID_DESENI.test(uuid)) { return null; }
+    var ad = String(kaynak.ad || '').trim();
+    if (ad.length < 2 || ad.length > 200) { return null; }
+    var tehlike = PILOT_TEHLIKE_GERI[String(kaynak.tehlike_sinifi || '').trim()] || '';
+    if (!tehlike) { return null; }
+    var osgb = String(kaynak.osgb_id || '').trim();
+    return {
+      bulutUuid: uuid,
+      ad: ad,
+      tehlikeSinifi: tehlike,
+      kurumId: PILOT_UUID_DESENI.test(osgb) ? osgb : ''
+    };
+  }
+
+  /* FAZ-3.6: pilot `isg_isyeri` satırlarını YEREL işyerleri listesiyle eşitler
+     (bulut uuid ↔ yerel `id`). Kapılar: pilot mod kapalı / pilot oturum yok /
+     yerel katman hazır değil → HİÇ istek atılmaz ve `null` döner (eski mod
+     davranışı bit-bit korunur). Sunucu hata gövdesi çağırana TAŞINMAZ: ret
+     `pilotIstek`/`guvenliHataMesaji` zincirinden sabit metinle gelir.
+     `satirlar` verilirse (ör. `kapsamOku()` sonucu) ikinci bir okuma isteği
+     ATILMAZ; verilmezse `isg_isyeri` bir kez okunur.
+     Dönüş: Promise<{ eklenen, guncellenen, degisen, atlanan, toplam } | null>. */
+  function pilotIsyeriEsitle(satirlar) {
+    if (!pilotModu() || !pilotToken()) { return Promise.resolve(null); }
+    var yerel = (typeof ISG !== 'undefined' && ISG && ISG.depo) ? ISG.depo : null;
+    if (!yerel || typeof yerel.pilotIsyeriBirlestir !== 'function') {
+      return Promise.resolve(null);
+    }
+    var hazirlik = Array.isArray(satirlar)
+      ? Promise.resolve(satirlar)
+      : pilotListele('isg_isyeri', PILOT_ISYERI_SORGUSU);
+    return hazirlik.then(function (gelen) {
+      var alanlar = [];
+      var atlanan = 0;
+      (Array.isArray(gelen) ? gelen : []).forEach(function (satir) {
+        var cevrilen = pilotIsyeriYerelAlanlar(satir);
+        if (cevrilen) { alanlar.push(cevrilen); } else { atlanan += 1; }
+      });
+      var sonuc = yerel.pilotIsyeriBirlestir(alanlar, {
+        esleme: pilotEslemeOku(),
+        eslemeKaydet: pilotEslemeKaydet
+      }) || {};
+      var eklenen = Number(sonuc.eklenen) || 0;
+      var guncellenen = Number(sonuc.guncellenen) || 0;
+      return {
+        eklenen: eklenen,
+        guncellenen: guncellenen,
+        degisen: eklenen + guncellenen,
+        atlanan: atlanan,
+        toplam: alanlar.length
+      };
+    });
+  }
+
   /* Pilot oturum açıldıktan sonraki ilk tablo okuması: `isg_osgb` ve
      `isg_isyeri`. RLS zaten yalnız aktif kullanıcının kapsamını gösterir;
      sorgu ayrıca `aktif=eq.true` süzer. Dönüş: Promise<{ osgb, isyeri }>. */
@@ -2868,6 +2938,9 @@
         return (pilotModu() && pilotToken()) ? pilotSonKapsam : null;
       },
       isyeriKaydet: pilotIsyeriKaydet,
+      /* FAZ-3.6: bulut `isg_isyeri` satırları ↔ yerel işyerleri listesi
+         eşitlemesi. `isyeriListele` (genel passthrough) imzası DEĞİŞMEDİ. */
+      isyeriEsitle: pilotIsyeriEsitle,
       /* Kullanıcıya giden hata metni TEK KAPIDAN (H.8-C): sunucu gövdesi
          taşınmaz. Arayüz katmanı bulut hatasını buradan metne çevirir. */
       hataMetni: guvenliHataMesaji,

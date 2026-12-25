@@ -2,7 +2,7 @@
   "kod": "DIGER-DAIRE-BASKANLIGI",
   "ad": "Diğer Daire Başkanlıkları — Dosya Kontrol Listesi",
   "kaynak": "İSG Dosya Kontrol Checklisti (Excel: DİĞER DAİRE BŞK..xlsx) · Sayfadaki birim: DİĞER DAİRE BŞK. ADLI SİCİL",
-  "duzenleyen": "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Oğuzhan ÖNAY · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Neslihan GİLİK",
+  "duzenleyen": "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Örnek Uzman A · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Örnek Uzman F",
   "sicilNo": "",
   "isyeriAdi": "Diğer Daire Başkanlıkları",
   "asilIsveren": "",
@@ -84,7 +84,7 @@
           "dayanak": "",
           "isaret": "YOK",
           "tarih": "",
-          "not": "Vicdan Çetav imza eksik"
+          "not": "Atama yazısı imza eksik"
         },
         {
           "no": 9,

@@ -9,7 +9,10 @@
    (c) güvenlik başlıklarını ve robots kuralını içerdiğini,
    (d) index.html'in işaret ettiği varlıkların pakette bulunduğunu,
    (e) satıcı XLSX kütüphanesi pakette VARSA SHA-256 özetinin doğrulanmış
-       kaynak kopyayla aynı olduğunu (P0-B.4) doğrular.
+       kaynak kopyayla aynı olduğunu (P0-B.4) doğrular,
+   (f) GERÇEK kurum / kişi / sicil kimliği taşımadığını (FAZ-3.7 anonim şablon
+       kuralı: yapısal kimlik alanları, kurumsal unvanlar, jenerik olmayan
+       adSoyad/eposta/statik kullanıcı alanları; varsa sözcük listesi) doğrular.
 
    Anon (public) Supabase anahtarı meşrudur: JWT'ler çözülür, yalnızca
    role != "anon" olan anahtarlar hata sayılır. Bu yüzden "eyJ" kelimesi
@@ -100,6 +103,100 @@ const SIR_DESENLERI = [
 ];
 
 const JWT_DESENI = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g;
+
+/* FAZ-3.7 (HAZIR-SABLON-GIZLILIK-PLANI §6): anonim şablon kuralı — yayına
+   giden pakette GERÇEK kurum / kişi / sicil kimliği bulunmamalıdır.
+   Katman 1a (yapısal alan): şablon çıktısındaki DOLU kimlik alanları
+     (duzenleyen, sicilNo, isyeriAdi, asilIsveren, eslesme[...]).
+   Katman 1b (kurumsal unvan): "… A.Ş.", "… Belediyesi", "Daire Başkanlığı".
+   Katman 1 asla muaf tutulmaz ve kelime listesi gerektirmez.
+   Hata mesajına eşleşen DEĞER YAZILMAZ: yalnız dosya adı + kural adı yazılır;
+   aksi hâlde kimlik CI günlüğüne düşer, yani sızıntı raporlanırken yeniden
+   üretilir. */
+const KIMLIK_ALAN_DESENLERI = [
+  { ad: 'şablon düzenleyeni', desen: /duzenleyen\s*:\s*["'][^"'\r\n]+["']/g },
+  { ad: 'sicil numarası', desen: /sicilNo\s*:\s*["'][^"'\r\n]+["']/g },
+  { ad: 'işyeri adı', desen: /isyeriAdi\s*:\s*["'][^"'\r\n]+["']/g },
+  { ad: 'asıl işveren', desen: /asilIsveren\s*:\s*["'][^"'\r\n]+["']/g },
+  { ad: 'eşleşme anahtarı', desen: /eslesme\s*:\s*\[\s*["'][^"'\r\n]+["']/g }
+];
+
+/* \b KULLANILMAZ: JavaScript'te \w ASCII'dir; Ş/İ/Ğ/Ü/Ö/Ç \w dışında kaldığı
+   için /\bAŞ\b/ "BAŞKA" içinde eşleşir (Türkçe \b tuzağı). Sınır (?:\p{L})
+   ve u bayrağı ile kurulur. */
+const KURUMSAL_UNVAN_DESENI =
+  /(?:^|[^\p{L}])(?:[\p{Lu}][\p{L}]*\s+(?:A\.Ş\.|Ltd\.\s*Şti\.|Limited\s+Şirketi)|[\p{Lu}][\p{Ll}]+\s+Belediyesi|Büyükşehir\s+Belediyesi|Daire\s+Başkanlığı)/gu;
+
+/* A14: çalışan varsayılan yönetici hesabı jenerik anonim değerler taşır
+   (ad: Yönetici, e-posta: yonetici@ornek.invalid — RFC 2606). Aşağıdaki izin
+   listeleri dışındaki her DOLU değer gerçek kişi kimliği sayılır; "Ad soyad"
+   bir sütun etiketidir (kişi adı değil). Bu desenler de katman 1'dir. */
+const GENEL_AD_SOYAD = 'Yönetici';
+const GENEL_EPOSTA = 'yonetici@ornek.invalid';
+const GENEL_BAS_HARF = 'Y';
+const GENEL_METIN_ETIKETLERI = new Set(['', GENEL_AD_SOYAD, 'Ad soyad', GENEL_BAS_HARF]);
+const KISI_KIMLIK_DESENLERI = [
+  /* Alan adları nesne literalinde iki nokta üst üste bitişik yazılır
+     (`adSoyad: '…'`). Üçlü operatör (`kisi ? kisi.adSoyad : '—'`) yanlış
+     pozitif üretmesin diye iki noktadan önce boşluk kabul edilmez. */
+  {
+    ad: 'adSoyad alanı',
+    desen: /\badSoyad:\s*['"]([^'"\r\n]*)['"]/g,
+    izinli: (deger) => GENEL_METIN_ETIKETLERI.has(deger.trim())
+  },
+  /* Yalnız gerçek adres görünümlü değerler ihlal sayılır; `eposta: 'E-posta'`
+     gibi sütun etiketleri yanlış pozitif üretmez. */
+  {
+    ad: 'eposta alanı',
+    desen: /\beposta:\s*['"]([^'"\r\n]*)['"]/g,
+    izinli: (deger) => deger.indexOf('@') === -1 || deger.trim() === GENEL_EPOSTA
+  },
+  {
+    ad: 'ayarlar.kullanici yedeği',
+    desen: /ayarlar\.kullanici\s*\|\|\s*['"]([^'"\r\n]*)['"]/g,
+    izinli: (deger) => GENEL_METIN_ETIKETLERI.has(deger.trim())
+  },
+  {
+    ad: 'statik kullanıcı adı',
+    desen: /id=["']kullaniciAd["'][^>]*>\s*([^<]*)</g,
+    izinli: (deger) => GENEL_METIN_ETIKETLERI.has(deger.trim())
+  },
+  {
+    ad: 'statik avatar baş harfi',
+    desen: /id=["']kullaniciAvatar["'][^>]*>\s*([^<]*)</g,
+    izinli: (deger) => deger.trim() === '' || deger.trim() === GENEL_BAS_HARF
+  }
+];
+
+/* Katman 2 (sözcük listesi): gerçek kurum kısa adları depo dışında tutulan
+   tools/yayin-yasak-kelimeler.json içinde elle küratörlenir (.gitignore).
+   Dosya yoksa katman atlanır ve bu bilgi rapora yazılır. Muafiyet YALNIZ bu
+   katman için geçerlidir; katman 1 asla muaf tutulmaz. */
+const ANONIM_MUAF_DOSYALAR = new Map([]);
+
+const TR_HARF = {
+  'İ': 'i', 'I': 'i', 'ı': 'i', 'Ş': 's', 'ş': 's', 'Ğ': 'g', 'ğ': 'g',
+  'Ü': 'u', 'ü': 'u', 'Ö': 'o', 'ö': 'o', 'Ç': 'c', 'ç': 'c'
+};
+
+function sadelestir(metin) {
+  let cikti = '';
+  for (const harf of String(metin)) { cikti += TR_HARF[harf] || harf; }
+  return cikti.toLowerCase();
+}
+
+function yasakKelimeDeseni(kokDizin) {
+  const yol = path.join(kokDizin, 'tools', 'yayin-yasak-kelimeler.json');
+  if (!fs.existsSync(yol)) { return null; }
+  let veri;
+  try { veri = JSON.parse(fs.readFileSync(yol, 'utf8')); } catch (hata) { return null; }
+  const kelimeler = ((veri && veri.kelimeler) || [])
+    .map((k) => sadelestir(String(k)))
+    .filter((k) => k.length >= 4);
+  if (!kelimeler.length) { return null; }
+  const kacis = (k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp('(?:^|[^a-z0-9])(?:' + kelimeler.map(kacis).join('|') + ')(?![a-z0-9])');
+}
 
 function metinMi(dosya) {
   return METIN_UZANTILARI.has(path.extname(dosya).toLowerCase());
@@ -203,6 +300,12 @@ function denetle(klasor, secenekler) {
     }
   }
 
+  // 2b) Anonim şablon sözcük listesi (FAZ-3.7) — dosya YOKSA katman atlanır
+  const yasakKelime = yasakKelimeDeseni(kok);
+  if (!yasakKelime) {
+    bilgiler.push('tools/yayin-yasak-kelimeler.json yok — sözcük listesi katmanı atlandı (yapısal katman etkin).');
+  }
+
   // 3) İçerik taraması
   for (const dosya of dosyalar) {
     const durum = fs.statSync(dosya);
@@ -229,6 +332,33 @@ function denetle(klasor, secenekler) {
       } else {
         hatalar.push('anon dışı JWT (role=' + rol + '): ' + goreliAd + ' → ' + jeton.slice(0, 24) + '…');
       }
+    }
+
+    /* 3b) Anonim şablon kuralı (FAZ-3.7) — eşleşen DEĞER hata mesajına
+       yazılmaz; yalnız dosya adı ve kural adı raporlanır. */
+    for (const kural of KIMLIK_ALAN_DESENLERI) {
+      kural.desen.lastIndex = 0;
+      if (kural.desen.exec(metin)) {
+        hatalar.push('anonim şablon ihlali (' + kural.ad + '): ' + goreliAd);
+      }
+    }
+    KURUMSAL_UNVAN_DESENI.lastIndex = 0;
+    if (KURUMSAL_UNVAN_DESENI.exec(metin)) {
+      hatalar.push('anonim şablon ihlali (kurumsal unvan): ' + goreliAd);
+    }
+    for (const kural of KISI_KIMLIK_DESENLERI) {
+      kural.desen.lastIndex = 0;
+      let kimlik;
+      let ihlal = false;
+      while ((kimlik = kural.desen.exec(metin)) !== null) {
+        if (!kural.izinli(kimlik[1])) { ihlal = true; break; }
+      }
+      if (ihlal) {
+        hatalar.push('kişi kimliği ihlali (' + kural.ad + '): ' + goreliAd);
+      }
+    }
+    if (yasakKelime && !ANONIM_MUAF_DOSYALAR.has(goreliAd) && yasakKelime.test(sadelestir(metin))) {
+      hatalar.push('anonim şablon ihlali (yasak kelime): ' + goreliAd);
     }
   }
 
@@ -357,6 +487,8 @@ if (require.main === module) { main(); }
 
 module.exports = {
   denetle, jwtRolu, ZORUNLU_DOSYALAR, YASAK_ADLAR, ESKI_PROJE_KIMLIGI, PILOT_ISARET,
-  SATICI_XLSX_YOLU, SATICI_XLSX_SHA256
+  SATICI_XLSX_YOLU, SATICI_XLSX_SHA256,
+  KIMLIK_ALAN_DESENLERI, KURUMSAL_UNVAN_DESENI, KISI_KIMLIK_DESENLERI,
+  ANONIM_MUAF_DOSYALAR, sadelestir, yasakKelimeDeseni
 };
 

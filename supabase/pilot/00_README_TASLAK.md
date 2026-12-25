@@ -7,9 +7,10 @@
 > (bkz. "Canlı uygulama kaydı"). Bu nedenle `01`–`07` dosyaları **DEĞİŞTİRİLMEZ**;
 > düzeltme gerekirse yeni numaralı ek dosya (`08_*.sql`) eklenir.
 > PROD projesine (`liosxpgtdbtpharkirmt`), eski GitHub Pages yayınına ve eski
-> `supabase/migrations/*` geçmişine bu paketle dokunulmadı. Aşağıdaki "TASLAK"
-> ifadeleri dosyaların ilk yazılış sözleşmesini anlatır; uygulama kaydı bu
-> bölümdedir.
+> `supabase/migrations/*` geçmişine bu paketle dokunulmadı. `01`–`05`
+> dosyalarının başındaki "TASLAK" ifadeleri ilk yazılış sözleşmesini anlatır;
+> `06` ve `07` başlıkları ise uygulama tarihiyle birlikte "UYGULANDI" der;
+> uygulama kaydı bu bölümdedir.
 
 ## Amaç ve kapsam
 
@@ -45,6 +46,15 @@ yeniden çalıştırılırsa `07`'nin sıkılaştırması geri alınır, `07` te
 uygulanmalıdır).
 Yine de **önce boş bir test projesinde** denenmeden gerçek pilot projeye
 uygulanmamalıdır. (Uygulandı — bkz. aşağıdaki "Canlı uygulama kaydı".)
+
+**Taslaklar (uygulanmadı):** `08_rls_davranis_testi.sql` (RLS davranış testi
+taslağı) ve `09_denetim_iz_check.sql` (aşağıdaki "Açık kararlar" **#3** / R-2
+için CHECK kısıtı taslağı) pilot projeye **uygulanmamıştır**; ikisi de SQL
+Editor'de salt okunur/deneme amaçlı çalıştırılacak taslaklardır.
+`09` numarası bu dosyaya ayrıldığı için `HAZIR-SABLON-GIZLILIK-PLANI.md` §7.3'te
+önerilen `09_sablon_ozel.sql` dosyası onaylanırsa **10** numarasını almalıdır.
+`09_denetim_iz_check.sql` onaylanıp uygulandığında R-2 kapanır ve "Kabul edilen
+riskler" tablosundaki R-2 satırı "KAPANDI" olarak güncellenmelidir.
 
 ## Canlı uygulama kaydı (pilot proje)
 
@@ -227,7 +237,9 @@ gelecekteki bir turda ayrı onayla değiştirilebilir.
    Bu karar açıkken sınır istemcide uygulanır (FAZ-3.1 · OpenCode **B-2**):
    trim + en çok 64 karakter + kontrol karakteri reddi + `^[A-Za-z][A-Za-z0-9_.:/-]*$`
    deseni; `zaman` alanı istemci beyaz listesinde yoktur, sunucu `default now()`
-   kullanır (OpenCode **B-3**).
+   kullanır (OpenCode **B-3**). Bu karar için hazırlanan taslak
+   `09_denetim_iz_check.sql`'dir (**uygulanmadı**; numara kayması için bkz.
+   "Dosyalar ve uygulama sırası" → Taslaklar).
 4. **Hesap düzeyi (`isyeri_id is null`) iz kaydı**: `07` sonrası bu kayıtları
    yalnız `sistemYoneticisi` yazabilir/okuyabilir. Başka roller için gerekiyorsa
    sunucu taraflı yazım (Edge Function / `service_role`) ayrı karardır.

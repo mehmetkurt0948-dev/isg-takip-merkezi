@@ -19,6 +19,11 @@ out-*.xlsx
 # Git yedekleri (git bundle) — tam geçmiş taşır, depoya girmez
 *.bundle
 
+# FAZ-3.7: gercek kurum kisaltmalarini iceren elle kuratorlenmis sozcuk listesi
+# (tools/yayin-denetle.js katman 2). Depoya ASLA girmez; varsa paket denetimi
+# bu kelimeleri yayin paketinde FAIL sayar.
+tools/yayin-yasak-kelimeler.json
+
 # Canli veri yedekleri (kisisel veri icerir, depoya ASLA girmez)
 yedek-personel/
 yedek-saglik/

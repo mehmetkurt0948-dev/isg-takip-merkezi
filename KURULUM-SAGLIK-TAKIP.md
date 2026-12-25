@@ -1,6 +1,6 @@
 # İSG Takip Merkezi — Personel Sağlık Takibi Kurulumu
 
-Bu dosya, `ASKI_Isyeri_Hekimi_Saglik_Takip_2026-2028.xlsx` içindeki personel sağlık verilerinin güvenli bir şekilde depolanması, güncellenmesi ve erişilmesi için gereken altyapıyı açıklar.
+Bu dosya, `ORNEK-OSGB_Isyeri_Hekimi_Saglik_Takip_2026-2028.xlsx` içindeki personel sağlık verilerinin güvenli bir şekilde depolanması, güncellenmesi ve erişilmesi için gereken altyapıyı açıklar.
 
 ## 1. Erişim ve gizlilik
 

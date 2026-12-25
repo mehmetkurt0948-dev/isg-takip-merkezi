@@ -1,0 +1,233 @@
+{
+  "kod": "GENEL-02",
+  "ad": "Yıllık Çalışma Planı (Genel)",
+  "kaynak": "Genel şablon — anonim; yıllık plan faaliyetlerini dönemsel kontrol listesi olarak sunar",
+  "duzenleyen": "",
+  "sicilNo": "",
+  "isyeriAdi": "",
+  "asilIsveren": "",
+  "kontrolTarihi": "",
+  "sonrakiKontrol": "",
+  "eslesme": [],
+  "genelDegerlendirme": "Anonim genel şablon: faaliyetler yalnız mevzuat periyotlarına göre listelenmiştir; sorumlu, tarih ve durum bilgisi işyerinde doldurulur.",
+  "bolumler": [
+    {
+      "ad": "BÖLÜM 1 HER AY YAPILACAK FAALİYETLER",
+      "maddeler": [
+        {
+          "no": 1,
+          "madde": "İşyeri saha turu ve uygunsuzluk takibi",
+          "dayanak": "İSG Hizmetleri Yön. m.7 / Aylık",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 2,
+          "madde": "İSG kurulu toplantısı (gerekiyorsa) ve kararların takibi",
+          "dayanak": "İSG Kurulları Yön. m.9 / Tehlikeli işyerinde 2 ayda bir",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 3,
+          "madde": "Ramak kala ve iş kazası kayıtlarının güncellenmesi",
+          "dayanak": "6331 s.K. m.14 / Sürekli",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 4,
+          "madde": "Acil çıkış yolları ve yangın ekipmanı görsel kontrolü",
+          "dayanak": "Acil Durumlar Yön. / Aylık",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 5,
+          "madde": "İSG defterine tespit ve öneri işlenmesi",
+          "dayanak": "İSG Hizmetleri Yön. m.7 / Sürekli",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 6,
+          "madde": "Çalışanların İSG görüş ve önerilerinin toplanması",
+          "dayanak": "6331 s.K. m.18 / Sürekli",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 7,
+          "madde": "İş güvenliği uzmanı ve işyeri hekimi aylık çalışma sürelerinin kaydı ve İSG-KATİP bildirimi",
+          "dayanak": "İGU Yön. m.12 / Aylık süre ve bildirim",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 8,
+          "madde": "Ay içinde işe giren çalışanların işe giriş sağlık muayenesi ve İSG eğitiminin tamamlanması",
+          "dayanak": "İşyeri Hekimi Yön. / Eğitimler Yön. m.7 / İşe girişte",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 9,
+          "madde": "İSG kurulu gündeminin toplantıdan en az 48 saat önce yazılı tebliği",
+          "dayanak": "İSG Kurulları Yön. / Toplantıdan en az 48 saat önce",
+          "isaret": "",
+          "tarih": ""
+        }
+      ]
+    },
+    {
+      "ad": "BÖLÜM 2 ÜÇ AYLIK VE ALTI AYLIK PERİYODİK FAALİYETLER",
+      "maddeler": [
+        {
+          "no": 1,
+          "madde": "Elektrik tesisatı ve topraklama ölçüm kontrolü",
+          "dayanak": "Elektrik Tesisatı Yön. / Periyodik kontrol",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 2,
+          "madde": "İş ekipmanı periyodik kontrollerinin planlanması",
+          "dayanak": "İş Ekipmanları Yön. m.7",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 3,
+          "madde": "Ortam ölçümlerinin (gürültü, toz, kimyasal) yenilenmesi",
+          "dayanak": "İş Hijyeni Ölçüm Yön. / Risk değerlendirmesine göre",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 4,
+          "madde": "Kişisel koruyucu donanım ihtiyaç ve teslim güncellemesi",
+          "dayanak": "KKD Yön. m.8 / Sürekli",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 5,
+          "madde": "İSG kurulları kararlarının uygulama takibi",
+          "dayanak": "İSG Kurulları Yön. m.11",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 6,
+          "madde": "İlkyardımcı sayısının korunması ve belge geçerlilik sürelerinin takibi",
+          "dayanak": "İlkyardın Yön. / Çalışan sayısına göre ilkyardımcı",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 7,
+          "madde": "Özel politika gerektiren grupların 6 aylık periyotlu sağlık muayeneleri",
+          "dayanak": "İşyeri Hekimi Yön. / 6 aylık periyot",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 8,
+          "madde": "İş ekipmanı periyodik kontrollerinin İSG-KATİP sözleşmesiyle yetkili kuruluşa yaptırılması",
+          "dayanak": "İş Ekipmanları Yön. m.7 / İSG-KATİP sözleşmesi",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 9,
+          "madde": "Destek elemanı ve acil durum ekibi görevlendirmelerinin güncellenmesi",
+          "dayanak": "6331 s.K. m.3, 11 / Görevlendirme güncellemesi",
+          "isaret": "",
+          "tarih": ""
+        }
+      ]
+    },
+    {
+      "ad": "BÖLÜM 3 YILDA BİR VEYA İKİ KEZ YAPILACAK FAALİYETLER",
+      "maddeler": [
+        {
+          "no": 1,
+          "madde": "Risk değerlendirmesinin gözden geçirilmesi ve güncellenmesi",
+          "dayanak": "Risk Değ. Yön. m.12 / Değişiklik ve periyot şartı",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 2,
+          "madde": "Acil durum tatbikatı ve değerlendirme raporu",
+          "dayanak": "Acil Durumlar Yön. m.15 / Yılda en az 1",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 3,
+          "madde": "Çalışanların İSG eğitimlerinin tazelenmesi",
+          "dayanak": "Eğitimler Yön. m.7 / Tehlike sınıfına göre",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 4,
+          "madde": "Yıllık çalışma planının değerlendirilmesi ve yeni yıl planının hazırlanması",
+          "dayanak": "İSG Hizmetleri Yön. m.7",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 5,
+          "madde": "Yıllık değerlendirme raporunun hazırlanması",
+          "dayanak": "İSG Hizmetleri Yön. m.7",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 6,
+          "madde": "Periyodik sağlık muayenelerinin planlanması",
+          "dayanak": "İşyeri Hekimi Yön. EK-1",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 7,
+          "madde": "İSG eğitim performansı ve kaza istatistiklerinin gözden geçirilmesi",
+          "dayanak": "6331 s.K. m.14 / Yıllık değerlendirme",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 8,
+          "madde": "İSG politikası ve talimatlarının güncelliğinin kontrolü",
+          "dayanak": "6331 s.K. m.4, 16",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 9,
+          "madde": "İSG iç yönergesinin yılda bir gözden geçirilmesi",
+          "dayanak": "İSG Kurulları Yön. / Yılda bir gözden geçirilir",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 10,
+          "madde": "Acil durum planının tehlike sınıfına göre yenilenmesi (2, 4, 6 yıl)",
+          "dayanak": "Acil Durumlar Yön. / Çok tehlikeli 2, tehlikeli 4, az tehlikeli 6 yıl",
+          "isaret": "",
+          "tarih": ""
+        },
+        {
+          "no": 11,
+          "madde": "Aylık asgari İGU ve işyeri hekimi sürelerinin tehlike sınıfı ve çalışan sayısına göre yeniden hesaplanması",
+          "dayanak": "İGU Yön. m.12 / Tehlike sınıfı ve çalışan sayısına göre aylık süre",
+          "isaret": "",
+          "tarih": ""
+        }
+      ]
+    }
+  ]
+}

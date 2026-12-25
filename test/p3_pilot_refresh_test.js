@@ -387,6 +387,32 @@ async function hataYakala(islev) {
   ok(depoMetni(i.pencere).indexOf(ILK_REFRESH) < 0,
     'R9: eski modda depoda refresh token yok');
 
+  /* --- R11 (FAZ-3.5 / B-5): refresh_token YOKKEN süresi geçmiş token --- */
+  const b5 = pencereKur();
+  delete b5.durum.tokenGovde.refresh_token;
+  await pilotGiris(b5);
+  ok(b5.ISG.giris.pilotTokenAl() === ILK_TOKEN && b5.ISG.giris.pilotOturumAcik() === true,
+    'R11: refresh_token olmayan oturumda token okunur ve "açık oturum" true');
+  const gercekNowB5 = b5.pencere.Date.now.bind(b5.pencere.Date);
+  b5.pencere.Date.now = function () { return gercekNowB5() + (2 * 3600 * 1000); };
+  ok(b5.ISG.giris.pilotOturumAcik() === false,
+    'B-5: süresi geçmiş access_token "açık oturum" SAYILMIYOR');
+  ok(b5.ISG.giris.pilotTokenAl() === null,
+    'B-5: süresi geçmiş token verilmedi (fail-closed)');
+  await bekle(140);
+  ok(uclari(b5.gunluk, GIRIS_UCU).length === 0,
+    'B-5: refresh_token yokken yenileme isteği ATILMADI (ağ yok)',
+    String(uclari(b5.gunluk, GIRIS_UCU).length));
+  ok(b5.ISG.giris.pilotOturumAcik() === false && b5.ISG.bulut.pilot.oturumVar() === false,
+    'B-5: temizlik sonrası arayüz kapısı ve veri kapısı birlikte kapalı');
+  const b5OncekiIstek = b5.gunluk.length;
+  ok(b5.ISG.giris.pilotTokenAl() === null && b5.gunluk.length === b5OncekiIstek,
+    'B-5: ikinci okuma da null; bellekte yarım oturum kalmadı, yeni istek doğmadı');
+  ok(b5.ISG.bulut.ozet().metin === 'Pilot bulut · oturum gerekli' &&
+    b5.ISG.bulut.ozet().yazmaKapali === true,
+    'B-5: durum satırı "oturum gerekli" ve yazma kapalı',
+    b5.ISG.bulut.ozet().metin);
+
   /* --- R10: kaynak taraması (sır loglanmaz / depoya yazılmaz) --- */
   const kaynak = dosyaOku('assets/js/giris.js');
   ok(/function pilotTokenYenile/.test(kaynak) &&

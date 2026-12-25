@@ -291,7 +291,9 @@ function kayitEkle(personelId, isyeriId, tarih) {
   const menu = belge.querySelector('.menu-oge[data-sayfa="saglik"]');
   ok(!!menu && menu.hidden !== true, 'OSGB Müdürü Sağlık Takibi menüsünü görür');
   ok(!!saglikSayfasi(), 'OSGB Müdürü Sağlık Takibi ekranını açabilir');
-  ok(sayfaMetni().indexOf('Yönetici onayı gerekli') > -1, 'onaysız OSGB Müdürüne veri yerine onay ekranı gösterilir');
+  ok(sayfaMetni().indexOf('Sağlık verisi bu rolde kapalı') > -1 &&
+    !belge.querySelector('[data-islem="saglik-erisim-talep"]'),
+    'K-03=A: OSGB Müdürüne veri yerine "bu rolde kapalı" engel ekranı gösterilir; erişim talebi düğmesi sunulmaz');
   ok(kayitSatirlari().length === 0, 'onaysız OSGB Müdürü hiçbir sağlık satırı göremez');
   ok(ISG.yetki.kapsam().length === 2 && ISG.yetki.kapsam().indexOf('isyeri-9') < 0,
     'OSGB Müdürü yalnız kendi kurumunun işyerlerini kapsar', ISG.yetki.kapsam().join(','));
@@ -352,8 +354,8 @@ function kayitEkle(personelId, isyeriId, tarih) {
     ISG.depo.saglikCalismaKitabiBul('isyeri-1') === null &&
     ISG.depo.saglikCalismaKitabiEski() === null,
     'B3: çalışma kitabı okuma kapıları kapalı');
-  ok(!!saglikSayfasi() && sayfaMetni().indexOf('Yönetici onayı gerekli') > -1 && kayitSatirlari().length === 0,
-    'B3: ekran veri yerine onay istiyor, hiçbir sağlık satırı basılmıyor');
+  ok(!!saglikSayfasi() && sayfaMetni().indexOf('Sağlık verisi bu rolde kapalı') > -1 && kayitSatirlari().length === 0,
+    'B3: ekran veri yerine "bu rolde kapalı" der, hiçbir sağlık satırı basılmıyor');
   ok(!belge.querySelector('[data-islem="saglik-yeni"]') && !belge.querySelector('[data-islem="saglik-sil"]') &&
     !belge.querySelector('[data-islem="saglik-disa-aktar"]'),
     'B3: OSGB Müdürü ekranında yazma/aktarma düğmesi yok');
@@ -951,7 +953,7 @@ function kayitEkle(personelId, isyeriId, tarih) {
     '#ekip yalnız yönetim kapsamındaki hesapları listeliyor (P5)', gorunenKullanicilar.join(','));
   ok(!/Dokuzuncu|sistem@test\.local|osgb@test\.local/.test(ekipMetni),
     '#ekip başka kurumun hesaplarını göstermiyor (P5)');
-  ok(!/mehmetkurt0948/.test(ekipMetni), '#ekip kapsam dışı yönetici hesabını göstermiyor (P5)');
+  ok(!/yonetici@ornek\.invalid/.test(ekipMetni), '#ekip kapsam dışı yönetici hesabını göstermiyor (P5)');
 
   /* P8: "Tüm işyerleri" yalnız fiilen tüm işyerlerine erişen hesapta yazılır. */
   var isaretliMudur = Object.assign({}, osgbMudur, { tumIsyerleri: true });

@@ -379,6 +379,104 @@ ok(/Doğrudan yazma açık/.test(k2Metin) && /onay yetkilisi yok/i.test(k2Metin)
 ok(/Onay yetkilisi uyarıları/.test(k2Metin),
   '19) onay uyarı kartı geçersiz seçimi listeliyor', k2Metin.slice(0, 90));
 
+/* ---------- 20) FAZ-3.8: OSGB Müdürü kendi OSGB'sinde işyeri ekler/düzenler ----------
+   Kullanıcı kararı (24.12.2026, Seçenek 2): `osgbMuduru` kendi `osgb_id`
+   kapsamındaki işyerlerini ekleyip düzenleyebilir. Kırmızı çizgiler:
+     · K-03=A: sağlık verisi her eylemde kapalı
+     · K-4: başka OSGB'ye erişim yok
+     · İşyeri SİLME yalnızca yöneticide; kurum/kullanıcı/ayar/sıfırlama kapalı
+     · Mesleki kayıtlar (personel, dosya, ...) değişmez: `yazmaModu` 'red'
+   Bütün hesaplar ve kayıtlar sentetiktir. */
+console.log('\n20) FAZ-3.8: OSGB Müdürü işyeri ekleme/düzenleme sınırı');
+oturum('u-sis');
+/* Başka kurumun (kr-b) ana işareti: müdürün yazımı bunu DEĞİŞTİRMEMELİ (K-4). */
+D.isyeriKaydet({ id: 'is-b1', ad: 'İşyeri B1', kurumId: 'kr-b', tehlikeSinifi: 'az', ana: true });
+ok(D.al().isyerleri.filter((i) => i.id === 'is-b1')[0].ana === true,
+  '20) başka kurumun ana işareti kuruldu (K-4 regresyon tabanı)');
+
+oturum('u-osgb');
+const mudurRol = Y.rolTanimi('osgbMuduru');
+ok(mudurRol.isyeriYonetir === true && mudurRol.yonetir === false &&
+  mudurRol.saltOkunur === true && mudurRol.onaylar === false &&
+  mudurRol.dogrudanYazar === false && mudurRol.kurumKapsami === true,
+  '20) OSGB Müdürü tanımı: isyeriYonetir açık, yonetir/saltOkunur/onaylar değişmedi');
+ok(Y.izin('isyeriKaydet') === true && Y.izin('isyeriKaydet', 'is-a1') === true &&
+  Y.izin('isyeriKaydet', 'is-b1') === false,
+  '20) izin(isyeriKaydet) yalnız kendi kurumundaki işyerinde açık');
+ok(Y.izin('isyeriSil', 'is-a1') === false && Y.izin('isyeriSil') === false &&
+  Y.izin('kullaniciKaydet') === false && Y.izin('kullaniciSil') === false &&
+  Y.izin('kurumKaydet') === false && Y.izin('kurumSil') === false &&
+  Y.izin('ayarKaydet') === false && Y.izin('sifirla') === false &&
+  Y.izin('iceAktar') === false,
+  '20) silme, kullanıcı/rol, kurum, ayar, sıfırlama ve içe aktarma kapalı');
+const mudurKapsam = Y.yonetimKapsami();
+ok(mudurKapsam.yonetir === false && mudurKapsam.isyeriYonetir === true &&
+  mudurKapsam.tum === false && mudurKapsam.isyerleri.sort().join(',') === 'is-a1,is-a2' &&
+  mudurKapsam.kurumlar.join(',') === 'kr-a',
+  '20) yönetim kapsamı: yalnız kendi kurumu ve işyerleri (tum=false)',
+  mudurKapsam.isyerleri.join(',') + ' | ' + mudurKapsam.kurumlar.join(','));
+ok(Y.yonetimVerisi().erisimYok === true,
+  '20) yönetim listeleri (ekip/sistem) OSGB Müdürüne kapalı kalıyor');
+
+const yeniMudurIsyeri = D.isyeriKaydet({ ad: 'OSGB Yeni İşyeri', kurumId: 'kr-a', tehlikeSinifi: 'az' });
+ok(!!yeniMudurIsyeri && yeniMudurIsyeri.kurumId === 'kr-a' &&
+  Y.kapsam().indexOf(yeniMudurIsyeri.id) >= 0,
+  '20) kendi kurumuna işyeri ekledi ve kapsamına girdi', yeniMudurIsyeri && yeniMudurIsyeri.kurumId);
+ok(D.al().denetim.some((k) => k.islem === 'isyeriKaydet' && k.kullaniciId === 'u-osgb'),
+  '20) işyeri ekleme denetim izine yazıldı');
+const guncelMudurIsyeri = D.isyeriKaydet({ id: 'is-a1', ad: 'İşyeri A1 Müdür', kurumId: 'kr-a' });
+ok(!!guncelMudurIsyeri && guncelMudurIsyeri.ad === 'İşyeri A1 Müdür' &&
+  guncelMudurIsyeri.kurumId === 'kr-a',
+  '20) kendi işyerini düzenledi (kurum bağı korundu)');
+
+/* Ana kurum işareti kurum başına tekildir: kr-a işareti kr-b'yi bozmaz. */
+D.isyeriKaydet({ id: yeniMudurIsyeri.id, ad: 'OSGB Yeni İşyeri', kurumId: 'kr-a', ana: true });
+ok(D.al().isyerleri.filter((i) => i.id === 'is-b1')[0].ana === true &&
+  D.al().isyerleri.filter((i) => i.id === yeniMudurIsyeri.id)[0].ana === true,
+  '20) ana kurum işareti kurum başına: başka OSGB kaydı değişmedi (K-4)');
+
+const mudurYabanci = hataMetni(() => D.isyeriKaydet({
+  id: 'is-b1', ad: 'Ele Geçirildi', kurumId: 'kr-b'
+}));
+ok(/yönetim kapsamınızda değil/.test(mudurYabanci),
+  '20) başka kurumun işyeri düzenlenemez', mudurYabanci);
+const mudurYeniYabanci = hataMetni(() => D.isyeriKaydet({ ad: 'Başka Kurum', kurumId: 'kr-b' }));
+ok(/yönetim kapsamınızda değil/.test(mudurYeniYabanci),
+  '20) başka kurumda işyeri açılamaz', mudurYeniYabanci);
+ok(D.al().isyerleri.filter((i) => i.id === 'is-b1')[0].ad === 'İşyeri B1',
+  '20) reddedilen kapsam dışı yazma kaydı bozmadı');
+
+const mudurSilme = hataMetni(() => D.isyeriSil('is-a1'));
+ok(/yalnızca yöneticilere/.test(mudurSilme) &&
+  !!D.al().isyerleri.filter((i) => i.id === 'is-a1')[0],
+  '20) işyeri silme OSGB Müdürüne kapalı (kayıt yerinde)', mudurSilme);
+const mudurKurum = hataMetni(() => D.kurumKaydet({ ad: 'Yetkisiz OSGB' }));
+const mudurKullanici = hataMetni(() => D.kullaniciKaydet({
+  id: '', adSoyad: 'Yetkisiz', eposta: 'yetkisiz@test.local', sifre: '1234',
+  rol: 'sistemYoneticisi', isyerleri: []
+}));
+const mudurAyar = hataMetni(() => D.ayarKaydet({ kurum: 'Ele Geçirildi' }));
+const mudurSifirla = hataMetni(() => D.sifirla());
+ok(/yalnızca yöneticilere/.test(mudurKurum) && !!mudurKullanici && !!mudurAyar && !!mudurSifirla,
+  '20) kurum/kullanıcı/ayar/sıfırlama yazmaları kapalı',
+  [mudurKurum, mudurKullanici, mudurAyar, mudurSifirla].join(' | ').slice(0, 160));
+
+/* Mesleki kayıtlar ve sağlık verisi değişmedi (K-03=A + saltOkunur). */
+const mudurPersonel = hataMetni(() => D.personelKaydet({ isyeriId: 'is-a1', adSoyad: 'Olmamalı' }));
+ok(/Salt okunur|Görüntüleyici/.test(mudurPersonel) && Y.yazmaModu('is-a1') === 'red' &&
+  Y.izin('ekle', 'is-a1') === false && Y.izin('duzenle', 'is-a1') === false &&
+  Y.izin('sil', 'is-a1') === false,
+  '20) mesleki kayıt yazma yolu kapalı kaldı', mudurPersonel);
+ok(Y.saglikGoruntule() === false &&
+  ['ekle', 'duzenle', 'sil', 'disaAktar', 'karar'].every((e) => Y.saglikIzin(e) === false),
+  '20) K-03=A: sağlık okuma/yazma/silme/dışa aktarma/karar kapalı');
+
+/* İşyeri ekleme yetkisi rol yükseltmez: müdür kendini yönetici yapamaz. */
+oturum('u-osgb');
+const mudurKendisi = D.al().kullanicilar.filter((k) => k.id === 'u-osgb')[0];
+ok(mudurKendisi.rol === 'osgbMuduru' && Y.rolTanimi(mudurKendisi.rol).yonetir === false,
+  '20) OSGB Müdürü hesabı yönetim yetkisi kazanmadı');
+
 oturumKapat();
 console.log(process.exitCode ? 'SONUC: FAIL' : 'SONUC: PASS');
 process.exit(process.exitCode || 0);

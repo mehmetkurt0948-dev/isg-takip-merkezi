@@ -721,7 +721,29 @@
         '</section>'
       : '';
 
+    /* FAZ-3.6: pilot mod bilgi kutusu. Metin SABİTTİR; sunucudan gelen hiçbir
+       değer (hata gövdesi, e-posta, uuid) buraya basılmaz. Kutu yetki
+       kapısının ARKASINDADIR: yönetim yetkisi olmayan hesap yine "Erişim yok"
+       görür, bilgi kutusu görmez. Eski/pilot dışı modda hiç çizilmez. */
+    var pilotModu = false;
+    try {
+      pilotModu = !!(ISG.bulut && ISG.bulut.pilot &&
+        typeof ISG.bulut.pilot.modu === 'function' && ISG.bulut.pilot.modu() === true);
+    } catch (hata) { pilotModu = false; }
+    var pilotBilgisi = pilotModu
+      ? '<section class="kart">' +
+          '<div class="kart-ic">' +
+            '<div class="uyari-serit uyari">' + B.ikon('i-info') +
+              'Pilot mod açık: kullanıcı hesapları bulut kimlik doğrulamasıyla yönetilir ve ' +
+              'işyeri listesi pilot bulut tablosuyla eşitlenir. Bu ekranda yalnızca ' +
+              'yetkiniz kapsamındaki hesaplar listelenir.' +
+            '</div>' +
+          '</div>' +
+        '</section>'
+      : '';
+
     return P.sayfaBaslik('KULLANICILAR VE YETKİLER', 'Kullanıcılar ve yetkiler', 'Siteye giriş yapacak kişiler ve erişim kapsamları') +
+      pilotBilgisi +
       atamaUyarisi +
       '<section class="kart ekip-kart">' +
         '<div class="kart-baslik" style="flex-direction:column;align-items:flex-start">' +
@@ -1155,7 +1177,9 @@
       return '<tr>' +
         '<td><strong>' + kacis(tanim.ad) + '</strong></td>' +
         '<td>' + kacis(tanim.tumIsyerleri ? 'Tüm işyerleri' : (tanim.kurumKapsami ? 'Kendi kurumu' : 'Atandığı işyerleri')) + '</td>' +
-        '<td>' + kacis(tanim.yonetir ? 'Yönetir · doğrudan yazar' : (tanim.saltOkunur ? 'Salt okunur' : 'Sınıfı yetiyorsa doğrudan, değilse onaya')) + '</td>' +
+        '<td>' + kacis(tanim.yonetir ? 'Yönetir · doğrudan yazar'
+          : (tanim.isyeriYonetir ? 'İşyeri ekler/düzenler · salt okunur'
+            : (tanim.saltOkunur ? 'Salt okunur' : 'Sınıfı yetiyorsa doğrudan, değilse onaya'))) + '</td>' +
         '<td>' + kacis(tanim.onaylar ? 'Karar verir' : 'Karar vermez') + '</td>' +
         '<td>' + kacis(tanim.sistem ? 'Sistem yönetimi' : (tanim.kurumKapsami ? 'Kurum panosu' : '—')) + '</td>' +
       '</tr>';
@@ -1269,7 +1293,8 @@
 
       '<section class="kart"><div class="kart-baslik" style="flex-direction:column;align-items:flex-start">' +
         '<h2>Rol yetkileri</h2>' +
-        '<p>OSGB Müdürü salt okunur kurum denetçisidir; Sistem Yöneticisi kurum, işyeri ve kullanıcı yönetimini yapar. İki rol bağımsızdır.</p></div>' +
+        '<p>OSGB Müdürü kendi kurumundaki işyerlerini ekleyip düzenleyebilir (silemez); sağlık verisine erişemez, onay vermez. ' +
+        'Sistem Yöneticisi kurum, işyeri ve kullanıcı yönetimini yapar. İki rol bağımsızdır.</p></div>' +
         '<div class="tablo-kap"><table class="tablo-kucuk"><thead><tr>' +
           '<th>Rol</th><th>Kapsam</th><th>Yazma</th><th>Onay kuyruğu</th><th>Ekran</th>' +
         '</tr></thead><tbody>' + rolSatirlari + '</tbody></table></div>' +
@@ -1387,7 +1412,7 @@
 
     return P.sayfaBaslik('KURUM DENETİM PANOSU',
       kurum ? kurum.ad : 'Kurum kaydı yok',
-      'Salt okunur kurumsal gözetim · kayıt değiştirme yetkisi yoktur',
+      'Kurumsal gözetim ekranı · bu ekranda kayıt değiştirilmez; işyeri ekleme ve düzenleme İşyerleri ekranından yapılır',
       B.rozet('Salt okunur', 'notr')) +
       '<section class="kart"><div class="kart-ic"><div class="kpi-izgara">' +
         istKutu('İşyeri', B.sayi(isyerleri.length), 'kuruma bağlı', 'i-building', 'soluk') +

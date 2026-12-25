@@ -13,6 +13,11 @@
        ardından index.html'deki `bulut-kimlik.js?v=` damgası yeni içerikten
        (SHA-1/LF/ilk 8) yeniden hesaplanır. Kaynak depo değişmez.
 
+   HER profilde (FAZ-3.7): gerçek kurum/kişi/sicil verisi taşıyan işyeri
+   kontrol listeleri pakete girmez; `assets/js/kontrol-listeleri.js` anonim
+   genel şablon setiyle (GENEL-01, GENEL-02) değiştirilir ve damgası yenilenir.
+   Kaynak ağaçtaki işyeri seti değişmez; yalnız çıktı klasörü anonimdir.
+
    Sadece yayına giden dosyaları kopyalar. Paket dar tutulur: README,
    KURULUM belgeleri, tools/, test/, supabase/ ve depo dosyaları pakete
    GİRMEZ (R20 §4 F9/F10, §9.1-2). `_headers` ve `robots.txt` Cloudflare
@@ -133,6 +138,39 @@ function olc(klasor) {
   return { sayi, toplam };
 }
 
+/* Önbellek koruması: `/assets/*` yıllık `immutable` önbelleklidir. Paket
+   içinde içeriği değişen bir varlığın `?v=` damgası YENİ içerikten (SHA-1,
+   LF normalizasyonu, ilk 8 karakter) yeniden hesaplanır; aksi hâlde tarayıcı
+   eski dosyayı önbellekten okumaya devam ederdi. */
+function damgaYenile(hedefKlasor, goreliYol) {
+  const damga = icerikOzeti(path.join(hedefKlasor, ...goreliYol.split('/')));
+  const desen = new RegExp('(' + goreliYol.replace(/[.]/g, '[.]') + ')([?][^"]*)?', 'g');
+  for (const sayfa of ['index.html', '404.html']) {
+    const tam = path.join(hedefKlasor, sayfa);
+    if (!fs.existsSync(tam)) { continue; }
+    const once = fs.readFileSync(tam, 'utf8');
+    const sonra = once.replace(desen, '$1?v=' + damga);
+    if (sonra !== once) { fs.writeFileSync(tam, sonra, 'utf8'); }
+  }
+  return damga;
+}
+
+/* FAZ-3.7 (HAZIR-SABLON-GIZLILIK-PLANI Faz A): gerçek kurum/kişi/sicil verisi
+   taşıyan işyeri kontrol listeleri yayın paketine GİRMEZ. Paketlenen
+   `assets/js/kontrol-listeleri.js` yerine `tools/cf-sablon/` altındaki anonim
+   genel şablon seti (GENEL-01 Genel Dosya Kontrol Listesi, GENEL-02 Yıllık
+   Çalışma Planı) kopyalanır. Bu değişim HER profilde yapılır: yayına çıkan
+   paket anonim settir, kaynak ağaçtaki işyeri seti etkilenmez. */
+const ANONIM_SABLON = path.join(kok, 'tools', 'cf-sablon', 'kontrol-listeleri.js');
+if (!fs.existsSync(ANONIM_SABLON)) {
+  console.error('HATA: Anonim kontrol listesi şablonu bulunamadı: tools/cf-sablon/kontrol-listeleri.js');
+  console.error('  Üretmek için: node tools/kontrol-listesi.js olustur ' +
+    '--kaynak=tools/cf-sablon/kontrol-listeleri-anonim --hedef=tools/cf-sablon/kontrol-listeleri.js');
+  process.exit(1);
+}
+fs.copyFileSync(ANONIM_SABLON, path.join(hedef, 'assets', 'js', 'kontrol-listeleri.js'));
+damgaYenile(hedef, 'assets/js/kontrol-listeleri.js');
+
 if (profil === 'cloudflare') {
   const sablonKok = path.join(kok, 'tools', 'cf-sablon');
   const sablonlar = [
@@ -147,19 +185,11 @@ if (profil === 'cloudflare') {
     fs.mkdirSync(path.dirname(sablon.hedef), { recursive: true });
     fs.copyFileSync(sablon.kaynak, sablon.hedef);
   }
-  /* Önbellek koruması: `/assets/*` yıllık `immutable` önbelleklidir.
-     bulut-kimlik.js içeriği değiştiği için index.html'deki `?v=` damgası
-     YENİ içerikten (SHA-1, LF normalizasyonu, ilk 8 karakter) yeniden
-     hesaplanır; aksi hâlde tarayıcı eski dosyayı önbellekten okumaya devam
-     ederdi ve pilot proje kimliği hiç devreye girmezdi. */
-  const yeniDamga = icerikOzeti(path.join(hedef, 'assets', 'js', 'bulut-kimlik.js'));
-  for (const sayfa of ['index.html', '404.html']) {
-    const tam = path.join(hedef, sayfa);
-    if (!fs.existsSync(tam)) { continue; }
-    const once = fs.readFileSync(tam, 'utf8');
-    const sonra = once.replace(/(assets\/js\/bulut-kimlik\.js)(?:\?[^"']*)?/g, '$1?v=' + yeniDamga);
-    if (sonra !== once) { fs.writeFileSync(tam, sonra, 'utf8'); }
-  }
+  /* Önbellek koruması: bulut-kimlik.js içeriği değiştiği için index.html'deki
+     `?v=` damgası yeni içerikten yeniden hesaplanır; aksi hâlde tarayıcı eski
+     dosyayı önbellekten okumaya devam eder ve pilot proje kimliği devreye
+     girmezdi. */
+  damgaYenile(hedef, 'assets/js/bulut-kimlik.js');
   const yeniOlcum = olc(hedef);
   adet = yeniOlcum.sayi;
   bayt = yeniOlcum.toplam;

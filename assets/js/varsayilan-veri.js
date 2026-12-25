@@ -56,7 +56,7 @@
      kadar veri ekranlarında "İşyeri atamanız bulunmuyor" uyarısı görünür. */
   ISG.YONETICI_HESAP = function () {
     return [{
-      id: 'u1', adSoyad: 'Mehmet Kurt', eposta: 'mehmetkurt0948@gmail.com', sifre: '',
+      id: 'u1', adSoyad: 'Yönetici', eposta: 'yonetici@ornek.invalid', sifre: '',
       rol: 'yonetici', gorev: 'İSG yöneticisi', isyerleri: [],
       aktif: true, sonGiris: '', ilkKurulum: true
     }];

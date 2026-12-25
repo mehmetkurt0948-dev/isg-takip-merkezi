@@ -208,11 +208,11 @@ Kayıtlı tek hesap budur:
 
 | E-posta | Ad | Rol | İşyerleri |
 |---|---|---|---|
-| (kurulumda belirlenir) | Mehmet Kurt | Yönetici | Tümü (içi boşken tümü) |
+| (ilk kurulumda belirlenir; varsayılan `yonetici@ornek.invalid`) | Yönetici | Yönetici | Tümü (içi boşken tümü) |
 
 Örnek veri yüklendiğinde (`Örnek veri` düğmesi — bkz. [1.4](#14-boş-açılış-örnek-veri-ve-temizlik))
-ayrıca iki tanıtım hesabı gelir: `buse.senol@ornek.com` (Yetkili · `iy1`, `iy2`) ve
-`selin.aydin@ornek.com` (Görüntüleyici · `iy1`).
+ayrıca iki tanıtım hesabı gelir: `uzman.b@ornek.invalid` (Yetkili · `iy1`, `iy2`) ve
+`kullanici.c@ornek.invalid` (Görüntüleyici · `iy1`).
 
 > Giriş ekranında hazır hesap düğmesi yoktur; kullanıcı e-posta ve şifresini
 > kendisi yazar. Yanlış adres girilirse uyarı metni kayıtlı hesapların
@@ -2450,7 +2450,7 @@ doğrulandı. Bu sürüm istemci tarafında kapatılabilen yolları kapatır.
   **demo verilerini sıfırla** düğmesi kaldırıldı; hesap listesi yerine
   "Şifremi unuttum" sekmesi geldi. `robots.txt` kaldırıldı ve yayın listesinden
   çıkarıldı.
-- Yönetici hesabı `mehmet.kurt@ornek.com` → **`mehmetkurt0948@gmail.com`**.
+- Yönetici hesabı jenerik anonim değere taşındı: ad **Yönetici**, e-posta **`yonetici@ornek.invalid`** (RFC 2606).
 - JS/CSS varlık sürümü `?v=3` → `?v=4`; test kapsamı **226 → 261 kontrol**.
 
 ### 2.1.0 — giriş, roller, onay kuyruğu

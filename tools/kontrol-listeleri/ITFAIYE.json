@@ -2,7 +2,7 @@
   "kod": "ITFAIYE",
   "ad": "İtfaiye Dairesi Başkanlığı — Dosya Kontrol Listesi",
   "kaynak": "İSG Dosya Kontrol Checklisti (Excel: itfaiye dairesi bşk..xlsx) · Sayfadaki birim: İTFAİYE DAİRESİ BŞK. ADLI SİCİL",
-  "duzenleyen": "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Oğuzhan ÖNAY · İSG uzmanı: A sınıfı İş Güvenliği Uzmanı Tülay ACAR",
+  "duzenleyen": "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Örnek Uzman A · İSG uzmanı: A sınıfı İş Güvenliği Uzmanı Örnek Uzman H",
   "sicilNo": "",
   "isyeriAdi": "İtfaiye Dairesi Başkanlığı",
   "asilIsveren": "",
@@ -71,7 +71,7 @@
           "dayanak": "",
           "isaret": "GUNCELLENECEK",
           "tarih": "",
-          "not": "Tülay ACAR sözleşme eski güncellenmesi gerekiyor"
+          "not": "İSG uzmanı sözleşmesi eski, güncellenmesi gerekiyor"
         },
         {
           "no": 8,
@@ -79,7 +79,7 @@
           "dayanak": "",
           "isaret": "YOK",
           "tarih": "",
-          "not": "Kurul atama formu Abdullah ÇAĞLAR imza eksik"
+          "not": "Kurul atama formu imza eksik"
         }
       ]
     },
@@ -174,7 +174,7 @@
           "dayanak": "",
           "isaret": "YOK",
           "tarih": "",
-          "not": "Tayfun KÜÇÜKÇAL Destek elemanı şefi imza eksik bilgi sahibi çalışan eğitim eksik"
+          "not": "Destek elemanı şefi imza eksik, bilgi sahibi çalışan eğitimi eksik"
         },
         {
           "no": 19,
@@ -182,7 +182,7 @@
           "dayanak": "",
           "isaret": "YOK",
           "tarih": "",
-          "not": "Tayfun KÜÇÜKÇAL Destek elemanı şefi imza eksik bilgi sahibi çalışan eğitim eksik"
+          "not": "Destek elemanı şefi imza eksik, bilgi sahibi çalışan eğitimi eksik"
         },
         {
           "no": 20,
@@ -227,7 +227,7 @@
           "dayanak": "",
           "isaret": "YOK",
           "tarih": "",
-          "not": "Destek elemanı şefi Tayfun KÜÇÜKÇAL"
+          "not": "Destek elemanı şefi görevlendirmesi teyit edilmeli"
         },
         {
           "no": 25,

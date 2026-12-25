@@ -579,6 +579,47 @@ function uclari(gunluk, parca) {
   ok(h.doc.getElementById('girisForm').hidden === false, 'P5e: olağan giriş formu gösterildi');
   ok(h.gunluk.length === 0, 'P5e: istek atılmadı', String(h.gunluk.length));
 
+  /* --- P7 (FAZ-3.5 / B-4): pilot modda ESKİ bulut ayarı yazılamaz --- */
+  const p7 = pencereKur();
+  ok(p7.ISG.bulut.pilot.modu() === true, 'B-4: senaryo pilot modda (ön koşul)');
+  ok(p7.ISG.bulut.ayar() === null &&
+    p7.pencere.localStorage.getItem('isgtakip.bulut') === null,
+    'B-4: açılışta pilotta eski ayar kaydı oluşmadı (kimlik devralınmadı)',
+    String(p7.pencere.localStorage.getItem('isgtakip.bulut')));
+  const ayarRet = p7.ISG.bulut.ayarYaz({
+    url: 'https://baska-proje.supabase.co', anahtar: ANON_JWT, oda: 'elle-oda'
+  });
+  ok(ayarRet === null, 'B-4: ayarYaz() pilotta null döndü (fail-closed)', JSON.stringify(ayarRet));
+  ok(p7.pencere.localStorage.getItem('isgtakip.bulut') === null && p7.ISG.bulut.ayar() === null,
+    'B-4: AYAR_ANAHTAR yazılmadı; bellekteki ayar boş kaldı');
+  ok(p7.ISG.bulut.hazirMi() === false &&
+    p7.ISG.bulut.ozet().metin === 'Pilot bulut · oturum gerekli',
+    'B-4: eski eşitleme hazır değil; durum pilot metnini gösteriyor',
+    p7.ISG.bulut.ozet().metin);
+  p7.gunluk.length = 0;
+  const baglanSonuc = await p7.ISG.bulut.baglan({
+    url: 'https://baska-proje.supabase.co', anahtar: ANON_JWT, oda: 'elle-oda'
+  }, true);
+  await bekle(200);
+  ok(!!baglanSonuc && baglanSonuc.baglandi === false && baglanSonuc.kod === 'pilot_mod',
+    'B-4: baglan() sabit kodla reddetti (pilot_mod)', JSON.stringify(baglanSonuc));
+  ok(!!baglanSonuc && typeof baglanSonuc.mesaj === 'string' &&
+    /Pilot modda/.test(baglanSonuc.mesaj) &&
+    baglanSonuc.mesaj.indexOf('baska-proje') < 0 &&
+    baglanSonuc.mesaj.indexOf(ANON_JWT) < 0,
+    'B-4: ret metni sabit; girilen adres/anahtar metne sızmadı',
+    baglanSonuc && baglanSonuc.mesaj);
+  ok(p7.gunluk.length === 0,
+    'B-4: baglan() pilotta hiç ağ isteği üretmedi (zamanlayıcı kurulmadı)',
+    String(p7.gunluk.length));
+  ok(p7.pencere.localStorage.getItem('isgtakip.bulut') === null &&
+    p7.pencere.localStorage.getItem('isgtakip.bulut.durum') === null &&
+    p7.pencere.localStorage.getItem('isgtakip.bulut.kapali') === null,
+    'B-4: AYAR/DURUM/KAPALI anahtarlarının hiçbiri yazılmadı',
+    String(p7.pencere.localStorage.getItem('isgtakip.bulut.durum')));
+  ok(p7.ISG.bulut.hazirMi() === false && p7.ISG.bulut.pilot.oturumVar() === false,
+    'B-4: ret sonrası da eski eşitleme ve pilot veri kapısı kapalı');
+
   /* --- P6: kaynak dosyalarda gizli anahtar / sabit sır / token logu yok --- */
   const bulutKaynak = dosyaOku('assets/js/bulut.js');
   const girisKaynak = dosyaOku('assets/js/giris.js');
@@ -590,6 +631,22 @@ function uclari(gunluk, parca) {
   ok(!/console\.(log|info|warn|error)[^\n]*token/i.test(girisKaynak) &&
     !/console\.(log|info|warn|error)[^\n]*token/i.test(bulutKaynak),
     'P6: token console ile loglanmıyor');
+
+  /* --- P8 (FAZ-3.5 / B-4): pilot kapısı arayüzde de bağlı --- */
+  const uygulamaKaynak = dosyaOku('assets/js/uygulama.js');
+  ok(/function bulutPilotModu\(\)/.test(uygulamaKaynak) &&
+    /ISG\.bulut\.pilot\.modu/.test(uygulamaKaynak),
+    'B-4 UI: uygulama.js pilot modu ISG.bulut.pilot.modu() kapısından okuyor');
+  ok(/id="bulutPilotNotu"/.test(indexMetni) &&
+    /id="bulutAyarNotu"/.test(indexMetni) &&
+    /id="bulutKurulumNotu"/.test(indexMetni),
+    'B-4 UI: pilot notu ve gizlenecek eski ayar blokları DOM içinde tanımlı');
+  ok(/pilotNotu: el\('bulutPilotNotu'\)/.test(uygulamaKaynak) &&
+    /izgara\.hidden = pilotMod/.test(uygulamaKaynak) &&
+    /gonder\.hidden = pilotMod/.test(uygulamaKaynak),
+    'B-4 UI: pilot modda ayar ızgarası ve "Bağlan" düğmesi gizleniyor');
+  ok(/if \(bulutPilotModu\(\)\) \{\s*\r?\n\s*uyariGoster\('bulutUyari'/.test(uygulamaKaynak),
+    'B-4 UI: programla form gönderimi de pilot uyarısıyla reddediliyor');
 
   console.log(process.exitCode ? 'SONUC: FAIL' : 'SONUC: PASS');
   hepsiniKapat();

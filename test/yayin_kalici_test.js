@@ -11,6 +11,9 @@
      18-19 post-commit: main'de otomatik push yok, push hatası yutulmaz
      20-21 CI: test → paket → (koşullu) canlı zinciri ve gizli dosya koruması
      22    yayin-dogrula: adres geçersiz kılma + Access ayrımı
+     23-33 anonim şablon kuralı (FAZ-3.7): paket anonim set taşır, damga yenilenir,
+           yapısal kimlik alanı / kurumsal unvan / kişi kimliği yakalanır,
+           yanlış pozitif kilidi ve sözcük listesi katmanı
 
    Çalıştırma: node test/yayin_kalici_test.js */
 
@@ -20,7 +23,11 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const KOK = path.join(__dirname, '..');
-const { denetle, jwtRolu } = require(path.join(KOK, 'tools', 'yayin-denetle.js'));
+const crypto = require('crypto');
+const {
+  denetle, jwtRolu, KIMLIK_ALAN_DESENLERI, KURUMSAL_UNVAN_DESENI,
+  KISI_KIMLIK_DESENLERI, yasakKelimeDeseni, sadelestir
+} = require(path.join(KOK, 'tools', 'yayin-denetle.js'));
 
 process.on('uncaughtException', (hata) => {
   console.error('BEKLENMEDIK HATA: ' + ((hata && hata.stack) || hata));
@@ -116,6 +123,103 @@ try {
   const yasakSonuc = denetle(yasakli);
   ok(!yasakSonuc.tamam && yasakSonuc.hatalar.some((h) => h.includes('olmaması gereken yol: test/')),
     'denetle: pakette test/ dizini reddedildi');
+
+  // --- 23-33: Anonim şablon kuralı (FAZ-3.7) -----------------------------
+  /* Paket gerçek kurum/kişi/sicil kimliği taşımamalıdır: yapısal kimlik
+     alanları, kurumsal unvanlar, jenerik olmayan adSoyad/eposta alanları ve
+     statik oturum etiketleri katman 1 kurallarıdır (muaf tutulamaz). */
+  const anonimSet = fs.readFileSync(path.join(paket, 'assets', 'js', 'kontrol-listeleri.js'), 'utf8');
+  ok(anonimSet.includes('GENEL-01') && anonimSet.includes('GENEL-02'),
+    'paket: kontrol listeleri anonim genel şablon seti (GENEL-01, GENEL-02)');
+  ok((anonimSet.match(/^    kod: /gm) || []).length === 2,
+    'paket: paketteki kontrol listesi seti yalnız iki şablon içeriyor',
+    String((anonimSet.match(/^    kod: /gm) || []).length));
+
+  const icerikDamga = crypto.createHash('sha1')
+    .update(Buffer.from(anonimSet.replace(/\r\n/g, '\n'), 'utf8')).digest('hex').slice(0, 8);
+  const paketDamga = (fs.readFileSync(path.join(paket, 'index.html'), 'utf8')
+    .match(/kontrol-listeleri\.js\?v=([a-f0-9]{8})/) || [])[1];
+  ok(paketDamga === icerikDamga,
+    'paket: kontrol listeleri damgası anonim içerikten yenilendi', paketDamga + ' = ' + icerikDamga);
+
+  ok(!KIMLIK_ALAN_DESENLERI.some((kural) => { kural.desen.lastIndex = 0; return kural.desen.test(anonimSet); }),
+    'paket: anonim sette dolu kimlik alanı yok');
+  KURUMSAL_UNVAN_DESENI.lastIndex = 0;
+  ok(!KURUMSAL_UNVAN_DESENI.test(anonimSet), 'paket: anonim sette kurumsal unvan yok');
+  ok(KISI_KIMLIK_DESENLERI.every((kural) => {
+    kural.desen.lastIndex = 0;
+    let eslesme;
+    while ((eslesme = kural.desen.exec(anonimSet)) !== null) {
+      if (!kural.izinli(eslesme[1])) { return false; }
+    }
+    return true;
+  }), 'paket: anonim sette jenerik olmayan kişi kimliği yok');
+
+  const kimlikFikstur = (ad, dosyaAdi, icerik) => {
+    const klasor = path.join(gecici, ad);
+    fs.cpSync(paket, klasor, { recursive: true });
+    fs.writeFileSync(path.join(klasor, 'assets', 'js', dosyaAdi), icerik);
+    return denetle(klasor);
+  };
+
+  const duzenleyenSonuc = kimlikFikstur('fikstur-duzenleyen', 'sizinti-duzenleyen.js',
+    "const sablon = { duzenleyen: 'Bir Isim', sicilNo: '' };\n");
+  ok(!duzenleyenSonuc.tamam &&
+    duzenleyenSonuc.hatalar.some((h) => h.includes('anonim şablon ihlali (şablon düzenleyeni)')),
+    'kural: dolu duzenleyen alanı yakalandı');
+  ok(!JSON.stringify(duzenleyenSonuc.hatalar).includes('Bir Isim'),
+    'kural: hata mesajı eşleşen değeri yazmıyor');
+
+  const unvanSonuc = kimlikFikstur('fikstur-unvan', 'sizinti-unvan.js',
+    "const not = 'Örnek Kurum A.Ş. dosya kontrolü';\n");
+  ok(!unvanSonuc.tamam &&
+    unvanSonuc.hatalar.some((h) => h.includes('anonim şablon ihlali (kurumsal unvan)')),
+    'kural: kurumsal unvan yakalandı');
+
+  const adSoyadSonuc = kimlikFikstur('fikstur-adsoyad', 'sizinti-adsoyad.js',
+    "const hesap = { adSoyad: 'Bir Isim', eposta: 'bir.isim@ornek.invalid' };\n");
+  ok(!adSoyadSonuc.tamam &&
+    adSoyadSonuc.hatalar.some((h) => h.includes('kişi kimliği ihlali (adSoyad alanı)')) &&
+    adSoyadSonuc.hatalar.some((h) => h.includes('kişi kimliği ihlali (eposta alanı)')),
+    'kural: jenerik olmayan adSoyad + eposta alanı yakalandı');
+
+  ok(/<strong id="kullaniciAd">Yönetici<\/strong>/.test(
+    fs.readFileSync(path.join(paket, 'index.html'), 'utf8')),
+  'paket: statik #kullaniciAd jenerik "Yönetici" etiketi taşıyor');
+
+  const statikAdSonuc = (() => {
+    const klasor = path.join(gecici, 'fikstur-statik');
+    fs.cpSync(paket, klasor, { recursive: true });
+    const sayfa = path.join(klasor, 'index.html');
+    fs.writeFileSync(sayfa, fs.readFileSync(sayfa, 'utf8')
+      .replace('<strong id="kullaniciAd">Yönetici</strong>',
+        '<strong id="kullaniciAd">Bir Isim</strong>'));
+    return denetle(klasor);
+  })();
+  ok(!statikAdSonuc.tamam &&
+    statikAdSonuc.hatalar.some((h) => h.includes('kişi kimliği ihlali (statik kullanıcı adı)')),
+    'kural: statik #kullaniciAd gerçek adı yakalandı');
+
+  /* Yanlış pozitif kilidi: üçlü operatördeki alan erişimi (kisi.adSoyad : '—')
+     ve sütun etiketi (eposta: 'E-posta') ihlal sayılmaz. */
+  const yanlisPozitifSonuc = kimlikFikstur('fikstur-temiz', 'temiz-ornek.js',
+    "const hucre = (kisi) => '<td>' + kacis(kisi ? kisi.adSoyad : '—') + '</td>';\n" +
+    "const sutunlar = { eposta: 'E-posta', rol: 'Rol', adSoyad: 'Ad soyad' };\n");
+  ok(yanlisPozitifSonuc.tamam,
+    'yanlış pozitif kilidi: alan erişimi ve sütun etiketi ihlal üretmiyor',
+    yanlisPozitifSonuc.hatalar.slice(0, 2).join(' || '));
+
+  ok(temiz.bilgiler.some((b) => b.includes('tools/yayin-yasak-kelimeler.json yok')),
+    'katman 2: sözcük listesi dosyası yokken katman atlandı');
+
+  const yasakKok = path.join(gecici, 'yasak-kok');
+  fs.mkdirSync(path.join(yasakKok, 'tools'), { recursive: true });
+  fs.writeFileSync(path.join(yasakKok, 'tools', 'yayin-yasak-kelimeler.json'),
+    JSON.stringify({ kelimeler: ['Örnek Kurum'] }), 'utf8');
+  const yasakDesen = yasakKelimeDeseni(yasakKok);
+  ok(!!yasakDesen && yasakDesen.test(sadelestir('Örnek Kurum kaydı')) &&
+    !yasakDesen.test(sadelestir('başka bir metin')),
+    'katman 2: küratörlü sözcük listesi Türkçe-duyarlı eşleşiyor');
 
   // --- 16-17: Mevcut hedef klasör korunur -------------------------------
   const dolu = path.join(gecici, 'dolu');

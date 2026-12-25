@@ -732,20 +732,31 @@ const YARDIMCILAR = [
   '',
   '  ISG.KONTROL_LISTESI_SABLONLARI = SABLONLAR;'
 ].join('\n');
-function kayitlariOku() {
-  if (!fs.existsSync(KAYNAK_DIZIN)) { return []; }
-  return fs.readdirSync(KAYNAK_DIZIN)
+/* Kaynak klasörü verilmezse varsayılan işyeri klasörü okunur. FAZ-3.7:
+   anonim şablon seti (`tools/cf-sablon/kontrol-listeleri-anonim`) aynı
+   üretim hattından `olustur --kaynak=<dizin> --hedef=<dosya>` ile çıkar. */
+function kayitlariOku(kaynakDizin) {
+  const dizin = kaynakDizin || KAYNAK_DIZIN;
+  if (!fs.existsSync(dizin)) { return []; }
+  return fs.readdirSync(dizin)
     .filter((ad) => ad.toLowerCase().endsWith('.json'))
     .sort()
-    .map((ad) => JSON.parse(fs.readFileSync(path.join(KAYNAK_DIZIN, ad), 'utf8')));
+    .map((ad) => JSON.parse(fs.readFileSync(path.join(dizin, ad), 'utf8')));
 }
 
-function olustur() {
-  const kayitlar = kayitlariOku();
+function olustur(secenekler) {
+  const sec = secenekler || {};
+  const kaynakDizin = sec.kaynakDizin ? path.resolve(KOK, sec.kaynakDizin) : KAYNAK_DIZIN;
+  const varis = sec.varis ? path.resolve(KOK, sec.varis) : VARIS;
+  const kaynakEtiket = path.relative(KOK, kaynakDizin).split(path.sep).join('/') || 'tools/kontrol-listeleri';
+  /* Varsayılan (işyeri) kaynak klasöründe başlık aynen korunur; özel kaynak
+     (anonim set) kendi açıklamasıyla yazılır. */
+  const kaynakAciklama = sec.kaynakDizin ? 'anonim genel şablon kaynağı' : 'Word/Excel dönüştürme çıktısı';
+  const kayitlar = kayitlariOku(kaynakDizin);
   const baslik = [
     '/* İSG Takip Merkezi — işyeri bazlı hazır dosya kontrol listeleri',
     '   ÜRETİLMİŞ DOSYA — elle düzenlemeyin.',
-    '   Kaynak: tools/kontrol-listeleri/*.json (Word/Excel dönüştürme çıktısı)',
+    '   Kaynak: ' + kaynakEtiket + '/*.json (' + kaynakAciklama + ')',
     '   Yeni işyeri: node tools/kontrol-listesi.js donustur "<liste.docx|liste.xlsx>" <KOD>',
     '   Toplu Excel: node tools/kontrol-listesi.js toplu "<klasör>" [--kaynaklar=<eslesme.json>]',
     '   Yeniden üretim: node tools/kontrol-listesi.js olustur */',
@@ -759,10 +770,10 @@ function olustur() {
 
   const icerik = baslik + '\n' + kayitlar.map(jsSablon).join(',\n') + '\n  ];\n' + YARDIMCILAR + '})(window);\n';
 
-  fs.mkdirSync(path.dirname(VARIS), { recursive: true });
-  fs.writeFileSync(VARIS, icerik, 'utf8');
+  fs.mkdirSync(path.dirname(varis), { recursive: true });
+  fs.writeFileSync(varis, icerik, 'utf8');
 
-  console.log('assets/js/kontrol-listeleri.js hazır: ' + kayitlar.length + ' liste, ' +
+  console.log(path.relative(KOK, varis).split(path.sep).join('/') + ' hazır: ' + kayitlar.length + ' liste, ' +
     (Buffer.byteLength(icerik, 'utf8') / 1024).toFixed(1) + ' KB');
   kayitlar.forEach((sablon) => {
     console.log('  - ' + sablon.kod + ' · ' + sablon.ad + ' · ' + (sablon.bolumler || []).length +
@@ -870,7 +881,13 @@ function main(argv) {
   const secenekler = secenekleriAyir(argv.slice(1));
   const konumlar = argv.slice(1).filter((arg) => !/^--/.test(arg));
 
-  if (komut === 'olustur') { olustur(); return; }
+  /* FAZ-3.7: anonim/özel şablon seti aynı hattan üretilebilir:
+     olustur --kaynak=tools/cf-sablon/kontrol-listeleri-anonim
+             --hedef=tools/cf-sablon/kontrol-listeleri.js */
+  if (komut === 'olustur') {
+    olustur({ kaynakDizin: secenekler.kaynak, varis: secenekler.hedef });
+    return;
+  }
 
   if (komut === 'donustur') {
     const kaynak = konumlar[0];

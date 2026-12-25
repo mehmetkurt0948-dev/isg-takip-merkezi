@@ -29,10 +29,19 @@
       aciklama: 'Sistem genelini yönetir: kurum, işyeri, kullanıcı ve rol yönetimi; bekleyen taleplere karar verir.',
       tumIsyerleri: true, dogrudanYazar: true, onaylar: true, yonetir: true, sistem: true
     },
+    /* OSGB Müdürü: kendi kurumundaki bütün işyerlerini izler ve raporlar.
+       FAZ-3.8 (Seçenek 2): `isyeriYonetir` yalnız `isg_isyeri` kaydını kapsar —
+       kendi OSGB'sine bağlı işyerini ekler/düzenler. `yonetir` bilinçli olarak
+       false kalır: kurum açma/silme, kullanıcı-rol yönetimi, onay kuyruğu,
+       ayar/içe aktarma/sıfırlama ve İŞYERİ SİLME yönetim kapısında kapalıdır.
+       `saltOkunur` da true kalır: mesleki kayıtlar (personel, sağlık, dosya,
+       plan, tespit, rapor) değişmez ve K-03=A gereği sağlık verisine hiçbir
+       yoldan erişilemez. Kapsam `kurumKapsami` ile kendi OSGB'sidir (K-4). */
     osgbMuduru: {
       id: 'osgbMuduru', ad: 'OSGB Müdürü', kisa: 'OSGB Müdürü',
-      aciklama: 'Kendi kurumundaki bütün işyerlerini izler ve raporlar; mesleki kayıtları değiştirmez, onay vermez.',
+      aciklama: 'Kendi kurumundaki bütün işyerlerini izler; kendi kurumunda işyeri ekleyip düzenleyebilir. İşyeri silmez, mesleki kayıtları değiştirmez, onay vermez.',
       tumIsyerleri: false, kurumKapsami: true, saltOkunur: true,
+      isyeriYonetir: true,
       dogrudanYazar: false, onaylar: false, yonetir: false
     },
     yetkili: {
@@ -335,7 +344,7 @@
      taşıma katmanından geçer ve kullanıcı içe aktarma yetkisi istemez. */
   function yonetimKapsami() {
     var sonuc = {
-      varMi: false, yonetir: false, tum: false, rolId: '',
+      varMi: false, yonetir: false, isyeriYonetir: false, tum: false, rolId: '',
       isyerleri: [], kurumlar: [], kullaniciId: '', kurumId: ''
     };
     var o = oturum();
@@ -343,12 +352,18 @@
     var rol = rolTanimi(o.rol);
     sonuc.varMi = true;
     sonuc.yonetir = !!rol.yonetir;
+    /* FAZ-3.8 (Seçenek 2): `isyeriYonetir` yalnız İŞYERİ ekleme/düzenleme
+       sınırını açar; `yonetir` bayrağı (yönetim ekranları, kullanıcı/rol/kurum
+       yazmaları, onay, ayar, içe aktarma, sıfırlama) DEĞİŞMEZ. Sınır yine
+       kurum/atama kapsamıdır: OSGB Müdürü yalnız kendi kurumundaki işyerinde
+       çalışır, sistem geneli (`tum`) hiçbir zaman true olmaz. */
+    sonuc.isyeriYonetir = !rol.yonetir && !!rol.isyeriYonetir;
     sonuc.rolId = rol.id;
     sonuc.kullaniciId = o.kullaniciId;
     sonuc.kurumId = o.kurumId || '';
-    if (!sonuc.yonetir) { return sonuc; }
+    if (!sonuc.yonetir && !sonuc.isyeriYonetir) { return sonuc; }
     var veri = D.al();
-    if (rol.id === 'sistemYoneticisi' || rol.sistem === true || tumunuGorur(o, rol)) {
+    if (sonuc.yonetir && (rol.id === 'sistemYoneticisi' || rol.sistem === true || tumunuGorur(o, rol))) {
       sonuc.tum = true;
       sonuc.isyerleri = (veri.isyerleri || []).map(function (isyeri) { return isyeri.id; });
       sonuc.kurumlar = (veri.kurumlar || []).map(function (kurum) { return kurum.id; });
@@ -366,14 +381,14 @@
 
   function yonetimIsyeriVar(isyeriId) {
     var y = yonetimKapsami();
-    if (!y.yonetir || !isyeriId) { return false; }
+    if (!(y.yonetir || y.isyeriYonetir) || !isyeriId) { return false; }
     if (y.tum) { return isyeriVar(isyeriId); }
     return y.isyerleri.indexOf(isyeriId) >= 0;
   }
 
   function yonetimKurumVar(kurumId) {
     var y = yonetimKapsami();
-    if (!y.yonetir || !kurumId) { return false; }
+    if (!(y.yonetir || y.isyeriYonetir) || !kurumId) { return false; }
     if (y.tum) { return true; }
     return y.kurumlar.indexOf(kurumId) >= 0;
   }
@@ -396,18 +411,21 @@
      işyeri, kullanıcı ve talep kayıtları. Kayıt verisi (personel, sağlık,
      dosya...) buradan beslenmez; onu `kapsamliVeri()` verir. */
   function yonetimVerisi() {
-    var y = yonetimKapsami();
-    if (!y.yonetir) {
-      /* OP-SEC-04 (L1): yönetim yetkisi olmayan hesap (görüntüleyici, yetkili,
-         OSGB Müdürü) ve oturumsuz çağrı yönetim listelerini OKUMA yoluyla da
-         alamaz. Eskiden burada tam kullanıcı listesi (parola alanlarıyla
-         birlikte) dönüyordu; ekran kapalı olsa bile yetki katmanı veri
-         sızdırmamalıdır. `erisimYok` bayrağı reddi çağırana bildirir. */
+    /* OP-SEC-04 (L1): yönetim yetkisi olmayan hesap (görüntüleyici, yetkili,
+       OSGB Müdürü) ve oturumsuz çağrı yönetim listelerini OKUMA yoluyla da
+       alamaz. Kontrol kapsam hesabından ÖNCE gelir: yetkisiz rolde depo hiç
+       okunmaz (opsec04_ekip_test §2.4 sayaç kuralı). FAZ-3.8'de OSGB Müdürüne
+       açılan `isyeriYonetir` bu listeleri AÇMAZ; yönetim verisi kapısı hâlâ
+       `yonetir`'dir. `erisimYok` bayrağı reddi çağırana bildirir. */
+    var o = oturum();
+    var rol = o ? rolTanimi(o.rol) : null;
+    if (!rol || !rol.yonetir) {
       return {
         yonetir: false, tum: false, erisimYok: true,
         kurumlar: [], isyerleri: [], talepler: [], kullanicilar: []
       };
     }
+    var y = yonetimKapsami();
     /* OP-SEC-04 (L1): depo yalnız yetkili çağrıda okunur. Yetkisiz dalda
        (yukarıdaki erken dönüş) kullanıcı deposuna hiç dokunulmaz; yönetim
        kapsamı da bu rolde depoyu okumadan hesaplanır (yonetimKapsami). */
@@ -783,7 +801,7 @@
        2) `ayarlar.onayModeli === 'rol'` (bilinçli GERİ DÖNÜŞ): yönetici doğrudan
           yazar, diğer yazarların değişikliği talebe dönüşür.
 
-     DOĞRUDAN YAZMA ile ONAY KARARI AYRI LİSTELERDİR (ASKI 1 düzeltmesi):
+     DOĞRUDAN YAZMA ile ONAY KARARI AYRI LİSTELERDİR (#1 düzeltmesi):
        · `yazanlar`    → tehlike sınıfı eşiğini karşılayan görevlendirilmiş
          uzmanlar; kendi işyerlerinde doğrudan yazar. `onayYetkilisiId` bu
          listeyi DARALTMAZ.
@@ -1132,7 +1150,7 @@
       });
     }
 
-    /* Doğrudan yazanlar (ASKI 1 düzeltmesi): sınıf eşiğini karşılayan,
+    /* Doğrudan yazanlar (#1 düzeltmesi): sınıf eşiğini karşılayan,
        görevlendirilmiş, aynı kurumdaki uzmanlar. Bu liste sabit onay yetkilisi
        seçiminden BAĞIMSIZDIR: `onayYetkilisiId` yalnız kuyruktaki taleplere
        kimin karar vereceğini belirler; yeterliliği bulunan uzmanın kendi
@@ -1259,7 +1277,19 @@
     if (!o) { return false; }
     var rol = rolTanimi(o.rol);
     if (ADMIN_ISLEMLERI[eylem]) {
-      if (!rol.yonetir) { return false; }
+      if (!rol.yonetir) {
+        /* FAZ-3.8 (Seçenek 2): OSGB Müdürü yalnız İŞYERİ EKLEME/DÜZENLEME
+           yapabilir (kendi kurumu içinde). `isyeriSil`, kullanıcı/rol/kurum
+           yazmaları, ayar, içe aktarma ve sıfırlama kapalı kalır: ret yönetim
+           kapısında verilir, arayüzde gizlemek yeterli sayılmaz. */
+        if (!rol.isyeriYonetir || eylem !== 'isyeriKaydet') { return false; }
+        if (isyeriId) {
+          return kapsam().some(function (id) { return kullaniciIdEsit(id, isyeriId); });
+        }
+        /* Yeni işyeri kendi kurumuna bağlı açılır; kurumu olmayan hesap
+           işyeri açamaz (fail-closed). */
+        return !!String((o && o.kurumId) || '');
+      }
       /* Yönetim izni de kapsamla sınırlıdır: sınırlı yönetici kurum açamaz,
          tüm veriyi sıfırlayamaz, atanmadığı işyerini yönetemez. */
       var yKapsam = yonetimKapsami();
@@ -1336,7 +1366,7 @@
     var durum = onayDurumu(isyeriId);
     /* Bilinçli geri dönüş: `rol` modelinde bütün yazımlar talebe dönüşür. */
     if (onayModeli() !== 'isyeri') { return 'talep'; }
-    /* P0-A + ASKI 1: tehlike sınıfı eşiğini karşılayan görevlendirilmiş uzman
+    /* P0-A + #1 düzeltmesi: tehlike sınıfı eşiğini karşılayan görevlendirilmiş uzman
        KENDİ yetkisi kapsamındaki değişikliği doğrudan yapar. Doğrudan yazma
        listesi (`yazanIdler`) onay yetkilisi listesinden AYRIDIR: sabit onay
        yetkilisi seçimi yalnız "talebe kim karar verir" sorusunu daraltır,
@@ -2092,7 +2122,7 @@
 
   function isyeriYazmaDenetle(girdi) {
     var y = yonetimKapsami();
-    if (!y.yonetir) { throw yonetimReddi(YONETIM_YOK); }
+    if (!y.yonetir && !y.isyeriYonetir) { throw yonetimReddi(YONETIM_YOK); }
     girdi = girdi || {};
     var id = String(girdi.id || '');
     if (id) {
@@ -2100,6 +2130,24 @@
       if (!yonetimIsyeriVar(id)) { throw yonetimReddi('Bu işyeri yönetim kapsamınızda değil.'); }
     }
     var kurumId = String(girdi.kurumId || '');
+    /* FAZ-3.8: OSGB Müdürü yalnız KENDİ kurumunda işyeri ekler/düzenler (K-4).
+       Yeni kayıt kendi kurumuna bağlanmak zorundadır; var olan kaydın kurumu
+       değiştirilemez. Kurum alanı boş gönderilen güncellemede kaydın MEVCUT
+       kurumu esas alınır (kısmi güncelleme kapsam kaybına yol açmaz). */
+    if (y.isyeriYonetir) {
+      if (!y.kurumId) { throw yonetimReddi('Kurum bağınız bulunmadığı için işyeri kaydedilemez.'); }
+      var mevcutKurum = id
+        ? String((typeof D.isyeriKurumId === 'function' ? D.isyeriKurumId(id) : '') || '')
+        : '';
+      var etkinKurum = kurumId || mevcutKurum;
+      if (!etkinKurum) {
+        throw yonetimReddi('Yeni işyeri yalnızca yetkili olduğunuz bir kuruma bağlı olarak açılabilir.');
+      }
+      if (etkinKurum !== y.kurumId) {
+        throw yonetimReddi('Bu kurum yönetim kapsamınızda değil.');
+      }
+      kurumId = y.kurumId;
+    }
     if (kurumId && !yonetimKurumVar(kurumId)) {
       throw yonetimReddi('Bu kurum yönetim kapsamınızda değil.');
     }
@@ -2138,7 +2186,14 @@
 
   function isyeriSilDenetle(id) {
     var y = yonetimKapsami();
-    if (!y.yonetir) { throw yonetimReddi(YONETIM_YOK); }
+    /* FAZ-3.8: İŞYERİ SİLME yönetim yetkisidir; `isyeriYonetir` (OSGB Müdürü)
+       silme açmaz. Sunucu karşılığı da aynıdır: `isg_isyeri_delete` politikası
+       yalnız `isg_sistem_yoneticisi` (04 §7.2). */
+    if (!y.yonetir) {
+      throw yonetimReddi(y.isyeriYonetir
+        ? 'İşyeri silme yalnızca yöneticilere açıktır.'
+        : YONETIM_YOK);
+    }
     if (!id || !isyeriVar(String(id))) { return; }
     if (!yonetimIsyeriVar(String(id))) { throw yonetimReddi('Bu işyeri yönetim kapsamınızda değil.'); }
   }
@@ -2329,7 +2384,14 @@
       var args = Array.prototype.slice.call(arguments);
       var o = oturum();
       if (!o) { throw new Error('Oturum bulunamadı, lütfen yeniden giriş yapın.'); }
-      if (!rolTanimi(o.rol).yonetir) { throw new Error(YONETIM_YOK); }
+      var rol = rolTanimi(o.rol);
+      /* FAZ-3.8 (Seçenek 2): yönetim yazmalarının kapısı `yonetir`'dir. Tek
+         istisna OSGB Müdürünün İŞYERİ EKLEME/DÜZENLEMESİDİR (`isyeriKaydet`);
+         kapsam denetimi hemen aşağıda kendi kurumuyla sınırlar. `isyeriSil`,
+         kullanıcı/rol/kurum yazmaları, ayar, içe aktarma ve sıfırlama bu kapıda
+         KAPALI kalır. */
+      var isyeriYolu = ad === 'isyeriKaydet' && !rol.yonetir && rol.isyeriYonetir === true;
+      if (!rol.yonetir && !isyeriYolu) { throw new Error(YONETIM_YOK); }
       /* Kapsam denetimi yazmadan ÖNCE: yetkisiz istek veriye hiç dokunmaz. */
       var denetim = ADMIN_DENETIM[ad];
       if (typeof denetim === 'function') { denetim(args); }

@@ -1448,6 +1448,12 @@
       Math.random().toString(36).slice(2, 6);
   };
 
+  /* FAZ-3.6: pilot `isg_isyeri` bağı (`bulutUuid`) yalnız uuid biçimindedir.
+     Biçim denetimi burada da yapılır: içe aktarılan bozuk bir yedek, eşleme
+     karşılaştırmasına rastgele metin sokamaz. */
+  var BULUT_UUID_DESENI =
+    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
   function yayinla() {
     depoDurumu.dinleyiciler.forEach(function (fn) {
       try { fn(depoDurumu.veri); } catch (hata) { /* dinleyici hatasi uygulamayi durdurmaz */ }
@@ -1679,6 +1685,14 @@
          Kurum dışı görevlendirme de aynı tek kaynaktan düşürülür. */
       isyeri.uzmanGorevlendirmeleri = kurumIciAtamalar(isyeri, veri);
       isyeri.onayYetkilisiId = kurumIciOnayYetkilisi(isyeri, veri);
+      /* FAZ-3.6: pilot bağı (`bulutUuid`) İSTEĞE BAĞLIDIR. Alan hiç yoksa
+         EKLENMEZ: eski (pilot dışı) kurulumlarda her işyeri kaydı "değişmiş"
+         sayılıp bulut eşitlemesine düşerdi. Varsa kırpılır, uuid biçimine
+         uymayan değer boşaltılır (uydurma bağ kurulmaz). */
+      if (typeof isyeri.bulutUuid !== 'undefined') {
+        var bulutUuid = String(isyeri.bulutUuid || '').trim();
+        isyeri.bulutUuid = BULUT_UUID_DESENI.test(bulutUuid) ? bulutUuid : '';
+      }
     });
 
     /* Uzman sınıfı (A/B/C) tek biçime indirilir; tanınmayan değer boşaltılır.
@@ -2352,6 +2366,20 @@
     return yetkiliId;
   }
 
+  /* Ana kurum işareti KURUM BAŞINA tekildir (K-4 veri izolasyonu): bir
+     kurumun işyeri kaydı, başka kurumun işyerlerinin `ana` işaretini
+     DEĞİŞTİRMEZ. Kurum alanı boş olan eski/tek kurumlu kayıtlarda davranış
+     eskisi gibi bütün listedir. */
+  function ayniKurumdakiIsyerleri(veri, kurumId) {
+    var anahtar = String(kurumId || '');
+    return (veri.isyerleri || []).filter(function (isyeri) {
+      if (!isyeri) { return false; }
+      if (!anahtar) { return true; }
+      var kayitKurum = String(isyeri.kurumId || '');
+      return !kayitKurum || kayitKurum === anahtar;
+    });
+  }
+
   ISG.depo.isyeriKaydet = function (kayit) {
     var veri = depo.al();
     /* Alanı hiç göndermeyen çağrı (içe aktarma, test fikstürü) mevcut atamayı
@@ -2373,10 +2401,13 @@
     kayit.onayYetkilisiId = kurumIciOnayYetkilisi(kayit, veri);
     var sonuc = kaydetListede(veri.isyerleri, kayit, 'iy');
     if (kayit.ana) {
-      veri.isyerleri.forEach(function (isyeri) { if (isyeri.id !== sonuc.id) { isyeri.ana = false; } });
+      ayniKurumdakiIsyerleri(veri, kayit.kurumId).forEach(function (isyeri) {
+        if (isyeri.id !== sonuc.id) { isyeri.ana = false; }
+      });
     }
-    if (!veri.isyerleri.some(function (isyeri) { return isyeri.ana; }) && veri.isyerleri.length) {
-      veri.isyerleri[0].ana = true;
+    var anaKurumListesi = ayniKurumdakiIsyerleri(veri, kayit.kurumId);
+    if (!anaKurumListesi.some(function (isyeri) { return isyeri.ana; }) && anaKurumListesi.length) {
+      anaKurumListesi[0].ana = true;
     }
     /* Yeni işyeri açılır açılmaz acil durum planı da açılır: kayıt ekranı,
        kart ve rapor boş planı hazır bulur. Var olan plan varsa korunur. */
@@ -2387,6 +2418,7 @@
 
   ISG.depo.isyeriSil = function (id) {
     var veri = depo.al();
+    var silinenKurum = ((veri.isyerleri || []).filter(function (isyeri) { return isyeri && isyeri.id === id; })[0] || {}).kurumId || '';
     /* Sağlık kayıtları silinmez; kişinin adı ve işyeri etiketi kayda dondurulur. */
     var isyeriPersoneli = {};
     (veri.personel || []).forEach(function (p) { if (p && p.isyeriId === id) { isyeriPersoneli[p.id] = true; } });
@@ -2402,10 +2434,150 @@
       kullanici.isyerleri = (kullanici.isyerleri || []).filter(function (isyeriId) { return isyeriId !== id; });
       return kullanici;
     });
-    if (veri.isyerleri.length && !veri.isyerleri.some(function (isyeri) { return isyeri.ana; })) {
-      veri.isyerleri[0].ana = true;
+    var silmeSonrasiListe = ayniKurumdakiIsyerleri(veri, silinenKurum);
+    if (silmeSonrasiListe.length && !silmeSonrasiListe.some(function (isyeri) { return isyeri.ana; })) {
+      silmeSonrasiListe[0].ana = true;
     }
     depo.kaydet();
+  };
+
+  /* ---------- FAZ-3.6: pilot işyeri eşitlemesi (bulut → yerel) --------------
+
+     Bulut `isg_isyeri` satırları (bulut.js `pilotIsyeriEsitle` çevirir) yerel
+     işyerleri listesiyle BİRLEŞTİRİLİR. Eşleşme sırası:
+
+       1. kayıttaki `bulutUuid` (kalıcı bağ),
+       2. yerel eşleme defteri `isgtakip.pilot.esleme` (uuid → yerel kimlik),
+       3. aynı ad (ve uyumlu kurum) — defter kaybolduysa yeniden çözüm (R-4).
+
+     Yazma YETKİ KAPISINDAN GEÇMEZ ve bu bilinçlidir: bulut eşitlemesi kullanıcı
+     işlemi değildir, `ISG.depo.isyeriKaydet` ise yönetici kapısı ister. Mevcut
+     kayıtta YALNIZ bulutun sahip olduğu alanlar güncellenir (`ad`,
+     `tehlikeSinifi`, `kurumId`, `bulutUuid`); çalışan sayısı, adres, SGK sicil,
+     sektör, yetkili, görevlendirme, onay yetkilisi ve acil plan KORUNUR.
+
+     `kurumId`: yerel kurum bağı (`kr1`) ezilmez; yalnız boş ya da yerel kurum
+     listesinde bulunmayan değer (ör. önceki pilot uuid'si) düzeltilir. Pilot
+     kullanıcı kaydında `kurumId = osgb_id` olduğu için (`pilotKullaniciKaydet`)
+     OSGB Müdürünün kurum kapsamı bu değerle eşleşir.
+
+     İdempotenttir: ikinci çalıştırmada hiçbir kayıt değişmez, `degisen` 0 olur
+     ve `depo.kaydet()` HİÇ çağrılmaz (sahte değişiklik, damga sürüklenmesi ve
+     gereksiz bulut tetiklemesi yoktur).
+     Dönüş: { eklenen, guncellenen, degisen, atlanan }. */
+  function pilotKayitKucuk(metin) { return String(metin || '').trim().toLowerCase(); }
+
+  ISG.depo.pilotIsyeriBirlestir = function (satirlar, secenekler) {
+    var girdi = Array.isArray(satirlar) ? satirlar : [];
+    var secenek = (secenekler && typeof secenekler === 'object') ? secenekler : {};
+    var defter = (secenek.esleme && typeof secenek.esleme === 'object') ? secenek.esleme : {};
+    var deftereYaz = typeof secenek.eslemeKaydet === 'function' ? secenek.eslemeKaydet : null;
+    var veri = depo.al();
+    veri.isyerleri = Array.isArray(veri.isyerleri) ? veri.isyerleri : [];
+    var sonuc = { eklenen: 0, guncellenen: 0, degisen: 0, atlanan: 0 };
+    var degisti = false;
+    var yeniEklenen = false;
+
+    function eslesenKayit(alan) {
+      var uuid = pilotKayitKucuk(alan.bulutUuid);
+      var dogrudan = veri.isyerleri.filter(function (isyeri) {
+        return isyeri && pilotKayitKucuk(isyeri.bulutUuid) === uuid;
+      })[0];
+      if (dogrudan) { return dogrudan; }
+      var anahtarlar = Object.keys(defter);
+      for (var i = 0; i < anahtarlar.length; i += 1) {
+        if (pilotKayitKucuk(defter[anahtarlar[i]]) !== uuid) { continue; }
+        var anahtar = anahtarlar[i];
+        var defterden = veri.isyerleri.filter(function (isyeri) {
+          return isyeri && String(isyeri.id) === anahtar;
+        })[0];
+        if (defterden) { return defterden; }
+      }
+      /* Bağ ve defter yoksa ad ile yeniden çöz: bulut bağı TAŞIMAYAN kayıt
+         aranır, böylece iki farklı bulut satırı aynı kayda yapışmaz. */
+      return veri.isyerleri.filter(function (isyeri) {
+        if (!isyeri || isyeri.bulutUuid) { return false; }
+        if (pilotKayitKucuk(isyeri.ad) !== pilotKayitKucuk(alan.ad)) { return false; }
+        var kurumId = String(alan.kurumId || '');
+        if (!kurumId) { return true; }
+        var mevcut = String(isyeri.kurumId || '');
+        return !mevcut || mevcut === kurumId;
+      })[0] || null;
+    }
+
+    function alanlariUygula(kayit, alan) {
+      var degisim = false;
+      if (pilotKayitKucuk(kayit.bulutUuid) !== pilotKayitKucuk(alan.bulutUuid)) {
+        kayit.bulutUuid = alan.bulutUuid; degisim = true;
+      }
+      if (String(kayit.ad || '') !== alan.ad) { kayit.ad = alan.ad; degisim = true; }
+      if (String(kayit.tehlikeSinifi || '') !== alan.tehlikeSinifi) {
+        kayit.tehlikeSinifi = alan.tehlikeSinifi; degisim = true;
+      }
+      var kurumId = String(alan.kurumId || '');
+      if (kurumId) {
+        var mevcutKurum = String(kayit.kurumId || '');
+        var yerelKurum = (veri.kurumlar || []).some(function (kurum) {
+          return kurum && String(kurum.id) === mevcutKurum;
+        });
+        if ((!mevcutKurum || !yerelKurum) && mevcutKurum !== kurumId) {
+          kayit.kurumId = kurumId; degisim = true;
+        }
+      }
+      return degisim;
+    }
+
+    function yeniIsyeri(alan) {
+      /* Alan sırası form kaydıyla (`uygulama.js` isyeriForm) aynı tutulur:
+         kayıt bazlı karşılaştırma JSON metni üzerinden yapılır. */
+      return {
+        id: ISG.yeniId('iy'),
+        ad: alan.ad,
+        tehlikeSinifi: alan.tehlikeSinifi,
+        calisanSayisi: 0,
+        sgkSicil: '',
+        yetkili: '',
+        adres: '',
+        sektor: '',
+        kurumId: String(alan.kurumId || ''),
+        ana: false,
+        uzmanGorevlendirmeleri: [],
+        onayYetkilisiId: '',
+        bulutUuid: alan.bulutUuid
+      };
+    }
+
+    girdi.forEach(function (ham) {
+      var alan = (ham && typeof ham === 'object') ? ham : null;
+      if (!alan || !String(alan.bulutUuid || '').trim()) { sonuc.atlanan += 1; return; }
+      var kayit = eslesenKayit(alan);
+      if (kayit) {
+        if (alanlariUygula(kayit, alan)) {
+          sonuc.guncellenen += 1;
+          degisti = true;
+          if (deftereYaz) { deftereYaz(kayit.id, alan.bulutUuid); }
+        }
+        return;
+      }
+      var yeni = yeniIsyeri(alan);
+      veri.isyerleri.push(yeni);
+      sonuc.eklenen += 1;
+      degisti = true;
+      yeniEklenen = true;
+      if (deftereYaz) { deftereYaz(yeni.id, alan.bulutUuid); }
+    });
+
+    if (degisti) {
+      if (yeniEklenen) { acilPlanlariTamamla(veri); }
+      if (veri.isyerleri.length && !veri.isyerleri.some(function (isyeri) { return isyeri && isyeri.ana; })) {
+        veri.isyerleri[0].ana = true;
+      }
+      /* Damga tazeleme + yayın: `depo.kaydet()` değişen kayıtları damgalar,
+         temel anlık görüntüyü yeniler ve dinleyicilere haber verir. */
+      depo.kaydet();
+    }
+    sonuc.degisen = sonuc.eklenen + sonuc.guncellenen;
+    return sonuc;
   };
 
   ISG.depo.personelKaydet = function (kayit) {
@@ -3750,7 +3922,8 @@
   /* ---------- İşyeri hekimi çalışma kitabı (işyeri başına AYRI kayıt) ----------
      Kitap satırları bir işyerinin personelini, muayene tarihini ve tanı metnini
      taşır. Tek bir ortak kayıt tutulduğunda hangi satırın hangi işyerine ait
-     olduğu bilinemiyordu ve ASKI-1'in satırları ASKI-2 görünümünde okunuyordu.
+     olduğu bilinemiyordu ve bir işyerinin satırları başka işyerinin görünümünde
+     okunuyordu.
      Bu yüzden kayıt İŞYERİ KİMLİĞİ olmadan yazılmaz: kimliksiz çağrı reddedilir.
      Kimlik işyeri kimliğinden türetilir (tekKayitId), böylece aynı işyerine
      ikinci yükleme yeni kayıt üretmez, mevcut kaydı tazeler. */

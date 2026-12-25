@@ -177,8 +177,9 @@
   /* Kapsam süzgeci: kaydın İŞYERİ yetkili işyerlerinden biriyse görünür.
      Yalnızca işyeri kimliği BOŞ olan eski/bozuk kayıtta personelin işyerine
      düşülür. Kayıt bir işyerine aitse personel sonradan başka işyerine
-     aktarılmış olsa bile kayıt O işyerinde kalır; aksi hâlde ASKI-2'nin kaydı
-     ASKI-1 yetkilisinin listesine düşerdi. Hiçbir biçimde eşleştirilemeyen
+     aktarılmış olsa bile kayıt O işyerinde kalır; aksi hâlde bir işyerinin kaydı
+     başka işyerinin yetkilisinin listesine düşerdi. Hiçbir biçimde
+     eşleştirilemeyen
      kayıt başka işyerine aitmiş gibi GÖSTERİLMEZ. */
   function kayitKapsamda(kayit, kapsam, kisiInd) {
     if (!kayit) { return false; }

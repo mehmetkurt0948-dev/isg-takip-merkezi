@@ -21,6 +21,35 @@
      T8) Kaynak taraması: tek yenileme noktası, denetim girdisinde `zaman`
          yok, tehlike sınıfı eşlemesi, form/giriş kancaları bağlı.
 
+   FAZ-3.6 (isg_isyeri iki yönlü eşitleme) regresyonları:
+     T9) `pilotKapsamOku` bulut `isg_isyeri` satırını yerel işyeri kaydına
+         çevirir: ad/tehlikeSinifi/kurumId(osgb_id)/ana çevrilir, tabloda
+         olmayan yerel alanlar uydurulmaz, yerel `iy…` kimliği korunur,
+         yerel↔uuid defteri yazılır; bağ (bulutUuid) kaybında uuid defterden
+         çözülür, AYNI kayıt güncellenir (kopya yok, `ad=eq.` yok).
+     T10) İkinci eşitleme idempotenttir: `eklenen/guncellenen/degisen === 0`,
+          `depo.kaydet()` çağrılmaz, ek `isg_isyeri` isteği atılmaz.
+     T11) Pilot mod KAPALIYKEN eşitleme no-op (`null`) döner, `kapsamOku`
+          `pilot_yok` ile reddeder; pilot tablolara/Auth yoluna istek gitmez
+          (eski `isg_veri` yolu hariç), yerel liste ve deftere dokunulmaz.
+     T12) Eşitleme `isg_isyeri` tablosuna YAZMAZ (POST/PATCH yok); okuma
+          sorgusu yalnız gerekli sütunları çeker; birleştirme yolu ağa çıkmaz,
+          `isyeriKaydet` akışını çağırmaz.
+     T13) Damga sürüklenmesi yok: yalnız değişen kayıt damgalanır, damga
+          `senkron.kayit` ile aynıdır; `kullanicilar`, `kurumlar` ve
+          `senkron.silinen` kaymaz, yetim damga girdisi bırakılmaz.
+     T14) `#ekip` ekranında pilot bilgi kutusu: yetki kapısı kutudan ÖNCE
+          gelir; yöneticiye sabit metin çizilir (kullanıcı verisi/uuid yok);
+          görüntüleyici hesap yalnız "Erişim yok" görür; pilot mod kapalıyken
+          kutu hiç çizilmez.
+     T15) `bulutUuid` küçük harfe indirgenir; `depo.yukle` damga atmaz;
+          BÜYÜK harfli uuid aynı yerel kayda eşlenir (kopya yok).
+     T16) Pilot girişinde yerel kullanıcı `kurumId = osgb_id` ile ve parolasız
+          yazılır; OSGB Müdürü yalnız kendi kurumundaki işyerini görür; başka
+          OSGB satırı tanımlı yerel `kurumId`yi ezmez.
+     T17) CSS dayanakları: `.isyeri-kart` `min-width: 0`, baskıda
+          `break-inside: avoid`, `.uyari-serit`/`.uyari` sınıfları tanımlı.
+
    Çalıştırma: node test/p3_pilot_tablo_sync_test.js */
 const fs = require('fs');
 const path = require('path');
@@ -476,7 +505,7 @@ async function pilotGiris(kurulum) {
   const e = pencereKur({ kimlik: ESKI_PROJE_KIMLIGI });
   ok(e.ISG.bulut.pilot.modu() === false && e.ISG.giris.pilotModu() === false,
     'T7: eski proje kimliğinde pilot katman KAPALI');
-  const eskiYonetici = e.ISG.depo.kullaniciEpostaBul('mehmetkurt0948@gmail.com');
+  const eskiYonetici = e.ISG.depo.kullaniciEpostaBul('yonetici@ornek.invalid');
   eskiYonetici.tumIsyerleri = true;
   e.ISG.depo.kaydet();
   e.ISG.yetki.oturumAc(eskiYonetici);
@@ -537,6 +566,458 @@ async function pilotGiris(kurulum) {
     depoMetni(a.pencere).indexOf(ILK_REFRESH) < 0 &&
     depoMetni(a.pencere).indexOf(YENI_TOKEN) < 0,
     'T8: access/refresh token hiçbir aşamada localStorage içine yazılmadı');
+
+  /* --- T9: FAZ-3.6 — pilot `isg_isyeri` satırları → yerel `isyerleri` --- */
+  const f = await pilotGiris(pencereKur());
+  const fAlan = f.ISG.depo.al();
+  const fIsyerleri = fAlan.isyerleri || [];
+  const fKayit = fIsyerleri.filter((kayit) => kayit && kayit.bulutUuid === ISYERI_UUID)[0];
+  ok(fIsyerleri.length === 1 && !!fKayit,
+    'T9: pilot kapsam okuması bulut satırını yerel işyeri kaydına çevirdi',
+    JSON.stringify(fIsyerleri));
+  ok(!!fKayit && fKayit.ad === 'Pilot İşyeri' && fKayit.tehlikeSinifi === 'tehlikeli' &&
+    fKayit.kurumId === OSGB_UUID && fKayit.ana === true,
+    'T9: ad/tehlikeSinifi/kurumId(osgb_id)/ana alanları doğru çevrildi', JSON.stringify(fKayit));
+  ok(!!fKayit && typeof fKayit.id === 'string' && /^iy/.test(fKayit.id) &&
+    fKayit.id !== ISYERI_UUID,
+    'T9: yerel kimlik korundu (bulut uuid kimliğin yerine geçmedi)', fKayit && fKayit.id);
+  ok(!!fKayit && fKayit.calisanSayisi === 0 && fKayit.sgkSicil === '' && fKayit.adres === '' &&
+    fKayit.sektor === '' && Array.isArray(fKayit.uzmanGorevlendirmeleri),
+    'T9: tabloda OLMAYAN yerel alanlar uydurulmadı (varsayılan değerlerle açıldı)',
+    JSON.stringify(fKayit));
+  const defter9 = JSON.parse(f.pencere.localStorage.getItem('isgtakip.pilot.esleme') || '{}');
+  ok(!!fKayit && defter9[fKayit.id] === ISYERI_UUID,
+    'T9: yerel id ↔ bulut uuid defteri yazıldı', JSON.stringify(defter9));
+  const get9a = uclari(f.gunluk, '/rest/v1/isg_isyeri').filter((k) => k.yontem === 'GET');
+  ok(get9a.length === 1 && uclari(f.gunluk, 'ad=eq.').length === 0,
+    'T9: eşitleme ikinci bir isg_isyeri okuması ya da uuid çözme isteği atmadı',
+    String(get9a.length));
+  const iz9 = uclari(f.gunluk, '/rest/v1/isg_denetim_iz').filter((k) => k.yontem === 'POST' &&
+    JSON.stringify(k.govde || '').indexOf('"isyeri"') >= 0);
+  ok(iz9.length === 0, 'T9: eşitleme isyeri modülünde denetim izi POST etmedi',
+    JSON.stringify(iz9.map((k) => k.url)));
+
+  /* --- T10: ikinci eşitleme idempotent (değişen 0, kaydet çağrılmaz) --- */
+  let kaydetSayisi10 = 0;
+  const depo10 = f.ISG.depo;
+  const kaydetAsil10 = depo10.kaydet;
+  depo10.kaydet = function () { kaydetSayisi10 += 1; return kaydetAsil10.apply(this, arguments); };
+  const istekOnce10 = uclari(f.gunluk, '/rest/v1/isg_isyeri').length;
+  const sonuc10 = await f.ISG.bulut.pilot.isyeriEsitle([
+    { id: ISYERI_UUID, osgb_id: OSGB_UUID, ad: 'Pilot İşyeri', tehlike_sinifi: 'tehlikeli', aktif: true }
+  ]);
+  depo10.kaydet = kaydetAsil10;
+  ok(!!sonuc10 && sonuc10.eklenen === 0 && sonuc10.guncellenen === 0 && sonuc10.degisen === 0,
+    'T10: ikinci eşitlemede değişen kayıt yok (idempotent)', JSON.stringify(sonuc10));
+  ok(!!sonuc10 && sonuc10.atlanan === 0 && sonuc10.degisen === sonuc10.eklenen + sonuc10.guncellenen,
+    'T10: satır sayıları tutarlı (atlanan 0, degisen = eklenen + guncellenen)', JSON.stringify(sonuc10));
+  ok((f.ISG.depo.al().isyerleri || []).length === 1 && kaydetSayisi10 === 0,
+    'T10: kopya kayıt oluşmadı ve depo.kaydet() çağrılmadı', String(kaydetSayisi10));
+  ok(uclari(f.gunluk, '/rest/v1/isg_isyeri').length === istekOnce10,
+    'T10: satırlar verildiğinde ek isg_isyeri isteği atılmadı',
+    String(uclari(f.gunluk, '/rest/v1/isg_isyeri').length - istekOnce10));
+
+  /* --- T9 (devam): bağ kaybı + defter isabeti → AYNI kayıt güncellenir --- */
+  delete fKayit.bulutUuid;
+  f.ISG.depo.kaydet();
+  f.durum.isyeriSatirlari = [{
+    id: ISYERI_UUID, osgb_id: OSGB_UUID, ad: 'Pilot İşyeri Güncel',
+    tehlike_sinifi: 'cok_tehlikeli', aktif: true
+  }];
+  const getOnce9b = uclari(f.gunluk, '/rest/v1/isg_isyeri').filter((k) => k.yontem === 'GET').length;
+  const sonuc9b = await f.ISG.bulut.pilot.isyeriEsitle();
+  ok(!!sonuc9b && sonuc9b.eklenen === 0 && sonuc9b.guncellenen === 1 && sonuc9b.degisen === 1,
+    'T9: bağ kaybında uuid defterden çözüldü ve kayıt güncellendi', JSON.stringify(sonuc9b));
+  ok(f.ISG.depo.al().isyerleri.length === 1 && f.ISG.depo.al().isyerleri[0].id === fKayit.id &&
+    f.ISG.depo.al().isyerleri[0].bulutUuid === ISYERI_UUID &&
+    f.ISG.depo.al().isyerleri[0].ad === 'Pilot İşyeri Güncel' &&
+    f.ISG.depo.al().isyerleri[0].tehlikeSinifi === 'cokTehlikeli',
+    'T9: defter isabetinde AYNI yerel kayıt güncellendi (kopya yok)',
+    JSON.stringify(f.ISG.depo.al().isyerleri));
+  ok(uclari(f.gunluk, 'ad=eq.').length === 0 &&
+    uclari(f.gunluk, '/rest/v1/isg_isyeri').filter((k) => k.yontem === 'GET').length === getOnce9b + 1,
+    'T9: defter isabetinde uuid sunucudan ad ile çözülmedi (tek okuma, ad=eq. yok)',
+    String(uclari(f.gunluk, '/rest/v1/isg_isyeri').filter((k) => k.yontem === 'GET').length - getOnce9b));
+  ok(String(f.pencere.localStorage.getItem('isgtakip.pilot.esleme') || '').indexOf(fKayit.id) >= 0 &&
+    JSON.parse(f.pencere.localStorage.getItem('isgtakip.pilot.esleme'))[fKayit.id] === ISYERI_UUID,
+    'T9: defter isabeti sonrası eşleme kaydı korundu');
+
+  /* --- T11: pilot dışı modda no-op (null) ve hiç ağ isteği yok --- */
+  const i11 = pencereKur({ kimlik: ESKI_PROJE_KIMLIGI });
+  const noOp11 = await i11.ISG.bulut.pilot.isyeriEsitle([
+    { id: ISYERI_UUID, osgb_id: OSGB_UUID, ad: 'Pilot İşyeri', tehlike_sinifi: 'tehlikeli', aktif: true }
+  ]);
+  ok(noOp11 === null, 'T11: pilot mod kapalıyken isyeriEsitle null döner (no-op)', String(noOp11));
+  /* Eski proje modunda `isg_veri` (eski bulut veri yolu) okunabilir; pilot
+     tabloları ve Auth yolu ise hiç çağrılmamalıdır. */
+  const pilotIstek11 = () => uclari(i11.gunluk, '/rest/v1/')
+    .filter((k) => k.url.indexOf('/rest/v1/isg_veri') < 0);
+  ok(pilotIstek11().length === 0 && uclari(i11.gunluk, '/auth/v1/').length === 0,
+    'T11: pilot dışı modda pilot tablolara/Auth yoluna tek istek gitmedi',
+    JSON.stringify(pilotIstek11().map((k) => k.url)));
+  const hata11 = await hataYakala(() => i11.ISG.bulut.pilot.kapsamOku());
+  ok(!!hata11 && hata11.tur === 'pilot_yok' && pilotIstek11().length === 0,
+    'T11: kapsamOku pilot_yok ile reddediyor (esitle null, kapsamOku reject)',
+    hata11 && hata11.tur);
+  ok((i11.ISG.depo.al().isyerleri || []).length === 0 &&
+    i11.pencere.localStorage.getItem('isgtakip.pilot.esleme') === null,
+    'T11: yerel işyeri listesi ve eşleme defteri dokunulmadan kaldı');
+
+  /* --- T12: eşitleme `isg_isyeri` tablosuna YAZMAZ --- */
+  const yazma12 = uclari(f.gunluk, '/rest/v1/isg_isyeri').filter((k) => k.yontem !== 'GET');
+  ok(yazma12.length === 0, 'T12: eşitleme akışında isg_isyeri POST/PATCH isteği yok',
+    JSON.stringify(yazma12.map((k) => k.yontem + ' ' + k.url)));
+  ok(/var PILOT_ISYERI_SORGUSU =\s*\n?\s*'\?select=id,osgb_id,ad,tehlike_sinifi,aktif&aktif=eq\.true&order=ad\.asc'/
+    .test(bulutKaynak),
+    'T12: eşitleme okuması yalnız gerekli sütunları çeker (select=id,osgb_id,ad,tehlike_sinifi,aktif)');
+  const depoKaynak = dosyaOku('assets/js/depo.js');
+  const birlestirBlok = (depoKaynak.match(/ISG\.depo\.pilotIsyeriBirlestir = function[\s\S]*?\n  \};/) || [''])[0];
+  ok(birlestirBlok.length > 0 && !/fetch\(|pilotIstek|isyeriKaydet/.test(birlestirBlok),
+    'T12: birleştirme yolu ağa çıkmaz, isyeriKaydet (bulut yazma) akışını çağırmaz',
+    String(birlestirBlok.length));
+
+  /* --- T13: damga sürüklenmesi yok (yalnız değişen kayıt damgalanır) --- */
+  const kullaniciDamgaOnce13 = JSON.stringify((f.ISG.depo.al().kullanicilar || [])
+    .map((k) => ({ id: k && k.id, guncelleme: k && k.guncelleme })));
+  const kurumlarOnce13 = JSON.stringify(f.ISG.depo.al().kurumlar || []);
+  const silinenOnce13 = JSON.stringify((f.ISG.depo.al().senkron || {}).silinen || {});
+  const sonuc13 = await f.ISG.bulut.pilot.isyeriEsitle([
+    { id: ISYERI_UUID, osgb_id: OSGB_UUID, ad: 'Pilot İşyeri Son', tehlike_sinifi: 'az', aktif: true }
+  ]);
+  ok(!!sonuc13 && sonuc13.guncellenen === 1 && sonuc13.eklenen === 0,
+    'T13: bulut satırı değişince tek kayıt güncellendi', JSON.stringify(sonuc13));
+  const kod13 = 'isyerleri|' + fKayit.id;
+  const senkron13 = f.ISG.depo.al().senkron || {};
+  ok(typeof fKayit.guncelleme === 'string' && fKayit.guncelleme.length > 0 &&
+    fKayit.guncelleme === (senkron13.kayit || {})[kod13],
+    'T13: değişen kaydın damgası senkron.kayit ile aynı (tek damga, sürüklenme yok)',
+    String(fKayit.guncelleme) + ' / ' + String((senkron13.kayit || {})[kod13]));
+  ok(JSON.stringify((f.ISG.depo.al().kullanicilar || [])
+    .map((k) => ({ id: k && k.id, guncelleme: k && k.guncelleme }))) === kullaniciDamgaOnce13,
+    'T13: eşitleme diğer tabloların (kullanicilar) damgalarını değiştirmedi');
+  ok(JSON.stringify(f.ISG.depo.al().kurumlar || []) === kurumlarOnce13 &&
+    JSON.stringify((f.ISG.depo.al().senkron || {}).silinen || {}) === silinenOnce13,
+    'T13: kurumlar ve mezar taşları (senkron.silinen) kaymadı');
+  ok(f.ISG.depo.al().isyerleri.length === 1 &&
+    JSON.stringify(Object.keys(senkron13.kayit || {}).filter((a) => a.indexOf('isyerleri|') === 0)) ===
+      JSON.stringify([kod13]),
+    'T13: isyerleri için tek damga girdisi var (yetim damga bırakılmadı)',
+    JSON.stringify(Object.keys(senkron13.kayit || {})));
+
+  /* --- T14: #ekip ekranındaki pilot bilgi kutusu (yetki kapısı + sabit metin) --- */
+  const KUTU_METNI = 'Pilot mod açık: kullanıcı hesapları bulut kimlik doğrulamasıyla yönetilir ve ' +
+    'işyeri listesi pilot bulut tablosuyla eşitlenir. Bu ekranda yalnızca ' +
+    'yetkiniz kapsamındaki hesaplar listelenir.';
+  const sayfaKaynak = dosyaOku('assets/js/sayfalar-rapor.js');
+  const ekipBlok = (sayfaKaynak.match(/SAYFALAR\.ekip = function \(\) \{[\s\S]*?\n  \};/) || [''])[0];
+  ok(ekipBlok.length > 0 && ekipBlok.indexOf('Erişim yok') > 0 &&
+    ekipBlok.indexOf('Erişim yok') < ekipBlok.indexOf('uyari-serit uyari'),
+    'T14: kaynakta bilgi kutusu "Erişim yok" yetki kapısının ARKASINDA (önce kapı, sonra kutu)');
+  const h = await pilotGiris(pencereKur());
+  h.pencere.location.hash = '#ekip';
+  await bekle(180);
+  const yoneticiEkip = String((h.doc.getElementById('gorunum') || {}).innerHTML || '');
+  const kutuBas14 = yoneticiEkip.indexOf(KUTU_METNI);
+  ok(kutuBas14 > 0 && /uyari-serit uyari/.test(yoneticiEkip.slice(Math.max(0, kutuBas14 - 200), kutuBas14)),
+    'T14: pilot modda yöneticiye #ekip ekranında bilgi kutusu çizildi (.uyari-serit uyari)');
+  const kutu14 = kutuBas14 > 0
+    ? yoneticiEkip.slice(Math.max(0, kutuBas14 - 200), kutuBas14 + KUTU_METNI.length + 40) : '';
+  ok(kutu14.length > 0 && kutu14.indexOf('@') < 0 && kutu14.indexOf(ISYERI_UUID) < 0 &&
+    kutu14.indexOf(OSGB_UUID) < 0 && kutu14.indexOf(AUTH_UID) < 0 &&
+    kutu14.indexOf('<script') < 0 && (kutu14.match(/Pilot mod açık/g) || []).length === 1,
+    'T14: kutuda sunucu/kimlik değeri (uuid, e-posta, script) yok; metin sabit ve tek', kutu14);
+  h.ISG.depo.pilotKullaniciKaydet({
+    pilotUserId: 'izleyici-1', eposta: 'izleyici@test.local', adSoyad: 'Test İzleyici',
+    rol: 'goruntuleyici', osgbId: OSGB_UUID
+  });
+  /* Görüntüleyiciye bir işyeri atanır: ekran "atama yok" kapısına değil, #ekip
+     ekranının kendi yetki kapısına düşsün (bilgi kutusu yine çizilmemeli). */
+  const izleyiciKayit14 = h.ISG.depo.kullaniciEpostaBul('izleyici@test.local');
+  const hIsyeri14 = (h.ISG.depo.al().isyerleri || [])[0];
+  if (izleyiciKayit14 && hIsyeri14) { izleyiciKayit14.isyerleri = [hIsyeri14.id]; }
+  h.ISG.yetki.oturumAc(izleyiciKayit14);
+  h.ISG.uygulama.ciz();
+  const izleyiciEkip = String((h.doc.getElementById('gorunum') || {}).innerHTML || '');
+  ok(izleyiciEkip.indexOf(KUTU_METNI) < 0 && /Erişim yok/.test(izleyiciEkip) &&
+    izleyiciEkip.indexOf('uyari-serit') < 0,
+    'T14: yetkisiz (görüntüleyici) hesapta yalnız "Erişim yok" var, bilgi kutusu çizilmedi',
+    izleyiciEkip.slice(0, 400));
+  /* Pilot dışı mod (eski proje): yetkili bir yerel yönetici aynı ekranı açar ama
+     kutu HİÇ çizilmez. Böylece "kutu yok" sonucu yetki kapısından değil pilot
+     mod kapısından gelir. */
+  i11.ISG.depo.pilotKullaniciKaydet({
+    pilotUserId: 'yerel-1', eposta: 'yerel@test.local', adSoyad: 'Yerel Yönetici',
+    rol: 'yonetici', osgbId: ''
+  });
+  i11.ISG.yetki.oturumAc(i11.ISG.depo.kullaniciEpostaBul('yerel@test.local'));
+  i11.pencere.location.hash = '#ekip';
+  i11.ISG.uygulama.ciz();
+  const pilotDisiEkip = String((i11.doc.getElementById('gorunum') || {}).innerHTML || '');
+  ok(pilotDisiEkip.indexOf(KUTU_METNI) < 0 && pilotDisiEkip.indexOf('Pilot mod açık') < 0 &&
+    pilotDisiEkip.indexOf('uyari-serit uyari') < 0 && /Kullanıcılar ve yetkiler/.test(pilotDisiEkip),
+    'T14: pilot dışı modda yetkili yöneticiye aynı ekran açılıyor, bilgi kutusu hiç çizilmiyor');
+
+  /* --- T15: bulutUuid küçük-harf normalizasyonu ve depo.yukle damga atmaz --- */
+  const g = await pilotGiris(pencereKur());
+  const gAnlik = JSON.parse(JSON.stringify(g.ISG.depo.al()));
+  const gKayitOnce = (gAnlik.isyerleri || []).filter((kayit) => kayit && kayit.bulutUuid)[0];
+  ok(!!gKayitOnce && gKayitOnce.bulutUuid === ISYERI_UUID,
+    'T15: eşitlenen kaydın bulutUuid alanı küçük harfli uuid', gKayitOnce && gKayitOnce.bulutUuid);
+  const damgaOnce15 = gKayitOnce && gKayitOnce.guncelleme;
+  const senkronKayitOnce15 = JSON.stringify((gAnlik.senkron || {}).kayit || {});
+  if (gKayitOnce) { gKayitOnce.bulutUuid = String(gKayitOnce.bulutUuid).toUpperCase(); }
+  g.ISG.depo.yukle(gAnlik);
+  const gVeri15 = g.ISG.depo.al();
+  const gKayit15 = (gVeri15.isyerleri || [])[0];
+  ok(!!gKayit15 && gKayit15.bulutUuid === ISYERI_UUID.toUpperCase() &&
+    gKayit15.guncelleme === damgaOnce15 &&
+    JSON.stringify((gVeri15.senkron || {}).kayit || {}) === senkronKayitOnce15,
+    'T15: depo.yukle yeni damga üretmedi (guncelleme + senkron.kayit aynen korundu)',
+    JSON.stringify({ bulutUuid: gKayit15 && gKayit15.bulutUuid, guncelleme: gKayit15 && gKayit15.guncelleme }));
+  const sonuc15 = await g.ISG.bulut.pilot.isyeriEsitle([
+    { id: ISYERI_UUID, osgb_id: OSGB_UUID, ad: 'Pilot İşyeri', tehlike_sinifi: 'tehlikeli', aktif: true }
+  ]);
+  ok(!!sonuc15 && sonuc15.eklenen === 0 && sonuc15.guncellenen === 0 && sonuc15.degisen === 0,
+    'T15: BÜYÜK harfli bulutUuid aynı yerel kayda eşlendi (kopya üretilmedi)', JSON.stringify(sonuc15));
+  const gListe15 = g.ISG.depo.al().isyerleri || [];
+  ok(gListe15.length === 1 && !!gKayit15 && gListe15[0].id === gKayit15.id &&
+    gListe15[0].bulutUuid === ISYERI_UUID.toUpperCase(),
+    'T15: eşitleme sonrası tek kayıt ve uuid büyük harf biçimiyle korundu',
+    JSON.stringify(gListe15.map((kayit) => kayit && kayit.id)));
+  ok(/var BULUT_UUID_DESENI =\s*\/\^\[0-9a-f\]\{8\}[^\n]*\/i;/.test(depoKaynak),
+    'T15: uuid biçim denetimi büyük/küçük harf duyarsız (i bayrağı)');
+
+  /* --- T16: pilot kullanıcı kurumId = osgb_id; OSGB Müdürü kapsamı korunur --- */
+  const gPilotKullanici = (g.ISG.depo.al().kullanicilar || []).filter((k) => k && k.pilot === true)[0];
+  ok(!!gPilotKullanici && gPilotKullanici.id === 'pilot-' + AUTH_UID &&
+    gPilotKullanici.pilotUserId === AUTH_UID && gPilotKullanici.kurumId === OSGB_UUID &&
+    gPilotKullanici.osgbId === OSGB_UUID && gPilotKullanici.rol === 'sistemYoneticisi' &&
+    (gPilotKullanici.sifre || '') === '' && Array.isArray(gPilotKullanici.isyerleri),
+    'T16: pilot girişinde yerel kullanıcı kaydı kurumId = osgb_id ile yazıldı (parola yok)',
+    JSON.stringify(gPilotKullanici));
+  g.ISG.depo.pilotKullaniciKaydet({
+    pilotUserId: 'mudur-1', eposta: 'mudur@test.local', adSoyad: 'Pilot Müdür',
+    rol: 'osgbMuduru', osgbId: OSGB_UUID
+  });
+  const mudurKayit = g.ISG.depo.kullaniciEpostaBul('mudur@test.local');
+  const mudurKapsam = g.ISG.yetki.kullaniciErisim(mudurKayit);
+  const gIsyeriId = (g.ISG.depo.al().isyerleri || [])[0].id;
+  ok(!!mudurKayit && mudurKayit.kurumId === OSGB_UUID &&
+    Array.isArray(mudurKapsam) && mudurKapsam.length === 1 && mudurKapsam[0] === gIsyeriId,
+    'T16: OSGB Müdürü eşitlenen işyerini görüyor (yerel kurumId bulut satırıyla ezilmedi)',
+    JSON.stringify(mudurKapsam));
+  const baskaKurumKapsam = g.ISG.yetki.kullaniciErisim(
+    Object.assign({}, mudurKayit, { kurumId: YENI_UUID }));
+  ok(Array.isArray(baskaKurumKapsam) && baskaKurumKapsam.length === 0,
+    'T16: başka kurumun müdürü aynı işyerini görmüyor (OSGB izolasyonu korunuyor)',
+    JSON.stringify(baskaKurumKapsam));
+  /* Yerel kurum kaydı VARSA (kurumlar listesinde tanımlı) bulut satırının
+     osgb_id'si yerel kurumId'yi EZMEZ; kapsam iki yönde de korunur. */
+  const gVeri16 = g.ISG.depo.al();
+  const gIsyeri16 = (gVeri16.isyerleri || [])[0];
+  if (gIsyeri16) { gIsyeri16.kurumId = OSGB_UUID; }
+  gVeri16.kurumlar = Array.isArray(gVeri16.kurumlar) ? gVeri16.kurumlar : [];
+  if (!gVeri16.kurumlar.some((kurum) => kurum && kurum.id === OSGB_UUID)) {
+    gVeri16.kurumlar.push({ id: OSGB_UUID, ad: 'Pilot OSGB' });
+  }
+  const sonuc16 = await g.ISG.bulut.pilot.isyeriEsitle([
+    { id: ISYERI_UUID, osgb_id: YENI_UUID, ad: 'Pilot İşyeri', tehlike_sinifi: 'tehlikeli', aktif: true }
+  ]);
+  const gIsyeri16b = (g.ISG.depo.al().isyerleri || [])[0];
+  ok(!!sonuc16 && !!gIsyeri16b && gIsyeri16b.kurumId === OSGB_UUID && sonuc16.guncellenen === 0 &&
+    g.ISG.yetki.kullaniciErisim(mudurKayit).length === 1 &&
+    g.ISG.yetki.kullaniciErisim(Object.assign({}, mudurKayit, { kurumId: YENI_UUID })).length === 0,
+    'T16: başka OSGB satırı tanımlı yerel kurumIdyi ezmedi (kapsam iki yönde de korunuyor)',
+    JSON.stringify({ kurumId: gIsyeri16b && gIsyeri16b.kurumId, sonuc: sonuc16 }));
+
+  /* --- T17: CSS dayanıklılığı (kart taşması ve baskıda bölünme) --- */
+  const cssKaynak = dosyaOku('assets/css/style.css');
+  const isyeriKartBlok = (cssKaynak.match(/\.isyeri-kart \{[^}]*\}/) || [''])[0];
+  ok(isyeriKartBlok.length > 0 && /min-width: 0/.test(isyeriKartBlok),
+    'T17: .isyeri-kart min-width: 0 taşıyor (uzun ad/kimlik ızgarayı taşırmıyor)', isyeriKartBlok);
+  ok(/\.kart, \.kpi, \.risk-kart, \.isyeri-kart \{[^}]*break-inside: avoid/.test(cssKaynak),
+    'T17: baskıda .isyeri-kart bölünmüyor (break-inside: avoid)');
+  const uyariSeritBlok = (cssKaynak.match(/\.uyari-serit \{[^}]*\}/) || [''])[0];
+  ok(uyariSeritBlok.length > 0 && /display: flex/.test(uyariSeritBlok) &&
+    cssKaynak.indexOf('.uyari-serit.uyari') >= 0,
+    'T17: pilot bilgi kutusunun sınıfları (.uyari-serit / .uyari) tanımlı', uyariSeritBlok);
+
+  /* --- T18: FAZ-3.8 — OSGB Müdürü kendi OSGB'sinde işyeri ekler/düzenler ---
+     Sunucu tarafı (04 RLS) osgbMuduru'yu `isg_isyeri` INSERT/UPDATE'te kapsar,
+     DELETE'te KAPSAMAZ; istemci aynı kuralı `isyeriYonetir` ile açar. Bütün
+     veriler sentetiktir; canlı ağa istek gitmez. */
+  const rls04 = dosyaOku('supabase/pilot/04_rls_politikalari.sql');
+  const osgbYonBlok18 = (rls04.match(/create or replace function public\.isg_osgb_yoneticisi[\s\S]*?\$\$;/) || [''])[0];
+  ok(osgbYonBlok18.indexOf("'osgbMuduru'") > 0 && /u\.osgb_id\s*=\s*p_osgb/.test(osgbYonBlok18),
+    'T18: isg_osgb_yoneticisi osgbMuduru’yu kendi OSGB’siyle sınırlı kapsar (K-4)');
+  const insertBlok18 = (rls04.match(/create policy isg_isyeri_insert[\s\S]*?;/) || [''])[0];
+  const updateBlok18 = (rls04.match(/create policy isg_isyeri_update[\s\S]*?;/) || [''])[0];
+  const deleteBlok18 = (rls04.match(/create policy isg_isyeri_delete[\s\S]*?;/) || [''])[0];
+  ok(/isg_osgb_yoneticisi\(auth\.uid\(\), osgb_id\)/.test(insertBlok18) &&
+    (updateBlok18.match(/isg_osgb_yoneticisi\(auth\.uid\(\), osgb_id\)/g) || []).length === 2,
+    'T18: isg_isyeri INSERT/UPDATE osgbMuduru’ya kendi OSGB’sinde açık');
+  ok(/isg_sistem_yoneticisi\(auth\.uid\(\)\)/.test(deleteBlok18) &&
+    deleteBlok18.indexOf('isg_osgb_yoneticisi') < 0 &&
+    deleteBlok18.indexOf('osgbMuduru') < 0,
+    'T18: isg_isyeri DELETE yalnız sistem yöneticisinde (osgbMuduru silemez)', deleteBlok18.trim());
+  const k03Blok18 = (rls04.match(/create or replace function public\.isg_k03_yasak[\s\S]*?\$\$;/) || [''])[0];
+  ok(k03Blok18.indexOf("'osgbMuduru'") > 0 && k03Blok18.indexOf("'sistemYoneticisi'") > 0,
+    'T18: K-03=A sunucu tarafında osgbMuduru’yu da kapsıyor (sağlık her eylemde kapalı)');
+
+  const m = await pilotGiris(pencereKur());
+  m.ISG.depo.pilotKullaniciKaydet({
+    pilotUserId: 'mudur-1', eposta: 'mudur@test.local', adSoyad: 'Pilot Müdür',
+    rol: 'osgbMuduru', osgbId: OSGB_UUID
+  });
+  m.ISG.yetki.oturumAc(m.ISG.depo.kullaniciEpostaBul('mudur@test.local'));
+  m.ISG.uygulama.girisSonrasi();
+  await bekle(160);
+  const menuIsyeri18 = m.doc.querySelector('.menu-oge[data-sayfa="isyerleri"]');
+  const menuEkip18 = m.doc.querySelector('.menu-oge[data-sayfa="ekip"]');
+  const menuSistem18 = m.doc.querySelector('.menu-oge[data-sayfa="sistem"]');
+  ok(!!menuIsyeri18 && menuIsyeri18.hidden === false &&
+    !!menuEkip18 && menuEkip18.hidden === true &&
+    !!menuSistem18 && menuSistem18.hidden === true,
+    'T18: OSGB Müdürünün menüsünde yalnız İşyerleri açık (ekip/sistem gizli)');
+
+  m.pencere.location.hash = '#isyerleri';
+  m.ISG.uygulama.ciz();
+  const mudurSayfa18 = String((m.doc.getElementById('gorunum') || {}).innerHTML || '');
+  ok(mudurSayfa18.indexOf('Erişim yok') < 0 &&
+    !!m.doc.querySelector('[data-islem="isyeri-yeni"]') &&
+    !!m.doc.querySelector('[data-islem="isyeri-duzenle"]') &&
+    !m.doc.querySelector('[data-islem="isyeri-sil"]') &&
+    !m.doc.querySelector('[data-islem="dosya-yeni"]') &&
+    !m.doc.querySelector('[data-islem="kurum-duzenle"]') &&
+    !m.doc.querySelector('[data-islem="kurum-sil"]'),
+    'T18: İşyerleri ekranı açılır; ekle/düzenle var, sil/dosya/kurum düğmeleri yok');
+
+  m.doc.querySelector('[data-islem="isyeri-yeni"]').click();
+  await bekle(140);
+  const mForm18 = m.doc.getElementById('isyeriForm');
+  const mKurum18 = mForm18.elements.kurumId;
+  ok(mKurum18.options.length === 1 && mKurum18.value === OSGB_UUID,
+    'T18: işyeri formu kurum alanı yalnız kendi OSGB’sine kilitli',
+    mKurum18.value + ' / seçenek=' + mKurum18.options.length);
+  mForm18.elements.ad.value = 'Mudur Isyeri 18';
+  mForm18.elements.tehlikeSinifi.value = 'az';
+  const mIsyeriOnce18 = uclari(m.gunluk, '/rest/v1/isg_isyeri').length;
+  mForm18.dispatchEvent(new m.pencere.Event('submit', { bubbles: true, cancelable: true }));
+  await bekle(300);
+  const yeni18 = (m.ISG.depo.al().isyerleri || []).filter((i) => i.ad === 'Mudur Isyeri 18')[0];
+  ok(!!yeni18 && yeni18.kurumId === OSGB_UUID,
+    'T18: OSGB Müdürü kendi kurumuna işyeri ekledi', yeni18 && yeni18.kurumId);
+  const post18 = uclari(m.gunluk, '/rest/v1/isg_isyeri').slice(mIsyeriOnce18)
+    .filter((k) => k.yontem === 'POST');
+  const postGovde18 = (Array.isArray(post18[0] && post18[0].govde) ? post18[0].govde[0] : null) || {};
+  ok(post18.length === 1 && postGovde18.osgb_id === OSGB_UUID && postGovde18.ad === 'Mudur Isyeri 18',
+    'T18: ekleme pilot isg_isyeri POST ile kendi osgb_id’siyle yazıldı', JSON.stringify(postGovde18));
+
+  /* Düzenleme aynı kayıt üzerinde çalışır (PATCH id=eq.<uuid>). */
+  m.doc.querySelector('[data-islem="isyeri-duzenle"][data-id="' + yeni18.id + '"]').click();
+  await bekle(140);
+  const mForm18b = m.doc.getElementById('isyeriForm');
+  mForm18b.elements.ad.value = 'Mudur Isyeri 18 Duzenlendi';
+  const mIsyeriOnce18b = uclari(m.gunluk, '/rest/v1/isg_isyeri').length;
+  mForm18b.dispatchEvent(new m.pencere.Event('submit', { bubbles: true, cancelable: true }));
+  await bekle(300);
+  const duzen18 = (m.ISG.depo.al().isyerleri || []).filter((i) => i.id === yeni18.id)[0];
+  const patch18 = uclari(m.gunluk, '/rest/v1/isg_isyeri').slice(mIsyeriOnce18b)
+    .filter((k) => k.yontem === 'PATCH');
+  ok(!!duzen18 && duzen18.ad === 'Mudur Isyeri 18 Duzenlendi' &&
+    duzen18.kurumId === OSGB_UUID && patch18.length === 1,
+    'T18: OSGB Müdürü kendi işyerini düzenledi (PATCH + kurum bağı korundu)',
+    patch18[0] && patch18[0].url);
+
+  /* Silme ve kapsam dışı yazma reddedilir (istemci kapısı). */
+  const silmeHatasi18 = await hataYakala(async () => m.ISG.depo.isyeriSil(yeni18.id));
+  ok(!!silmeHatasi18 && /yalnızca yöneticilere/.test(String(silmeHatasi18.message)),
+    'T18: OSGB Müdürü işyeri silemez', silmeHatasi18 && silmeHatasi18.message);
+  ok((m.ISG.depo.al().isyerleri || []).some((i) => i.id === yeni18.id),
+    'T18: reddedilen silme kaydı bozmadı');
+  m.ISG.depo.al().isyerleri.push({
+    id: 'iy-yabanci-18', ad: 'Baska OSGB Isyeri', kurumId: YENI_UUID, tehlikeSinifi: 'az'
+  });
+  m.ISG.depo.kaydet();
+  const yabanci18 = await hataYakala(async () => m.ISG.depo.isyeriKaydet({
+    id: 'iy-yabanci-18', ad: 'Ele Gecirildi', kurumId: YENI_UUID
+  }));
+  ok(!!yabanci18 && /yönetim kapsamınızda değil/.test(String(yabanci18.message)),
+    'T18: başka OSGB’nin işyeri düzenlenemez (K-4)', yabanci18 && yabanci18.message);
+  const yeniBaskaKurum18 = await hataYakala(async () => m.ISG.depo.isyeriKaydet({
+    ad: 'Baska Kurumda Yeni', kurumId: YENI_UUID
+  }));
+  ok(!!yeniBaskaKurum18 && /yönetim kapsamınızda değil/.test(String(yeniBaskaKurum18.message)),
+    'T18: başka kurumda işyeri açılamaz', yeniBaskaKurum18 && yeniBaskaKurum18.message);
+  ok(((m.ISG.depo.al().isyerleri || []).filter((i) => i.id === 'iy-yabanci-18')[0] || {}).ad ===
+    'Baska OSGB Isyeri',
+    'T18: reddedilen kapsam dışı yazma kaydı bozmadı');
+
+  /* Diğer yönetim yazmaları ve ekranlar kapalı kalır. */
+  const kurumHatasi18 = await hataYakala(async () => m.ISG.depo.kurumKaydet({ ad: 'Yetkisiz OSGB' }));
+  const kullaniciHatasi18 = await hataYakala(async () => m.ISG.depo.kullaniciKaydet({
+    id: '', adSoyad: 'Yetkisiz', eposta: 'yetkisiz@test.local', sifre: '1234',
+    rol: 'sistemYoneticisi', isyerleri: []
+  }));
+  ok(!!kurumHatasi18 && /yalnızca yöneticilere/.test(String(kurumHatasi18.message)) &&
+    !!kullaniciHatasi18,
+    'T18: kurum/kullanıcı yönetimi OSGB Müdürüne kapalı');
+  ok(m.ISG.yetki.saglikGoruntule() === false && m.ISG.yetki.saglikIzin('ekle') === false &&
+    m.ISG.yetki.saglikIzin('disaAktar') === false,
+    'T18: K-03=A korunuyor (sağlık okuma/yazma/dışa aktarma kapalı)');
+  m.pencere.location.hash = '#ekip';
+  m.ISG.uygulama.ciz();
+  const ekip18 = String((m.doc.getElementById('gorunum') || {}).innerHTML || '');
+  m.pencere.location.hash = '#sistem';
+  m.ISG.uygulama.ciz();
+  const sistem18 = String((m.doc.getElementById('gorunum') || {}).innerHTML || '');
+  ok(/Erişim yok/.test(ekip18) && /Erişim yok/.test(sistem18),
+    'T18: #ekip ve #sistem doğrudan adresle de açılmıyor');
+
+  /* --- B-4 (FAZ-3.5): pilot modda bulut ayar diyaloğu eski formu GİZLER --- */
+  m.doc.querySelector('[data-islem="bulut-ayar"]').click();
+  await bekle(140);
+  const bulutDiyalogB4 = m.doc.getElementById('bulutDiyalog');
+  const bulutFormB4 = m.doc.getElementById('bulutForm');
+  ok(bulutDiyalogB4.open === true, 'B-4 UI: bulut diyaloğu pilot modda açıldı');
+  ok(m.doc.getElementById('bulutPilotNotu').hidden === false,
+    'B-4 UI: pilot notu görünür (elle ayar girilmez bilgisi)');
+  ok(bulutDiyalogB4.getAttribute('aria-describedby') === 'bulutPilotNotu',
+    'B-4 UI: diyalog pilot notuna aria-describedby ile bağlı',
+    bulutDiyalogB4.getAttribute('aria-describedby'));
+  ok(bulutFormB4.querySelector('.form-izgara').hidden === true,
+    'B-4 UI: eski ayar ızgarası (adres/anahtar/oda/aralık) gizli');
+  ok(bulutFormB4.querySelector('button[type="submit"]').hidden === true,
+    'B-4 UI: "Bağlan" / "Ayarları kaydet" düğmesi gizli');
+  ok(m.doc.getElementById('bulutKimlikNotu').hidden === true &&
+    m.doc.getElementById('bulutAyarNotu').hidden === true &&
+    m.doc.getElementById('bulutKurulumNotu').hidden === true,
+    'B-4 UI: kimlik notu, tanıtım metni ve "Supabase tablosu" kurulum notu gizli');
+  ok(m.doc.getElementById('bulutKes').hidden === true &&
+    m.doc.getElementById('bulutSimdi').hidden === true,
+    'B-4 UI: kes/eşitle düğmeleri pilotta yok (eski eşitleme kapalı)');
+  ok(/Pilot bulut · oturum açık/.test(m.doc.getElementById('bulutDurumSatir').textContent),
+    'B-4 UI: durum satırı pilot oturumunu bildiriyor',
+    m.doc.getElementById('bulutDurumSatir').textContent);
+
+  /* Programla gönderim de reddedilir: ayar yazılmaz, ağ isteği doğmaz. */
+  m.doc.getElementById('bulutUrl').value = 'https://baska-proje.supabase.co';
+  m.doc.getElementById('bulutAnahtar').value = ANON_JWT;
+  m.doc.getElementById('bulutOda').value = 'elle-oda';
+  const ayarOnceB4 = m.pencere.localStorage.getItem('isgtakip.bulut');
+  const istekOnceB4 = m.gunluk.length;
+  bulutFormB4.dispatchEvent(new m.pencere.Event('submit', { bubbles: true, cancelable: true }));
+  await bekle(200);
+  ok(m.doc.getElementById('bulutUyari').hidden === false &&
+    /Pilot modda/.test(m.doc.getElementById('bulutUyari').textContent),
+    'B-4 UI: form gönderimi pilot uyarısıyla reddedildi',
+    m.doc.getElementById('bulutUyari').textContent);
+  ok(m.pencere.localStorage.getItem('isgtakip.bulut') === ayarOnceB4 &&
+    m.ISG.bulut.ayar() === null,
+    'B-4 UI: reddedilen gönderim ayar kaydı oluşturmadı');
+  ok(m.gunluk.length === istekOnceB4,
+    'B-4 UI: reddedilen gönderimde ağ isteği atılmadı',
+    String(m.gunluk.length - istekOnceB4));
 
   console.log(process.exitCode ? 'SONUC: FAIL' : 'SONUC: PASS');
   hepsiniKapat();

@@ -12,7 +12,7 @@
   var SABLONLAR = [
   {
     kod: "ASKI-1", ad: "ASKİ-1 — Dosya Kontrol Listesi", kaynak: "Doküman Kodu: ABB-OSGB-KL-001 • Revizyon: 00 • Yürürlük: 01.04.2026",
-    duzenleyen: "KONTROLÜ YAPAN / A Sınıfı İş Güvenliği Uzmanı — Oğuzhan ÖNAY / Ad Soyad / İmza / Tarih", sicilNo: "1 3700 01 01 1178351 009 18 97-000",
+    duzenleyen: "KONTROLÜ YAPAN / A Sınıfı İş Güvenliği Uzmanı — Örnek Uzman A / Ad Soyad / İmza / Tarih", sicilNo: "1 3700 01 01 1178351 009 18 97-000",
     isyeriAdi: "ASKİ-1", asilIsveren: "AYDIN SU VE KANALİZASYON İDARESİ GENEL MÜDÜRLÜĞÜ",
     kontrolTarihi: "2026-08-24", sonrakiKontrol: "2026-09-24",
     eslesme: ["ASKİ-1", "ASKİ 1"],
@@ -190,7 +190,7 @@
   },
   {
     kod: "ASKI-2", ad: "ASKİ-2 — Dosya Kontrol Listesi", kaynak: "İSG Dosya Kontrol Checklisti (Excel: aski-2.xlsx) · Sayfadaki birim: ASKİ-2",
-    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Oğuzhan ÖNAY · İSG uzmanı: A sınıfı İş Güvenliği Uzmanı Barış TAŞDEMİR", sicilNo: "",
+    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Örnek Uzman A · İSG uzmanı: A sınıfı İş Güvenliği Uzmanı Örnek Uzman B", sicilNo: "",
     isyeriAdi: "ASKİ-2", asilIsveren: "",
     kontrolTarihi: "2026-09-23", sonrakiKontrol: "",
     eslesme: ["ASKİ-2", "ASKİ 2"],
@@ -339,7 +339,7 @@
   },
   {
     kod: "AYBEL", ad: "Aybel — Dosya Kontrol Listesi", kaynak: "İSG Dosya Kontrol Checklisti (Excel: Aybel.xlsx) · Sayfadaki birim: AYBEL",
-    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Oğuzhan ÖNAY · İSG uzmanı: A sınıfı İş Güvenliği Uzmanı Volkan DENİZ", sicilNo: "",
+    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Örnek Uzman A · İSG uzmanı: A sınıfı İş Güvenliği Uzmanı Örnek Uzman I", sicilNo: "",
     isyeriAdi: "Aybel", asilIsveren: "",
     kontrolTarihi: "2026-09-18", sonrakiKontrol: "",
     eslesme: ["Aybel"],
@@ -488,7 +488,7 @@
   },
   {
     kod: "AYULAS", ad: "Ayulaş — Dosya Kontrol Listesi", kaynak: "İSG Dosya Kontrol Checklisti (Excel: ayulaş.xlsx) · Sayfadaki birim: AYULAŞ",
-    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Oğuzhan ÖNAY · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Mustafa ADIGÜZEL", sicilNo: "",
+    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Örnek Uzman A · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Örnek Uzman E", sicilNo: "",
     isyeriAdi: "Ayulaş", asilIsveren: "",
     kontrolTarihi: "2026-09-17", sonrakiKontrol: "",
     eslesme: ["Ayulaş"],
@@ -637,7 +637,7 @@
   },
   {
     kod: "CEVRE-KORUMA-KADROLU", ad: "Çevre Koruma ve Kontrol Dairesi Kadrolu — Dosya Kontrol Listesi", kaynak: "İSG Dosya Kontrol Checklisti (Excel: çevre koruma ve kontrol dairesi kadrolu.xlsx) · Sayfadaki birim: ÇEVRE KORUMA VE KONTROL DAİRESİ BŞK. KADROLU",
-    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Oğuzhan ÖNAY · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Mustafa ADIGÜZEL", sicilNo: "",
+    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Örnek Uzman A · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Örnek Uzman E", sicilNo: "",
     isyeriAdi: "Çevre Koruma ve Kontrol Dairesi Kadrolu", asilIsveren: "",
     kontrolTarihi: "2026-09-17", sonrakiKontrol: "",
     eslesme: ["Çevre Koruma ve Kontrol Dairesi Kadrolu", "Çevre Koruma Kadrolu"],
@@ -786,7 +786,7 @@
   },
   {
     kod: "CEVRE-KORUMA", ad: "Çevre Koruma ve Kontrol Dairesi — Dosya Kontrol Listesi", kaynak: "İSG Dosya Kontrol Checklisti (Excel: çevre koruma ve kontrol dairesi.xlsx) · Sayfadaki birim: ÇEVRE KORUMA VE KONTROL DAİRESİ BŞK.",
-    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Oğuzhan ÖNAY · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Mustafa ADIGÜZEL", sicilNo: "",
+    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Örnek Uzman A · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Örnek Uzman E", sicilNo: "",
     isyeriAdi: "Çevre Koruma ve Kontrol Dairesi", asilIsveren: "",
     kontrolTarihi: "2026-09-15", sonrakiKontrol: "",
     eslesme: ["Çevre Koruma ve Kontrol Dairesi"],
@@ -935,7 +935,7 @@
   },
   {
     kod: "DESTEK-HIZMETLERI", ad: "Destek Hizmetleri — Dosya Kontrol Listesi", kaynak: "İSG Dosya Kontrol Checklisti (Excel: destek hizmetleri sicil.xlsx) · Sayfadaki birim: DESTEK HİZMETLERİ ADLI SİCİL",
-    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Oğuzhan ÖNAY · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Neslihan GİLİK", sicilNo: "",
+    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Örnek Uzman A · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Örnek Uzman F", sicilNo: "",
     isyeriAdi: "Destek Hizmetleri", asilIsveren: "",
     kontrolTarihi: "2026-09-18", sonrakiKontrol: "",
     eslesme: ["Destek Hizmetleri"],
@@ -1084,7 +1084,7 @@
   },
   {
     kod: "DIGER-DAIRE-BASKANLIGI", ad: "Diğer Daire Başkanlıkları — Dosya Kontrol Listesi", kaynak: "İSG Dosya Kontrol Checklisti (Excel: DİĞER DAİRE BŞK..xlsx) · Sayfadaki birim: DİĞER DAİRE BŞK. ADLI SİCİL",
-    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Oğuzhan ÖNAY · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Neslihan GİLİK", sicilNo: "",
+    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Örnek Uzman A · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Örnek Uzman F", sicilNo: "",
     isyeriAdi: "Diğer Daire Başkanlıkları", asilIsveren: "",
     kontrolTarihi: "2026-09-18", sonrakiKontrol: "",
     eslesme: ["Diğer Daire Başkanlıkları", "Diğer Daire Bşk."],
@@ -1100,7 +1100,7 @@
         { no: 7, madde: "İSG-KATİP sözleşmeleri / görevlendirmeleri", isaret: "VAR" }
       ]},
       { ad: "Çalışan temsilcisi", maddeler: [
-        { no: 8, madde: "Çalışan Temsilcisi Atama yazısı", isaret: "YOK", not: "Vicdan Çetav imza eksik" },
+        { no: 8, madde: "Çalışan Temsilcisi Atama yazısı", isaret: "YOK", not: "Atama yazısı imza eksik" },
         { no: 9, madde: "Çalışan temsilcisi Eğitim yazısı", isaret: "VAR" },
         { no: 10, madde: "Çalışan temsilcisi talimatları", isaret: "VAR" },
         { no: 11, madde: "Çalışan temsilcisi test", isaret: "VAR" },
@@ -1233,7 +1233,7 @@
   },
   {
     kod: "GUVENLIK", ad: "Güvenlik — Dosya Kontrol Listesi", kaynak: "İSG Dosya Kontrol Checklisti (Excel: güvenlik.xlsx) · Sayfadaki birim: VETERİNERLİK DAİRESİ BŞK. ADLI SİCİL",
-    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Oğuzhan ÖNAY · İSG uzmanı: A sınıfı İş Güvenliği Uzmanı Rabia Gamze GİRGİN", sicilNo: "",
+    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Örnek Uzman A · İSG uzmanı: A sınıfı İş Güvenliği Uzmanı Örnek Uzman G", sicilNo: "",
     isyeriAdi: "Güvenlik", asilIsveren: "",
     kontrolTarihi: "2026-09-16", sonrakiKontrol: "",
     eslesme: ["Güvenlik", "Özel Güvenlik"],
@@ -1251,7 +1251,7 @@
       ]},
       { ad: "Çalışan temsilcisi", maddeler: [
         { no: 9, madde: "Çalışan Temsilcisi Atama yazısı", isaret: "VAR" },
-        { no: 10, madde: "Çalışan temsilcisi Eğitim yazısı", isaret: "YOK", not: "Ali Arıcı yedek çalışan temsilcisi eğitimi" },
+        { no: 10, madde: "Çalışan temsilcisi Eğitim yazısı", isaret: "YOK", not: "Yedek çalışan temsilcisi eğitimi" },
         { no: 11, madde: "Çalışan temsilcisi talimatları", isaret: "VAR" },
         { no: 12, madde: "Çalışan temsilcisi test", isaret: "VAR" },
         { no: 13, madde: "Baş Çalışan Temsilcisi yazısı", isaret: "VAR" }
@@ -1383,7 +1383,7 @@
   },
   {
     kod: "HALK-EKMEK", ad: "Halk Ekmek — Dosya Kontrol Listesi", kaynak: "İSG Dosya Kontrol Checklisti (Excel: halk ekmek.xlsx) · Sayfadaki birim: HALK EKMEK",
-    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Oğuzhan ÖNAY · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Dilek YILMAZ", sicilNo: "",
+    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Örnek Uzman A · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Örnek Uzman D", sicilNo: "",
     isyeriAdi: "Halk Ekmek", asilIsveren: "",
     kontrolTarihi: "2026-09-18", sonrakiKontrol: "",
     eslesme: ["Halk Ekmek"],
@@ -1532,7 +1532,7 @@
   },
   {
     kod: "ITFAIYE", ad: "İtfaiye Dairesi Başkanlığı — Dosya Kontrol Listesi", kaynak: "İSG Dosya Kontrol Checklisti (Excel: itfaiye dairesi bşk..xlsx) · Sayfadaki birim: İTFAİYE DAİRESİ BŞK. ADLI SİCİL",
-    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Oğuzhan ÖNAY · İSG uzmanı: A sınıfı İş Güvenliği Uzmanı Tülay ACAR", sicilNo: "",
+    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Örnek Uzman A · İSG uzmanı: A sınıfı İş Güvenliği Uzmanı Örnek Uzman H", sicilNo: "",
     isyeriAdi: "İtfaiye Dairesi Başkanlığı", asilIsveren: "",
     kontrolTarihi: "2026-09-16", sonrakiKontrol: "",
     eslesme: ["İtfaiye Dairesi Başkanlığı", "İtfaiye"],
@@ -1545,8 +1545,8 @@
         { no: 4, madde: "Tehlike sınıfı", isaret: "KD", not: "ilk 5 madde hakkında dosyanın ilk başına ilgili sicilde hangi daire bşk.larının olduğu hangi iş kollarında çalışmaların olduğu gibi bir yazı eklenmesi önerilir." },
         { no: 5, madde: "Çalışan sayısı", isaret: "KD", not: "ilk 5 madde hakkında dosyanın ilk başına ilgili sicilde hangi daire bşk.larının olduğu hangi iş kollarında çalışmaların olduğu gibi bir yazı eklenmesi önerilir." },
         { no: 6, madde: "İSG profesyonellerinin görevlendirme kayıtları", isaret: "KD", not: "ilk 5 madde hakkında dosyanın ilk başına ilgili sicilde hangi daire bşk.larının olduğu hangi iş kollarında çalışmaların olduğu gibi bir yazı eklenmesi önerilir." },
-        { no: 7, madde: "İSG-KATİP sözleşmeleri / görevlendirmeleri", isaret: "GUNCELLENECEK", not: "Tülay ACAR sözleşme eski güncellenmesi gerekiyor" },
-        { no: 8, madde: "İSG Kurulu belgeleri (kurul yükümlülüğü varsa)", isaret: "YOK", not: "Kurul atama formu Abdullah ÇAĞLAR imza eksik" }
+        { no: 7, madde: "İSG-KATİP sözleşmeleri / görevlendirmeleri", isaret: "GUNCELLENECEK", not: "İSG uzmanı sözleşmesi eski, güncellenmesi gerekiyor" },
+        { no: 8, madde: "İSG Kurulu belgeleri (kurul yükümlülüğü varsa)", isaret: "YOK", not: "Kurul atama formu imza eksik" }
       ]},
       { ad: "Çalışan temsilcisi", maddeler: [
         { no: 9, madde: "Çalışan Temsilcisi Atama yazısı", isaret: "VAR" },
@@ -1562,15 +1562,15 @@
       ]},
       { ad: "Risk Değerlendirmesi", maddeler: [
         { no: 17, madde: "Risk değerlendirmesi", isaret: "VAR" },
-        { no: 18, madde: "Ekip görevlendirmeleri", isaret: "YOK", not: "Tayfun KÜÇÜKÇAL Destek elemanı şefi imza eksik bilgi sahibi çalışan eğitim eksik" },
-        { no: 19, madde: "Risk değerlendirmesi yenileme kayıtları", isaret: "YOK", not: "Tayfun KÜÇÜKÇAL Destek elemanı şefi imza eksik bilgi sahibi çalışan eğitim eksik" },
+        { no: 18, madde: "Ekip görevlendirmeleri", isaret: "YOK", not: "Destek elemanı şefi imza eksik, bilgi sahibi çalışan eğitimi eksik" },
+        { no: 19, madde: "Risk değerlendirmesi yenileme kayıtları", isaret: "YOK", not: "Destek elemanı şefi imza eksik, bilgi sahibi çalışan eğitimi eksik" },
         { no: 20, madde: "Tespit edilen riskler", isaret: "VAR" },
         { no: 21, madde: "Alınacak önlemler", isaret: "VAR" },
         { no: 22, madde: "Düzeltici / önleyici faaliyetler", isaret: "VAR" },
         { no: 23, madde: "Revizyon kayıtları", isaret: "VAR" }
       ]},
       { ad: "Acil Durum", maddeler: [
-        { no: 24, madde: "Acil durum planı", isaret: "YOK", not: "Destek elemanı şefi Tayfun KÜÇÜKÇAL" },
+        { no: 24, madde: "Acil durum planı", isaret: "YOK", not: "Destek elemanı şefi görevlendirmesi teyit edilmeli" },
         { no: 25, madde: "Acil durum ekipleri", isaret: "VAR" },
         { no: 26, madde: "Görevlendirme listeleri", isaret: "VAR" },
         { no: 27, madde: "Acil durum krokileri", isaret: "YOK", not: "Kısmen birimlerin var çoğunluk olarak yok" },
@@ -1682,7 +1682,7 @@
   },
   {
     kod: "MAKINE-IKMAL", ad: "Makine İkmal ve Fen İşleri — Dosya Kontrol Listesi", kaynak: "İSG Dosya Kontrol Checklisti (Excel: makine ikmal ve fen işleri.xlsx) · Sayfadaki birim: MAKİNE İKMAL VE FEN İŞLERİ SİCİLİ",
-    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Oğuzhan ÖNAY · İSG uzmanı: A sınıfı İş Güvenliği Uzmanı Volkan DENİZ", sicilNo: "",
+    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Örnek Uzman A · İSG uzmanı: A sınıfı İş Güvenliği Uzmanı Örnek Uzman I", sicilNo: "",
     isyeriAdi: "Makine İkmal ve Fen İşleri", asilIsveren: "",
     kontrolTarihi: "2026-09-18", sonrakiKontrol: "",
     eslesme: ["Makine İkmal ve Fen İşleri", "Makine İkmal"],
@@ -1831,7 +1831,7 @@
   },
   {
     kod: "PARK-BAHCELER-KADROLU", ad: "Park ve Bahçeler Kadrolusu — Dosya Kontrol Listesi", kaynak: "İSG Dosya Kontrol Checklisti (Excel: park ve bahçeler kadrolular.xlsx) · Sayfadaki birim: PARK VE BAHÇELER KADROLU",
-    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Oğuzhan ÖNAY · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Buse ŞENOL", sicilNo: "",
+    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Örnek Uzman A · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Örnek Uzman C", sicilNo: "",
     isyeriAdi: "Park ve Bahçeler Kadrolusu", asilIsveren: "",
     kontrolTarihi: "2026-09-18", sonrakiKontrol: "",
     eslesme: ["Park ve Bahçeler Kadrolusu", "Park Bahçeler Kadrolular"],
@@ -1980,7 +1980,7 @@
   },
   {
     kod: "PARK-BAHCELER", ad: "Park ve Bahçeler Dairesi — Dosya Kontrol Listesi", kaynak: "İSG Dosya Kontrol Checklisti (Excel: park ve bahçeler dairesi.xlsx) · Sayfadaki birim: PARK VE BAHÇELER ADLI SİCİL",
-    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Oğuzhan ÖNAY · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Buse ŞENOL", sicilNo: "",
+    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Örnek Uzman A · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Örnek Uzman C", sicilNo: "",
     isyeriAdi: "Park ve Bahçeler Dairesi", asilIsveren: "",
     kontrolTarihi: "2026-09-18", sonrakiKontrol: "",
     eslesme: ["Park ve Bahçeler Dairesi", "Park ve Bahçeler"],
@@ -2129,7 +2129,7 @@
   },
   {
     kod: "SOSAL-HIZMETLER", ad: "Sosyal Hizmetler — Dosya Kontrol Listesi", kaynak: "İSG Dosya Kontrol Checklisti (Excel: sosyal hizmetler.xlsx) · Sayfadaki birim: SOSYAL HİZMETLER DAİRESİ BŞK. ADLI SİCİL",
-    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Oğuzhan ÖNAY · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Yağmur DUMANCI", sicilNo: "",
+    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Örnek Uzman A · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Örnek Uzman J", sicilNo: "",
     isyeriAdi: "Sosyal Hizmetler", asilIsveren: "",
     kontrolTarihi: "2026-09-14", sonrakiKontrol: "",
     eslesme: ["Sosyal Hizmetler"],
@@ -2142,8 +2142,8 @@
         { no: 4, madde: "Tehlike sınıfı", isaret: "KD", not: "ilk 5 madde hakkında dosyanın ilk başına ilgili sicilde hangi daire bşk.larının olduğu hangi iş kollarında çalışmaların olduğu gibi bir yazı eklenmesi önerilir." },
         { no: 5, madde: "Çalışan sayısı", isaret: "KD", not: "ilk 5 madde hakkında dosyanın ilk başına ilgili sicilde hangi daire bşk.larının olduğu hangi iş kollarında çalışmaların olduğu gibi bir yazı eklenmesi önerilir." },
         { no: 6, madde: "İSG profesyonellerinin görevlendirme kayıtları", isaret: "KD", not: "ilk 5 madde hakkında dosyanın ilk başına ilgili sicilde hangi daire bşk.larının olduğu hangi iş kollarında çalışmaların olduğu gibi bir yazı eklenmesi önerilir." },
-        { no: 7, madde: "İSG-KATİP sözleşmeleri / görevlendirmeleri", isaret: "GUNCELLENECEK", not: "Yağmur dumancı sözleşme eski güncellenmesi gerekiyor" },
-        { no: 8, madde: "İSG Kurulu belgeleri (kurul yükümlülüğü varsa)", isaret: "YOK", not: "Kurul atama formu Abdullah ÇAĞLAR imza eksik" }
+        { no: 7, madde: "İSG-KATİP sözleşmeleri / görevlendirmeleri", isaret: "GUNCELLENECEK", not: "İSG uzmanı sözleşmesi eski, güncellenmesi gerekiyor" },
+        { no: 8, madde: "İSG Kurulu belgeleri (kurul yükümlülüğü varsa)", isaret: "YOK", not: "Kurul atama formu imza eksik" }
       ]},
       { ad: "Çalışan temsilcisi", maddeler: [
         { no: 9, madde: "Çalışan Temsilcisi Atama yazısı", isaret: "VAR" },
@@ -2167,7 +2167,7 @@
         { no: 23, madde: "Revizyon kayıtları", isaret: "VAR" }
       ]},
       { ad: "Acil Durum", maddeler: [
-        { no: 24, madde: "Acil durum planı", isaret: "YOK", not: "Destek elemanı şefi Ahmet ÇAKALCI imza eksik" },
+        { no: 24, madde: "Acil durum planı", isaret: "YOK", not: "Destek elemanı şefi imza eksik" },
         { no: 25, madde: "Acil durum ekipleri", isaret: "VAR" },
         { no: 26, madde: "Görevlendirme listeleri", isaret: "YOK", not: "Koruma, Kurtarma ve Söndürme ekipleri listesinde sorumluluk alanları boş" },
         { no: 27, madde: "Acil durum krokileri", isaret: "YOK", not: "Kısmen birimlerin var çoğunluk olarak yok" },
@@ -2250,7 +2250,7 @@
       ]},
       { ad: "İSG Kurulu ve Toplantılar", maddeler: [
         { no: 88, madde: "Kurul oluşturma belgeleri", isaret: "VAR" },
-        { no: 89, madde: "Kurul üyeleri ve görevlendirmeler", isaret: "YOK", not: "Kurul atama formu Abdullah ÇAĞLAR imza eksik" },
+        { no: 89, madde: "Kurul üyeleri ve görevlendirmeler", isaret: "YOK", not: "Kurul atama formu imza eksik" },
         { no: 90, madde: "Kurul toplantı tutanakları", isaret: "VAR" },
         { no: 91, madde: "Alınan kararlar", isaret: "VAR" },
         { no: 92, madde: "Kararların takip kayıtları", isaret: "VAR" },
@@ -2279,7 +2279,7 @@
   },
   {
     kod: "ULASIM", ad: "Ulaşım Dairesi Başkanlığı — Dosya Kontrol Listesi", kaynak: "İSG Dosya Kontrol Checklisti (Excel: ulaşım dairesi bşk..xlsx) · Sayfadaki birim: ULAŞIM DAİRESİ ADLI SİCİL",
-    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Oğuzhan ÖNAY · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Buse ŞENOL", sicilNo: "",
+    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Örnek Uzman A · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Örnek Uzman C", sicilNo: "",
     isyeriAdi: "Ulaşım Dairesi Başkanlığı", asilIsveren: "",
     kontrolTarihi: "2026-09-18", sonrakiKontrol: "",
     eslesme: ["Ulaşım Dairesi Başkanlığı", "Ulaşım"],
@@ -2295,10 +2295,10 @@
         { no: 7, madde: "İSG-KATİP sözleşmeleri / görevlendirmeleri", isaret: "VAR" }
       ]},
       { ad: "Çalışan temsilcisi", maddeler: [
-        { no: 8, madde: "Çalışan Temsilcisi Atama yazısı", isaret: "YOK", not: "Gökhan Sezer imzası eksik" },
-        { no: 9, madde: "Çalışan temsilcisi Eğitim yazısı", isaret: "YOK", not: "Gökhan Sezer imzası eksik" },
-        { no: 10, madde: "Çalışan temsilcisi talimatları", isaret: "YOK", not: "Gökhan Sezer imzası eksik" },
-        { no: 11, madde: "Çalışan temsilcisi test", isaret: "YOK", not: "Gökhan Sezer imzası eksik" },
+        { no: 8, madde: "Çalışan Temsilcisi Atama yazısı", isaret: "YOK", not: "Çalışan temsilcisi imzası eksik" },
+        { no: 9, madde: "Çalışan temsilcisi Eğitim yazısı", isaret: "YOK", not: "Çalışan temsilcisi imzası eksik" },
+        { no: 10, madde: "Çalışan temsilcisi talimatları", isaret: "YOK", not: "Çalışan temsilcisi imzası eksik" },
+        { no: 11, madde: "Çalışan temsilcisi test", isaret: "YOK", not: "Çalışan temsilcisi imzası eksik" },
         { no: 12, madde: "Baş Çalışan Temsilcisi yazısı", isaret: "VAR" }
       ]},
       { ad: "Yıllık planlar", maddeler: [
@@ -2428,7 +2428,7 @@
   },
   {
     kod: "VETERINERLIK-AYPAS", ad: "Veterinerlik İşleri (Aypaş) — Dosya Kontrol Listesi", kaynak: "İSG Dosya Kontrol Checklisti (Excel: veterinerlik aypaş.xlsx) · Sayfadaki birim: VETERİNERLİK DAİRESİ BŞK. ADLI SİCİL",
-    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Oğuzhan ÖNAY · İSG uzmanı: A sınıfı İş Güvenliği Uzmanı Rabia Gamze GİRGİN", sicilNo: "",
+    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Örnek Uzman A · İSG uzmanı: A sınıfı İş Güvenliği Uzmanı Örnek Uzman G", sicilNo: "",
     isyeriAdi: "Veterinerlik İşleri (Aypaş)", asilIsveren: "",
     kontrolTarihi: "2026-09-16", sonrakiKontrol: "",
     eslesme: ["Veterinerlik Aypaş", "Veterinerlik İşleri", "Veterinerlik"],
@@ -2441,7 +2441,7 @@
         { no: 4, madde: "Tehlike sınıfı", isaret: "KD", not: "ilk 5 madde hakkında dosyanın ilk başına ilgili sicilde hangi daire bşk.larının olduğu hangi iş kollarında çalışmaların olduğu gibi bir yazı eklenmesi önerilir." },
         { no: 5, madde: "Çalışan sayısı", isaret: "KD", not: "ilk 5 madde hakkında dosyanın ilk başına ilgili sicilde hangi daire bşk.larının olduğu hangi iş kollarında çalışmaların olduğu gibi bir yazı eklenmesi önerilir." },
         { no: 6, madde: "İSG profesyonellerinin görevlendirme kayıtları", isaret: "KD", not: "ilk 5 madde hakkında dosyanın ilk başına ilgili sicilde hangi daire bşk.larının olduğu hangi iş kollarında çalışmaların olduğu gibi bir yazı eklenmesi önerilir." },
-        { no: 7, madde: "İSG-KATİP sözleşmeleri / görevlendirmeleri", isaret: "YOK", not: "Hüseyin BABACAN sözleşme eksik" },
+        { no: 7, madde: "İSG-KATİP sözleşmeleri / görevlendirmeleri", isaret: "YOK", not: "İSG-KATİP sözleşmesi eksik" },
         { no: 8, madde: "İSG Kurulu belgeleri (kurul yükümlülüğü varsa)", isaret: "VAR" }
       ]},
       { ad: "Çalışan temsilcisi", maddeler: [
@@ -2578,7 +2578,7 @@
   },
   {
     kod: "VETERINERLIK-KADROLU", ad: "Veterinerlik Kadrolu — Dosya Kontrol Listesi", kaynak: "İSG Dosya Kontrol Checklisti (Excel: veterinerlik kadrolu.xlsx) · Sayfadaki birim: VETERİNERLİK HİZMETLERİ KADROLU",
-    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Oğuzhan ÖNAY · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Rabia Gamze GİRGİN", sicilNo: "",
+    duzenleyen: "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Örnek Uzman A · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Örnek Uzman G", sicilNo: "",
     isyeriAdi: "Veterinerlik Kadrolu", asilIsveren: "",
     kontrolTarihi: "2026-09-17", sonrakiKontrol: "",
     eslesme: ["Veterinerlik Kadrolu"],

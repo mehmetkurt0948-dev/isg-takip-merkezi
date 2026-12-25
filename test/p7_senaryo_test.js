@@ -109,7 +109,7 @@ function bolumA() {
 
   /* A3 — yerel (bulutsuz) kurulum: u1 parola ile oturum açamaz. */
   let hata3 = null;
-  try { e.ISG.giris.kullaniciDogrula('mehmetkurt0948@gmail.com', '1234'); } catch (hata) { hata3 = hata; }
+  try { e.ISG.giris.kullaniciDogrula('yonetici@ornek.invalid', '1234'); } catch (hata) { hata3 = hata; }
   ok(!!hata3 && hata3.kod === 'ilkKurulum',
     'A3: u1 doğrudan giriş REDDEDİLDİ (ilk kurulum yolu)', hata3 && hata3.message);
   ok(e.ISG.yetki.oturum() === null, 'A3: reddedilen deneme OTURUM AÇMADI');
@@ -120,7 +120,7 @@ function bolumA() {
   ok(bulutlu.ISG.bulutYapilandirilmis() === true,
     'A4: ortak kayıt yapılandırılmış kurulum algılandı');
   let hata4 = null;
-  try { bulutlu.ISG.giris.kullaniciDogrula('mehmetkurt0948@gmail.com', '1234'); } catch (hata) { hata4 = hata; }
+  try { bulutlu.ISG.giris.kullaniciDogrula('yonetici@ornek.invalid', '1234'); } catch (hata) { hata4 = hata; }
   ok(!!hata4 && hata4.kod === undefined && /E-posta veya şifre hatalı/.test(String(hata4.message)),
     'A4: bulutlu kurulumda GENEL hata (hesabın durumu ifşa edilmiyor — devralma yolu kapalı)',
     hata4 && hata4.message);
@@ -263,7 +263,7 @@ let bulutluPencere = null;
 function bulutluYardim() {
   bulutluPencere = pencereKur({});
   bulutluPencere.ISG.bulut.ayarYaz(AYAR);
-  const sonuc = bulutluPencere.ISG.depo.ilkSifreBelirle('mehmetkurt0948@gmail.com', 'devralindi-123');
+  const sonuc = bulutluPencere.ISG.depo.ilkSifreBelirle('yonetici@ornek.invalid', 'devralindi-123');
   if (String(bulutluPencere.ISG.depo.kullaniciBul('u1').sifre || '') !== '') {
     throw new Error('HATA: parola yazıldı (' + sonuc + ')');
   }

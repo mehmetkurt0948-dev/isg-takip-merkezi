@@ -606,6 +606,7 @@ button.kpi:focus-visible { outline: 2px solid rgba(20, 121, 108, .5); outline-of
 .isyeri-kart {
   display: grid;
   gap: 12px;
+  min-width: 0;
   padding: 18px;
   border: 1px solid var(--line);
   border-radius: 14px;
@@ -641,7 +642,11 @@ button.kpi:focus-visible { outline: 2px solid rgba(20, 121, 108, .5); outline-of
 .isyeri-etiket { color: var(--ink-mute); font-size: 10.5px; letter-spacing: .06em; font-weight: 700; text-transform: uppercase; }
 .isyeri-satir { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 12.5px; color: var(--ink-soft); padding-top: 10px; border-top: 1px solid var(--line); }
 .isyeri-satir b { color: var(--ink); font-size: 13px; }
-.isyeri-eylem { display: flex; flex-wrap: wrap; gap: 7px; padding-top: 4px; }
+/* Rozet tek satıra zorlanırsa ("Sınıf uygun değil" gibi uzun etiketler) kart
+   sütunundan taşıyordu: satır içi rozet kırılabilir, sağa yaslı ve kart
+   genişliğiyle sınırlı. `text-align: right` çok satırlı rozeti hizalar. */
+.isyeri-satir .rozet { white-space: normal; text-align: right; max-width: 100%; }
+.isyeri-eylem { display: flex; flex-direction: column; gap: 7px; padding-top: 4px; margin-top: auto; }
 .isyeri-eylem .dugme { flex: 1 1 auto; }
 
 .kurum-serit {
@@ -916,6 +921,9 @@ button.kpi:focus-visible { outline: 2px solid rgba(20, 121, 108, .5); outline-of
 .alan textarea { resize: vertical; min-height: 62px; }
 .alan .alan-ipucu { color: var(--ink-mute); font-size: 11px; }
 .form-izgara { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+/* `display: grid` kuralı tarayıcının `[hidden] { display: none }` varsayılanını
+   ezdiği için pilot modda gizlenen ızgara (FAZ-3.5 / B-4) açık kural ister. */
+.form-izgara[hidden] { display: none; }
 .form-izgara .genis { grid-column: 1 / -1; }
 /* Kullanıcı yetkileri (işyeri onay kutuları): `.alan input` kuralı tüm alanları
    %100 genişlettiği için onay kutuları satırı kaplıyor ve işaretler kayıyordu.

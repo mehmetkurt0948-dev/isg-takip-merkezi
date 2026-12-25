@@ -1,6 +1,6 @@
 -- TASLAK: UYGULANMADI. Yalnızca yeni boş pilot Supabase projesi içindir. Gerçek veritabanında çalıştırmadan önce bağımsız inceleme ve kullanıcı onayı gerekir.
 --
--- DİKKAT: 07'den önce çalıştırılırsa 07 tekrar uygulanmalıdır. Bu dosya (§1.14)
+-- FAZ-3.5 / B-1 — DİKKAT: 07'den önce çalıştırılırsa 07 tekrar uygulanmalıdır. Bu dosya (§1.14)
 -- `public.isg_denetim_yazabilir(p_user, p_isyeri)` fonksiyonunu eski (gevşek)
 -- gövdesiyle yeniden tanımlar; yazma kapsamını sıkılaştıran gövde yalnız
 -- `07_denetim_iz_yazma_kapsami.sql` dosyasındadır. `01`–`07` sırası korunur:

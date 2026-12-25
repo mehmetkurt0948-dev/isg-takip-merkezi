@@ -66,14 +66,14 @@ function sunucuBaslat() {
      şifre belirleme KAPALIDIR (adresi bilen kişi yönetici şifresini belirleyemez).
      Test, giriş yapabilmek için yönetici şifresini fixture olarak yazar. */
   kontrol('B3: ortak kayıtlı kurulumda ilk şifre yolu kapalı', (function () {
-    try { ISG.depo.ilkSifreBelirle('mehmetkurt0948@gmail.com', 'Kurulum123'); return false; }
+    try { ISG.depo.ilkSifreBelirle('yonetici@ornek.invalid', 'Kurulum123'); return false; }
     catch (hata) { return /kapalı/i.test(hata.message); }
   })());
-  const yonHesap = D.kullaniciEpostaBul('mehmetkurt0948@gmail.com');
+  const yonHesap = D.kullaniciEpostaBul('yonetici@ornek.invalid');
   yonHesap.sifre = 'Kurulum123';
   yonHesap.ilkKurulum = false;
   D.kaydet();
-  await girisYap('mehmetkurt0948@gmail.com', 'Kurulum123');
+  await girisYap('yonetici@ornek.invalid', 'Kurulum123');
   kontrol('Yönetici oturumu açıldı', !!ISG.yetki.oturum() && ISG.yetki.oturum().rol === 'yonetici');
 
   /* Site boş açılır; belge akışı gerçekçi bir işyeri ve kontrol kataloğu

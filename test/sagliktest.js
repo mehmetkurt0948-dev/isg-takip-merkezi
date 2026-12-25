@@ -334,7 +334,12 @@ function girisYap(kullanici) {
   ok(!saglikFormu() && !dugme('saglik-sil') && !dugme('saglik-disa-aktar'),
     'OSGB Müdürüne yazma/aktarma düğmesi basılmıyor');
   ok(ISG.yetki.saglikGoruntule() === false, 'B3: sağlık görüntüleme izni kapalı (onaysız)');
-  tikla('saglik-erisim-talep');
+  /* FAZ-3.8: K-03=A rolünde ekran ENGEL ekranıdır; erişim talebi düğmesi
+     sunulmaz (sunucu RLS'i de talebi reddeder: isg_k03_yasak). Talep API'si
+     doğrudan çağrılarak "onay verilse bile erişim açılmaz" kanıtı korunur. */
+  ok(govde().indexOf('Sağlık verisi bu rolde kapalı') >= 0 && !dugme('saglik-erisim-talep'),
+    'K-03=A: OSGB Müdürü engel ekranı görür, erişim talebi düğmesi sunulmaz');
+  ISG.saglikTakip.erisimTalepEt();
   girisYap(hekim);
   ok(!!dugme('saglik-erisim-onay'), 'işyeri hekimi OSGB Müdürünün erişim talebini görür');
   tikla('saglik-erisim-onay');
@@ -358,8 +363,8 @@ function girisYap(kullanici) {
     'B3: çalışma kitabı servisi veri döndürmüyor');
   ok(ISG.yetki.saglikIzin('ekle') === false && ISG.yetki.saglikIzin('disaAktar') === false,
     'B3: sağlık yazma/dışa aktarma izni yok');
-  ok(satirlar().length === 0 && govde().indexOf('Yönetici onayı gerekli') >= 0,
-    'B3: ekranda hiçbir sağlık satırı basılmıyor');
+  ok(satirlar().length === 0 && govde().indexOf('Sağlık verisi bu rolde kapalı') >= 0,
+    'B3: ekranda hiçbir sağlık satırı basılmıyor (rol engel ekranı)');
 
   /* 11c) B3 pozitif regresyon: onaylı Görüntüleyici okumaya devam eder.
      `sagliktest.js` 280. satırdaki mevcut pozitif beklenti korunur; burada

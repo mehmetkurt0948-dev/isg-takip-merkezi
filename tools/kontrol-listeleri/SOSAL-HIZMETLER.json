@@ -2,7 +2,7 @@
   "kod": "SOSAL-HIZMETLER",
   "ad": "Sosyal Hizmetler — Dosya Kontrol Listesi",
   "kaynak": "İSG Dosya Kontrol Checklisti (Excel: sosyal hizmetler.xlsx) · Sayfadaki birim: SOSYAL HİZMETLER DAİRESİ BŞK. ADLI SİCİL",
-  "duzenleyen": "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Oğuzhan ÖNAY · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Yağmur DUMANCI",
+  "duzenleyen": "Kontrolü yapan: A Sınıfı İş Güvenliği Uzmanı Örnek Uzman A · İSG uzmanı: B sınıfı İş Güvenliği Uzmanı Örnek Uzman J",
   "sicilNo": "",
   "isyeriAdi": "Sosyal Hizmetler",
   "asilIsveren": "",
@@ -70,7 +70,7 @@
           "dayanak": "",
           "isaret": "GUNCELLENECEK",
           "tarih": "",
-          "not": "Yağmur dumancı sözleşme eski güncellenmesi gerekiyor"
+          "not": "İSG uzmanı sözleşmesi eski, güncellenmesi gerekiyor"
         },
         {
           "no": 8,
@@ -78,7 +78,7 @@
           "dayanak": "",
           "isaret": "YOK",
           "tarih": "",
-          "not": "Kurul atama formu Abdullah ÇAĞLAR imza eksik"
+          "not": "Kurul atama formu imza eksik"
         }
       ]
     },
@@ -226,7 +226,7 @@
           "dayanak": "",
           "isaret": "YOK",
           "tarih": "",
-          "not": "Destek elemanı şefi Ahmet ÇAKALCI imza eksik"
+          "not": "Destek elemanı şefi imza eksik"
         },
         {
           "no": 25,
@@ -791,7 +791,7 @@
           "dayanak": "",
           "isaret": "YOK",
           "tarih": "",
-          "not": "Kurul atama formu Abdullah ÇAĞLAR imza eksik"
+          "not": "Kurul atama formu imza eksik"
         },
         {
           "no": 90,

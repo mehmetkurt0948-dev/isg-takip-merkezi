@@ -209,6 +209,21 @@ function bolumA() {
   ok(Y.rolTanimi('OSGB MÜDÜRÜ').saltOkunur === true, 'U-15 OSGB müdürü saltOkunur');
   ok(Y.rolTanimi('YONETICI').saltOkunur !== true, 'U-15 yönetici yazabilir');
   ok(Y.rolTanimi('İSG UZMANI').saltOkunur !== true, 'U-15 yetkili onaya gönderebilir');
+
+  /* FAZ-3.8: OSGB Müdürünün İŞYERİ ekleme/düzenleme yetkisi (`isyeriYonetir`)
+     `saltOkunur` bayrağını DEĞİŞTİRMEZ. Yetki yalnız `isg_isyeri` tablosunu
+     kapsar (04 RLS: isg_osgb_yoneticisi); ortak kayıt (isg_veri) yazma kümesi
+     ve rolün yönetim/onay bayrakları aynı kalır. */
+  ok(Y.rolTanimi('OSGB MÜDÜRÜ').isyeriYonetir === true &&
+    Y.rolTanimi('OSGB MÜDÜRÜ').saltOkunur === true &&
+    Y.rolTanimi('OSGB MÜDÜRÜ').yonetir === false &&
+    Y.rolTanimi('OSGB MÜDÜRÜ').onaylar === false,
+    'FAZ-3.8: OSGB müdürü yalnız işyeri ekler/düzenler; yazma kümesi ve onay bayrağı değişmedi');
+  const jsYazarMudur = Object.keys(Y.ROLLER).filter(function (k) {
+    return !Y.rolTanimi(k).saltOkunur;
+  }).sort();
+  ok(jsYazarMudur.indexOf('osgbMuduru') < 0,
+    'FAZ-3.8: `isyeriYonetir` OSGB müdürünü ortak kayıt yazarı YAPMADI', jsYazarMudur.join(','));
 }
 
 
