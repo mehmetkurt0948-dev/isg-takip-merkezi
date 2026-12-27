@@ -399,6 +399,17 @@
     '</div>';
   }
 
+  /* FAZ-4.3: hazır çalışma planı (GENEL-02) düğmesi. Salt okunur roller
+     (OSGB Müdürü, Görüntüleyici) düğmeyi görmez; yazma yetkisi ayrıca
+     `yetki.js` sarmalayıcısında da kapalıdır (arayüz gizlemek tek başına
+     yetki sayılmaz). Katalogda şablon yoksa düğme yine görünür; tıklanınca
+     ekran "şablon bu kurulumda yüklü değil" bilgisini verir. */
+  function planHazirDugmesi() {
+    if (ISG.yetki && !ISG.yetki.degistirebilir(UI.kapsam || '')) { return ''; }
+    return '<button type="button" class="dugme" data-islem="plan-hazir" data-isyeri="' +
+      kacis(UI.kapsam || '') + '">' + B.ikon('i-upload') + 'Hazır çalışma planı</button>';
+  }
+
   function ilkYardimKartlari(hesap, isyerleri) {
     return isyerleri.map(function (isyeri) {
       var durum = ilkYardimDurumu(isyeri, hesap);
@@ -476,6 +487,7 @@
     });
 
     return P.sayfaBaslik('ÇALIŞMA PLANI', 'Çalışma planı', 'İşyeri bazında kayıt ve durum takibi',
+      planHazirDugmesi() +
       '<button type="button" class="dugme" data-islem="plan-sablon">' + B.ikon('i-download') + 'Örnek Excel şablonunu indir</button>' +
       '<button type="button" class="dugme" data-islem="plan-toplu-yukle" data-isyeri="' + kacis(UI.kapsam || '') + '">' + B.ikon('i-upload') + 'Excel\'den toplu yükle</button>' +
       '<button type="button" class="dugme" data-islem="plan-excel">' + B.ikon('i-download') + 'Excel\'e aktar</button>' +

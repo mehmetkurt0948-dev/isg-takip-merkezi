@@ -134,6 +134,15 @@
   var PILOT_SIFRE_GUNCELLENDI =
     'Şifreniz güncellendi. Yeni şifrenizle giriş yapabilirsiniz.';
 
+  /* FAZ-4.1b: yöneticinin geçici şifreyle açtığı hesap. Sunucu
+     `user_metadata.sifre_degistir = true` işaretler; kullanıcı giriş yapınca
+     oturum AÇILMADAN önce bu ekran gösterilir ve yeni şifre belirlemesi
+     istenir. Şifre güncellendiğinde işaret `false` yapılır. */
+  var PILOT_ILK_SIFRE_BASLIK = 'İlk giriş: lütfen yeni şifrenizi belirleyin';
+  var PILOT_ILK_SIFRE_ACIKLAMA =
+    'Hesabınız geçici bir şifreyle açıldı. Güvenliğiniz için devam etmeden önce ' +
+    'yalnız sizin bileceğiniz yeni bir şifre belirleyin.';
+
   /* GECE-06 (P0-B.5e): oturum yenileme sabitleri. Sunucu hata gövdesi
      (message/error_description/hint) kullanıcıya taşınmaz. */
   var PILOT_YENILEME_HATASI =
@@ -156,6 +165,11 @@
      değer bellekten silinir. */
   var pilotKurtarmaToken = null;
   var kurtarmaAcik = false;
+  /* FAZ-4.1b: ilk giriş şifre belirleme adımı. Kullanıcı kaydı YALNIZ
+     bellekte tutulur (oturum henüz açılmadı); sayfa yenilenirse adım
+     yeniden gösterilir. */
+  var ilkSifreKullanici = null;
+  var ilkSifreAcik = false;
 
   /* O-1 (FAZ-1b): istemciye gömülen Supabase anahtarı FAIL-CLOSED doğrulanır.
      Tarayıcıya giden anahtar yalnız "publishable" (anon) yetkili olabilir;
@@ -401,7 +415,11 @@
       osgbId: String(uyelik.osgb_id || ''),
       nitelik: uyelik.nitelik || '',
       uzmanSinifi: uyelik.uzman_sinifi || '',
-      belgeBitis: uyelik.belge_bitis || ''
+      belgeBitis: uyelik.belge_bitis || '',
+      /* FAZ-4.1b: yönetici geçici şifre verdiyse sunucu bu işareti koyar.
+         Yalnız `true` ise ilk girişte şifre değiştirme adımı açılır; yerel
+         yansıma kaydına YAZILMAZ (her girişte sunucudan yeniden okunur). */
+      sifreDegistir: ust.sifre_degistir === true
     };
   }
 
@@ -565,11 +583,17 @@
     return true;
   }
 
-  /* Yeni şifreyi kurtarma oturumuyla yazar. Dönüş: Promise<true>.
+  /* Yeni şifreyi kurtarma oturumuyla (veya ilk giriş adımında geçerli
+     oturumla) yazar. Dönüş: Promise<true>.
+     `sifreDegistirKapat` true ise aynı istekte `data` ile
+     `user_metadata.sifre_degistir = false` işaretlenir (GoTrue `data`yı
+     mevcut meta veriyle BİRLEŞTİRİR; diğer alanlar korunur).
      Hatalar sabit metinlidir; sunucu gövdesi (message/hint) TAŞINMAZ. */
-  function pilotSifreGuncelle(yap, token, yeniSifre) {
+  function pilotSifreGuncelle(yap, token, yeniSifre, sifreDegistirKapat) {
+    var govde = { password: String(yeniSifre || '') };
+    if (sifreDegistirKapat === true) { govde.data = { sifre_degistir: false }; }
     return pilotIstek(yap, '/auth/v1/user', {
-      yontem: 'PUT', token: token, govde: { password: String(yeniSifre || '') }
+      yontem: 'PUT', token: token, govde: govde
     }).then(function (yanit) {
       if (yanit.tamam) { return true; }
       var hata;
@@ -608,6 +632,15 @@
     pilotOturumAc(alanlar.eposta, alanlar.sifre).then(function (sonuc) {
       mesgulAyarla(form, false);
       uyariGoster('girisUyari', '');
+      /* FAZ-4.1b: hesap geçici şifreyle açıldıysa oturum HENÜZ AÇILMAZ;
+         önce yeni şifre belirleme adımı gösterilir. Auth oturumu (bellekteki
+         token) yalnız şifre yazma isteğinde kullanılır; uygulama oturumu
+         (`yetki.oturum`) açılmadığı için veri katmanı çalışmaz. */
+      if (sonuc.kullanici && sonuc.kullanici.sifreDegistir === true) {
+        try { form.reset(); } catch (hata) { /* yok say */ }
+        ilkSifreGoster(sonuc.kullanici);
+        return;
+      }
       var kullanici;
       try {
         kullanici = D.pilotKullaniciKaydet(sonuc.kullanici);
@@ -819,6 +852,27 @@
     '</form>';
   }
 
+  /* FAZ-4.1b: ilk giriş şifre belirleme formu (yalnız pilot mod).
+     `autocomplete="new-password"` + `type="password"` + `required` parola
+     yöneticisiyle uyumludur; tekrarlı giriş yazım hatasının kullanıcıyı
+     kilitlemesini önler. Token/yönetici şifresi DOM'a YAZILMAZ. */
+  function ilkSifreHtml() {
+    return '<form id="ilkSifreForm" class="giris-form" hidden novalidate>' +
+      '<h2 class="giris-alt-baslik">' + kacis(PILOT_ILK_SIFRE_BASLIK) + '</h2>' +
+      '<p class="giris-ipucu" id="ilkSifreBilgi" role="status">' + kacis(PILOT_ILK_SIFRE_ACIKLAMA) + '</p>' +
+      '<div class="form-izgara">' +
+        '<label class="alan"><span>Yeni şifre</span>' +
+          '<input type="password" name="sifre" id="ilkSifre" autocomplete="new-password" minlength="' + minSifre() + '" placeholder="En az ' + minSifre() + ' karakter" required>' +
+        '</label>' +
+        '<label class="alan"><span>Yeni şifre (tekrar)</span>' +
+          '<input type="password" name="sifreTekrar" id="ilkSifreTekrar" autocomplete="new-password" placeholder="Şifreyi yineleyin" enterkeyhint="done" required>' +
+        '</label>' +
+      '</div>' +
+      '<p class="form-uyari" id="ilkSifreUyari" role="alert" hidden></p>' +
+      '<button type="submit" class="dugme birincil giris-dugme">Şifreyi kaydet ve devam et</button>' +
+    '</form>';
+  }
+
   function kabukHtml() {
     return '' +
       '<div class="giris-kart" role="dialog" aria-modal="true" aria-labelledby="girisBaslik">' +
@@ -875,6 +929,11 @@
         /* FAZ-2: şifre sıfırlama bağlantısından dönüş formu (yalnız pilot mod).
            Varsayılan GİZLİ; `type=recovery` hash'i görülünce açılır. */
         (pilotYapilandirma() ? pilotKurtarmaHtml() : '') +
+
+        /* FAZ-4.1b: geçici şifreyle açılan hesabın ilk giriş adımı (yalnız
+           pilot mod). Varsayılan GİZLİ; `user_metadata.sifre_degistir`
+           true ise giriş sırasında açılır. */
+        (pilotYapilandirma() ? ilkSifreHtml() : '') +
       '</div>';
   }
 
@@ -994,6 +1053,106 @@
     var alanlar = {};
     new FormData(form).forEach(function (deger, anahtar) { alanlar[anahtar] = String(deger).trim(); });
     return alanlar;
+  }
+
+  /* ---------- FAZ-4.1b: ilk giriş şifre belirleme adımı ---------- */
+
+  function ilkSifreyeOdaklan() {
+    var alan = el('ilkSifre');
+    if (alan) { setTimeout(function () { try { alan.focus(); } catch (hata) { /* yok say */ } }, 40); }
+  }
+
+  /* Giriş/sıfırlama/kurulum formları ve giriş yöntemi sekmeleri gizlenir;
+     bu adım tamamlanmadan uygulamaya geçilemez. */
+  function ilkSifreGoster(geciciKullanici) {
+    if (!geciciKullanici) { return; }
+    var form = el('ilkSifreForm');
+    if (!form) { return; }
+    ilkSifreKullanici = geciciKullanici;
+    ilkSifreAcik = true;
+    ['girisForm', 'sifirlaForm', 'kurulumForm', 'yeniSifreForm'].forEach(function (kimlik) {
+      var diger = el(kimlik);
+      if (diger) { diger.hidden = true; }
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('.giris-sekmeler'), function (satir) {
+      satir.hidden = true;
+    });
+    form.hidden = false;
+    uyariGoster('ilkSifreUyari', '');
+    uyariGoster('girisUyari', '');
+    ilkSifreyeOdaklan();
+  }
+
+  /* Adım tamamlanınca (veya oturum düşünce) olağan giriş ekranına dönülür. */
+  function ilkSifreFormunuKapat() {
+    ilkSifreAcik = false;
+    var form = el('ilkSifreForm');
+    if (form) { form.hidden = true; }
+    Array.prototype.forEach.call(document.querySelectorAll('.giris-sekmeler'), function (satir) {
+      satir.hidden = false;
+    });
+    var girisForm = el('girisForm');
+    if (girisForm) { girisForm.hidden = false; }
+    sekmeSec('giris');
+  }
+
+  /* Yeni şifreyi yazar, `sifre_degistir` işaretini kapatır ve oturumu açar.
+     Şifre alanları KIRPILMAZ (kullanıcının yazdığı değer aynen gider). */
+  function ilkSifreGonder(olay) {
+    olay.preventDefault();
+    var form = olay.target;
+    if (!form || String(form.tagName).toUpperCase() !== 'FORM') { return; }
+    var sifre = String(form.elements.sifre ? form.elements.sifre.value : '');
+    var sifreTekrar = String(form.elements.sifreTekrar ? form.elements.sifreTekrar.value : '');
+    uyariGoster('ilkSifreUyari', '');
+    var yap = pilotYapilandirma();
+    var token = (typeof pilotToken === 'string') ? pilotToken : '';
+    if (!yap || !token || !ilkSifreKullanici) {
+      uyariGoster('ilkSifreUyari', PILOT_OTURUM_HATASI);
+      return;
+    }
+    if (sifre.length < minSifre()) {
+      uyariGoster('ilkSifreUyari', 'Yeni şifre en az ' + minSifre() + ' karakter olmalı.');
+      ilkSifreyeOdaklan();
+      return;
+    }
+    if (sifre !== sifreTekrar) {
+      uyariGoster('ilkSifreUyari', 'Yeni şifreler birbiriyle uyuşmuyor.');
+      var tekrar = el('ilkSifreTekrar');
+      if (tekrar) { try { tekrar.focus(); } catch (hata) { /* yok say */ } }
+      return;
+    }
+    mesgulAyarla(form, true);
+    pilotSifreGuncelle(yap, token, sifre, true).then(function () {
+      mesgulAyarla(form, false);
+      try { form.reset(); } catch (hata) { /* yok say */ }
+      var gecici = ilkSifreKullanici;
+      ilkSifreKullanici = null;
+      ilkSifreFormunuKapat();
+      var kullanici;
+      try {
+        kullanici = D.pilotKullaniciKaydet(gecici);
+      } catch (hata) {
+        /* Yerel yansıma yazılamadıysa oturum AÇILMAZ; Auth oturumu kapatılır. */
+        pilotCikis();
+        uyariGoster('girisUyari', PILOT_OTURUM_HATASI);
+        return;
+      }
+      girisiTamamla(kullanici);
+    }, function (hata) {
+      mesgulAyarla(form, false);
+      /* 401/403: oturum düşmüş → adım kapatılır, yeniden giriş istenir;
+         kullanıcı geçici şifresiyle tekrar dener. */
+      if (hata && (hata.durum === 401 || hata.durum === 403)) {
+        pilotCikis();
+        ilkSifreKullanici = null;
+        try { form.reset(); } catch (yok) { /* yok say */ }
+        ilkSifreFormunuKapat();
+        uyariGoster('girisUyari', PILOT_OTURUM_HATASI);
+        return;
+      }
+      uyariGoster('ilkSifreUyari', (hata && hata.mesaj) || PILOT_SIFRE_GUNCELLE_HATASI);
+    });
   }
 
   function bekle(ms) {
@@ -1156,6 +1315,8 @@
       if (olay.target.id === 'sifirlaForm') { pilotSifirlaGonder(olay); }
       /* FAZ-2: sıfırlama bağlantısından gelen yeni şifre formu. */
       if (olay.target.id === 'yeniSifreForm') { kurtarmaGonder(olay); }
+      /* FAZ-4.1b: geçici şifreyle açılan hesabın ilk giriş adımı. */
+      if (olay.target.id === 'ilkSifreForm') { ilkSifreGonder(olay); }
     });
 
     document.addEventListener('click', function (olay) {
@@ -1189,6 +1350,13 @@
     if (kurtarmaAcik) {
       var yeniForm = el('yeniSifreForm');
       if (!yeniForm || yeniForm.hidden) { kurtarmaFormunuGoster(); }
+      return;
+    }
+    /* FAZ-4.1b: geçici şifre adımı açıksa ekran yeniden kurulsa bile o adım
+       gösterilir (kullanıcı şifresini belirlemeden uygulamaya geçemez). */
+    if (ilkSifreAcik) {
+      var ilkForm = el('ilkSifreForm');
+      if (!ilkForm || ilkForm.hidden) { ilkSifreGoster(ilkSifreKullanici); }
       return;
     }
     var eposta = el('girisEposta');
@@ -1250,6 +1418,9 @@
     pilotTokenYenile: pilotTokenYenile,
     /* Şifre sıfırlama bağlantısından dönüş formu açık mı? (tanılama/test) */
     pilotKurtarmaAcik: function () { return kurtarmaAcik; },
+    /* FAZ-4.1b: geçici şifreyle açılan hesabın ilk giriş adımı açık mı?
+       (tanılama/test; oturum bu adım tamamlanmadan AÇILMAZ) */
+    pilotIlkSifreAcik: function () { return ilkSifreAcik; },
     /* B3 (2.29.0): sıfırlama API'si kaldırıldı.
        Eskiden açık olan `kodGonder`, `kodDogrula`, `sifreSifirla`,
        `sifirlamaOku`, `sifirlamaSil`, `kodGecerlilikDk` ve `denemeSiniri`

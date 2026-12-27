@@ -14,7 +14,7 @@
   <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="assets/css/style.css?v=04a164c4">
+  <link rel="stylesheet" href="assets/css/style.css?v=4bde278c">
 </head>
 <body class="oturum-yok">
   <svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
@@ -484,6 +484,11 @@
           <input type="email" name="eposta" required maxlength="254" placeholder="ad@sirket.com" autocomplete="off">
         </label>
         <label class="alan">
+          <span>Geçici şifre (opsiyonel — girilirse e-posta gönderilmez)</span>
+          <input type="password" name="geciciSifre" id="uyeEkleGeciciSifre" minlength="10" maxlength="72" placeholder="En az 10 karakter, boşluksuz" autocomplete="new-password" autocapitalize="none" spellcheck="false" aria-describedby="uyeEkleGeciciSifreIpucu" enterkeyhint="next">
+          <small class="alan-ipucu" id="uyeEkleGeciciSifreIpucu">10–72 karakter, boşluk içermez. Girilirse davet e-postası gönderilmez; üye ilk girişte yeni şifresini belirler. Boş bırakılırsa şifre belirleme bağlantısı e-posta ile gönderilir.</small>
+        </label>
+        <label class="alan">
           <span>Üye tipi *</span>
           <select name="rol" id="uyeEkleRol">
             <option value="isyeriYetkilisi">İşyeri Yetkilisi</option>
@@ -523,7 +528,7 @@
           <div class="secim-listesi" id="uyeEkleIsyerleri"></div>
         </fieldset>
       </div>
-      <p class="form-ipucu">Üye parolasız oluşturulur; tek kullanımlık şifre belirleme bağlantısı e-posta ile gönderilir. Parola bu ekranda belirlenmez ve gösterilmez.</p>
+      <p class="form-ipucu">Geçici şifre boş bırakılırsa üye parolasız oluşturulur ve tek kullanımlık şifre belirleme bağlantısı e-posta ile gönderilir. Geçici şifre girilirse e-posta gönderilmez; üye ilk girişte yeni şifresini belirlemek zorundadır. Şifre hiçbir yerde gösterilmez ve kaydedilmez.</p>
       <p class="form-uyari" id="uyeEkleUyari" role="alert" hidden></p>
       <div class="diyalog-eylem">
         <button type="button" class="dugme ikincil" data-kapat>Vazgeç</button>
@@ -863,6 +868,46 @@
       <div class="diyalog-eylem">
         <button type="button" class="dugme ikincil" data-kapat>Vazgeç</button>
         <button type="submit" class="dugme tehlike-dugme" id="planSilOnayla" disabled>Sil</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- YILLIK ÇALIŞMA PLANI: HAZIR ŞABLON (GENEL-02) -->
+  <dialog class="diyalog" id="planHazirDiyalog" aria-labelledby="planHazirBaslik">
+    <form method="dialog" id="planHazirForm" novalidate>
+      <button type="button" class="diyalog-kapat" data-kapat aria-label="Kapat">
+        <svg class="ikon" aria-hidden="true"><use href="#i-close"></use></svg>
+      </button>
+      <p class="ustyazi">YILLIK ÇALIŞMA PLANI - HAZIR ŞABLON</p>
+      <h2 id="planHazirBaslik">Hazır çalışma planını yükle</h2>
+      <div class="form-izgara">
+        <label class="alan">
+          <span>İşyeri *</span>
+          <select name="isyeriId" id="planHazirIsyeri" required></select>
+        </label>
+        <label class="alan">
+          <span>Plan yılı *</span>
+          <input type="number" name="yil" id="planHazirYil" min="1990" max="2100" step="1" required>
+        </label>
+        <label class="alan genis">
+          <span>Şablon *</span>
+          <select name="kod" id="planHazirSablon" required></select>
+        </label>
+      </div>
+      <section class="belge-kutu" aria-labelledby="planHazirOnizlemeBaslik">
+        <div class="belge-ust">
+          <div>
+            <strong id="planHazirOnizlemeBaslik">Eklenecek faaliyetler</strong>
+            <span class="hucre-alt">Aynı yıl içinde aynı faaliyet zaten varsa atlanır; plan çoğalmaz.
+              Eklenen maddeler normal plan faaliyeti gibi düzenlenebilir ve silinebilir.</span>
+          </div>
+        </div>
+        <div class="belge-liste" id="planHazirOnizleme"></div>
+      </section>
+      <p class="form-uyari" id="planHazirUyari" role="alert" hidden></p>
+      <div class="diyalog-eylem">
+        <button type="button" class="dugme ikincil" data-kapat>Vazgeç</button>
+        <button type="submit" class="dugme birincil">Planı yükle</button>
       </div>
     </form>
   </dialog>
@@ -1329,22 +1374,22 @@
 
   <script src="assets/js/varsayilan-veri.js?v=f09c3d34"></script>
   <script src="assets/js/kontrol-listeleri.js?v=abb6396b"></script>
-  <script src="assets/js/depo.js?v=14e9e0f0"></script>
+  <script src="assets/js/depo.js?v=b7ba5586"></script>
   <script src="assets/js/bicim.js?v=df2337ea"></script>
   <script src="assets/js/bulut-kimlik.js?v=711254ae"></script>
-  <script src="assets/js/bulut.js?v=62de22d3"></script>
-  <script src="assets/js/yetki.js?v=86da0c06"></script>
+  <script src="assets/js/bulut.js?v=8026cb32"></script>
+  <script src="assets/js/yetki.js?v=9be723b8"></script>
   <script src="assets/js/saglik-takip.js?v=a950fcf8"></script>
   <script src="assets/js/saglik-toplu.js?v=b1ebc366"></script>
   <script src="assets/js/saglik-calisma-kitabi.js?v=6ec1066d"></script>
   <script src="assets/js/excel.js?v=394d9d94"></script>
   <script src="assets/js/personel-toplu.js?v=c58f25cb"></script>
   <script src="assets/js/plan-toplu.js?v=200e3c61"></script>
-  <script src="assets/js/sayfalar.js?v=d61045e7"></script>
-  <script src="assets/js/sayfalar-kayit.js?v=72be2dd0"></script>
-  <script src="assets/js/sayfalar-rapor.js?v=5c7d6eb9"></script>
-  <script src="assets/js/giris.js?v=0ce1af4f"></script>
-  <script src="assets/js/uygulama.js?v=923801bb"></script>
+  <script src="assets/js/sayfalar.js?v=0fb1ae61"></script>
+  <script src="assets/js/sayfalar-kayit.js?v=a2fdd442"></script>
+  <script src="assets/js/sayfalar-rapor.js?v=07776a92"></script>
+  <script src="assets/js/giris.js?v=ce9d737d"></script>
+  <script src="assets/js/uygulama.js?v=af8559dd"></script>
 </body>
 </html>
 

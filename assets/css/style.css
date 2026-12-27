@@ -1164,6 +1164,12 @@ button.kpi:focus-visible { outline: 2px solid rgba(20, 121, 108, .5); outline-of
 }
 .diyalog.kucuk { width: min(440px, calc(100vw - 32px)); }
 .diyalog::backdrop { background: rgba(9, 20, 33, .45); backdrop-filter: blur(2px); }
+/* Modal diyalog açıkken arka sayfanın kaydırılmaması: tekerlek/dokunma
+   hareketi diyaloğun sonunda arka sayfaya zincirlenmez. `::backdrop` kendi
+   başına kaydırma kabı olmadığı için kural orada da ayrıca yazılır.
+   (Modern Web Guidance v1.0.5 — ui-components/dialog) */
+dialog.diyalog:modal { overscroll-behavior: contain; }
+dialog.diyalog::backdrop { overflow: hidden; overscroll-behavior: contain; }
 .diyalog h2 { margin: 6px 0 16px; font-size: 19px; font-weight: 700; letter-spacing: -.02em; }
 .diyalog-kapat {
   position: absolute;

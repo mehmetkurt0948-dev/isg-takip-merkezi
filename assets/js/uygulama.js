@@ -88,20 +88,36 @@
     diyalogAc(el('onayDiyalog'));
   }
 
+  /* FAZ-4.2: onaya düşen yazımın BİRİNCİL ONAY MERcii kullanıcıya söylenir.
+     Çok tehlikeli işyerinde mercii o işyerindeki A sınıfı uzmandır; sistem
+     yöneticisi birincil onaylayıcı değildir. Geçerli onay mercii yoksa talep
+     fail-closed biçimde karar bekler. Tek kaynak: `yetki.onayDurumu()`. */
+  function onayMerciiMetni(isyeriId) {
+    if (!isyeriId || !ISG.yetki || typeof ISG.yetki.onayDurumu !== 'function') { return ''; }
+    var durum = ISG.yetki.onayDurumu(isyeriId);
+    var birincil = durum.birincilOnaylayanlar || durum.onaylayanlar || [];
+    var adlar = birincil.map(function (uzman) {
+      return String(uzman.adSoyad || uzman.eposta || uzman.id || '').trim();
+    }).filter(function (ad) { return !!ad; });
+    if (adlar.length) { return ' Onay mercii: ' + adlar.join(', ') + '.'; }
+    return ' Bu işyerinde geçerli onay mercii yok; talep karar bekleyecek.';
+  }
+
   /* Kaydetme sonrası kullanıcıya iki durum ayrı ayrı söylenir: kayıt doğrudan
      yazıldı mı, yoksa onay kuyruğuna mı gönderildi. Onay bekleyen işlemlerde
      "kaydedildi" demek yanıltıcı olduğu için (kullanıcı ekranda değişim görmediğinde
      işlemin hiç yapılmadığını sanıyor) bekleme durumu uyarı olarak gösterilir ve
      o işyerindeki diğer bekleyen taleplerin sayısı da eklenir. Başarı mesajında
      kayıt kimliği yazılır; çoklu kayıt karışıklığı bu sayede ayrışır. Onay mercii
-     yönetici ya da işyerinin onay yetkilisi uzmanı olabilir; metin tek bir role
-     bağlanmaz. */
+     işyerinin birincil onay yetkilisi uzmanıdır (A > B > C); sistem yöneticisi
+     yalnız geçerli mercii yoksa yedek/denetim onaylayıcısıdır. */
   function onayBildir(etiket, sonuc) {
     if (sonuc && sonuc.bekliyor) {
       var isyeriId = sonuc.talep && sonuc.talep.isyeriId ? sonuc.talep.isyeriId : '';
       var kalan = (isyeriId && typeof D.talepBekleyenSayisi === 'function') ?
         Math.max(D.talepBekleyenSayisi(isyeriId) - 1, 0) : 0;
       return etiket + ' talebi onay kuyruğuna gönderildi; onaylanınca ekrana yansır.' +
+        onayMerciiMetni(isyeriId) +
         (kalan ? ' Bu işyerinde bekleyen ' + kalan + ' talep daha var.' : '');
     }
     return etiket + ' kaydedildi.' + (sonuc && sonuc.id ? ' Kayıt kimliği: ' + sonuc.id + '.' : '');
@@ -1004,6 +1020,8 @@
       if (sonuc.yetkiDurumu === 'eksik') {
         metin += ' Bu işyerinde uygun onay yetkilisi yok; talep karar bekleyecek. ' +
           'Yönetici işyeri kartından uzman görevlendirmesini tamamlamalı.';
+      } else {
+        metin += onayMerciiMetni(talep ? talep.isyeriId : '');
       }
       B.bildir(metin, 'uyari');
       return false;
@@ -1239,6 +1257,72 @@
       form.elements.takipTarihi.value = B.bugunIso();
     }
     diyalogAc(el('planDiyalog'), form.elements.faaliyet);
+  }
+
+  /* ---------- FAZ-4.3: hazır çalışma planı (GENEL-02) ---------- */
+
+  /* Katalogdaki yıllık çalışma planı şablonları. Anonim sette tek şablon
+     vardır: GENEL-02 — Yıllık Çalışma Planı (Genel). İşyerine özel kontrol
+     listesi seti yüklüyse (plan şablonu yok) liste boş döner ve ekran bilgi
+     verir; uydurma şablon üretilmez. */
+  function planSablonlari() {
+    if (typeof ISG.listeSablonBul !== 'function') { return []; }
+    return (ISG.KONTROL_LISTESI_SABLONLARI || []).filter(function (sablon) {
+      return sablon && /çalışma planı/i.test(String(sablon.ad || ''));
+    });
+  }
+
+  /* "Kaç faaliyet eklenecek, kaçı zaten var" ön izlemesi. Hesap görünüm
+     verisidir (`veri()`); ekran ham depoyu okumaz. */
+  function planHazirOnizleme() {
+    var kutu = el('planHazirOnizleme');
+    if (!kutu) { return; }
+    var isyeriId = (el('planHazirIsyeri') || {}).value || '';
+    var kod = (el('planHazirSablon') || {}).value || '';
+    var yil = Number((el('planHazirYil') || {}).value) || 0;
+    var ozet = typeof ISG.planSablonOzet === 'function'
+      ? ISG.planSablonOzet(veri(), isyeriId, yil, kod) : null;
+    if (!ozet || !ozet.gecerli) {
+      kutu.innerHTML = B.bosDurum('Şablon seçilmedi',
+        'İşyeri, yıl ve şablon seçtiğinizde eklenecek faaliyetler burada listelenir.', 'i-plan');
+      return;
+    }
+    kutu.innerHTML =
+      '<p><strong>' + B.sayi(ozet.toplam) + '</strong> madde · <strong>' + B.sayi(ozet.yeni) +
+        '</strong> yeni faaliyet eklenecek · ' + B.sayi(ozet.mevcut) +
+        ' faaliyet aynı yıl içinde zaten var</p>' +
+      (ozet.yeni ? '' : '<p class="hucre-alt">Bu şablonun tüm faaliyetleri seçili yılda zaten kayıtlı; ' +
+        'eklenecek yeni madde yok.</p>') +
+      (ozet.bolumler.length ? '<p class="hucre-alt">' + ozet.bolumler.map(function (bolum) {
+        return B.kacis(bolum.ad) + ' (' + B.sayi(bolum.adet) + ')';
+      }).join(' · ') + '</p>' : '') +
+      '<p class="hucre-alt">Her ay yapılan faaliyetler 12 aya, üç/altı aylık periyodik faaliyetler 3-6-9-12 ' +
+        'aylarına, yıllık faaliyetler Ocak ayına işaretlenir. Eklenen maddeler normal plan kaydıdır: ' +
+        'düzenlenebilir, silinebilir.</p>';
+  }
+
+  function planHazirAc(isyeriId) {
+    var form = el('planHazirForm');
+    if (!form) { return; }
+    var sablonlar = planSablonlari();
+    if (!sablonlar.length) {
+      B.bildir('Hazır çalışma planı şablonu (GENEL-02) bu kurulumda yüklü değil.', 'uyari');
+      return;
+    }
+    form.reset();
+    uyariGoster('planHazirUyari', '');
+    var varsayilanIsyeri = isyeriId || UI.kapsam || ((veri().isyerleri || [])[0] || {}).id || '';
+    el('planHazirIsyeri').innerHTML = isyeriSecenekleri(varsayilanIsyeri);
+    el('planHazirSablon').innerHTML = sablonlar.map(function (sablon) {
+      return '<option value="' + B.kacis(sablon.kod) + '"' +
+        (sablon.kod === 'GENEL-02' ? ' selected' : '') + '>' +
+        B.kacis(sablon.kod + ' — ' + sablon.ad) + ' · ' + B.sayi(ISG.listeMaddeSayisi(sablon)) + ' madde</option>';
+    }).join('');
+    /* Yıl: ekranda seçili plan yılı, o yoksa içinde bulunulan yıl. */
+    var yil = (UI.planYili && UI.planYili !== 'tumu' ? Number(UI.planYili) : 0) || new Date().getFullYear();
+    if (form.elements.yil) { form.elements.yil.value = String(yil); }
+    planHazirOnizleme();
+    diyalogAc(el('planHazirDiyalog'), el('planHazirIsyeri'));
   }
 
   function tespitAc(id, isyeriId) {
@@ -3371,6 +3455,9 @@
           }, 'Seçilenleri sil');
         break;
       }
+      case 'plan-hazir':
+        planHazirAc(isyeriId || UI.kapsam || '');
+        break;
       case 'plan-yeni':
         planAc('', isyeriId);
         break;
@@ -3887,6 +3974,13 @@
   var UYE_EKLE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   var UYE_EKLE_TARIH = /^\d{4}-\d{2}-\d{2}$/;
   var UYE_EKLE_EPOSTA = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+  /* FAZ-4.1b: yönetici tanımlı OPSİYONEL geçici şifre. İstemci parola
+     ÜRETMEZ; sunucudaki kuralla aynı biçim denetimi yapılır
+     (dogrulama.ts GECICI_SIFRE_MIN / GECICI_SIFRE_MAKS). */
+  var UYE_EKLE_SIFRE_MIN = 10;
+  var UYE_EKLE_SIFRE_MAKS = 72;
+  var UYE_EKLE_BOSLUK = /\s/;
+  var UYE_EKLE_KONTROL = /[\u0000-\u001f\u007f]/;
   var pilotEkipIstegi = null;
 
   /* Ekip üye ekleme kapısı: pilot mod + açık pilot oturum + dar ekip kapısı
@@ -4009,6 +4103,17 @@
       uyeEkleAlanHata(form, 'adSoyad', 'Ad soyad 2–120 karakter olmalı.');
       return;
     }
+    /* FAZ-4.1b: geçici şifre OPSİYONEL. KIRPILMAZ (kırpma parolayı
+       değiştirirdi); yalnız tamamen boş/boşluk ise "verilmemiş" sayılır. */
+    var sifreHam = String(form.elements.geciciSifre ? form.elements.geciciSifre.value : '');
+    var geciciSifre = (sifreHam.trim() === '') ? '' : sifreHam;
+    if (geciciSifre && (geciciSifre.length < UYE_EKLE_SIFRE_MIN ||
+      geciciSifre.length > UYE_EKLE_SIFRE_MAKS ||
+      UYE_EKLE_BOSLUK.test(geciciSifre) || UYE_EKLE_KONTROL.test(geciciSifre))) {
+      uyeEkleAlanHata(form, 'geciciSifre',
+        'Geçici şifre 10–72 karakter olmalı ve boşluk içermemelidir.');
+      return;
+    }
     var secili = [];
     Array.prototype.forEach.call(form.querySelectorAll('.uye-ekle-isyeri:checked'), function (kutu) {
       secili.push(String(kutu.value || '').toLowerCase());
@@ -4056,16 +4161,24 @@
       belge_bitis: belge || null,
       isyeri_ids: secili,
       baslangic_tarihi: bas || null,
-      bitis_tarihi: bit || null
+      bitis_tarihi: bit || null,
+      /* FAZ-4.1b: boşsa null → sunucu şifre belirleme e-postası yolunu kullanır. */
+      gecici_sifre: geciciSifre || null
     }).then(function (sonuc) {
       bitir();
       if (!sonuc || sonuc.tamam !== true) {
         uyariGoster('uyeEkleUyari', 'Üye eklenemedi; lütfen yeniden deneyin.');
         return null;
       }
+      /* Şifre alanı BAŞARI ANINDA temizlenir; değer bildirime, localStorage'a
+         veya herhangi bir kayda YAZILMAZ. */
+      if (form.elements.geciciSifre) { form.elements.geciciSifre.value = ''; }
       diyalogKapat(el('uyeEkleDiyalog'));
+      var sifreNotu = (geciciSifre && sonuc.epostaGonderildi !== true)
+        ? ' Geçici şifre tanımlandı; üye ilk girişte yeni şifresini belirleyecek.'
+        : ' Şifre belirleme bağlantısı e-posta ile gönderildi.';
       B.bildir('Üye eklendi: ' + secim.ad + ' · ' + B.sayi(secili.length) +
-        ' işyeri. Şifre belirleme bağlantısı e-posta ile gönderildi.', 'basari');
+        ' işyeri.' + sifreNotu, 'basari');
       return pilotEkipListesiYenile(true);
     }, function (hata) {
       bitir();
@@ -4751,6 +4864,44 @@
       ciz();
     });
 
+    /* FAZ-4.3: HAZIR ÇALIŞMA PLANI (GENEL-02). Maddeler seçili işyeri + yıla
+       standart plan faaliyeti olarak eklenir; aynı yıl içinde aynı faaliyet
+       varsa atlanır (mükerrer yükleme yok). Yazma yetkisi `yetki.js`
+       sarmalayıcısındadır: salt okunur rolde çağrı reddedilir, onay gereken
+       durumda talep kuyruğa gider. */
+    formuBagla('planHazirForm', function (form) {
+      var veriForm = formVerisi(form);
+      if (!veriForm.isyeriId) { uyariGoster('planHazirUyari', 'İşyeri seçilmeli.'); return; }
+      if (!veriForm.kod) { uyariGoster('planHazirUyari', 'Şablon seçilmeli.'); return; }
+      var yil = Number(veriForm.yil);
+      if (!yil || yil < 1990 || yil > 2100) {
+        uyariGoster('planHazirUyari', 'Plan yılı 1990-2100 arasında olmalı.');
+        return;
+      }
+      var sonuc = D.planSablonUygula(veriForm.isyeriId, yil, veriForm.kod);
+      diyalogKapat(el('planHazirDiyalog'));
+      if (sonuc && sonuc.bekliyor) {
+        B.bildir('Hazır çalışma planı talebi onay kuyruğuna gönderildi.' +
+          onayMerciiMetni(veriForm.isyeriId), 'uyari');
+        ciz();
+        return;
+      }
+      /* Tablo seçili işyeri ve yıla alınır; eklenen maddeler hemen görünür. */
+      UI.kapsam = sonuc.isyeriId || UI.kapsam;
+      UI.planYili = String(sonuc.yil || yil);
+      UI.planAy = '';
+      UI.planDurum = '';
+      UI.planSecim = {};
+      B.bildir(sonuc.eklenen + ' plan faaliyeti eklendi.' +
+        (sonuc.atlanan ? ' ' + sonuc.atlanan + ' faaliyet aynı yıl içinde zaten vardı, atlandı.' : ''),
+        sonuc.eklenen ? 'basari' : 'uyari');
+      ciz();
+    });
+    ['planHazirIsyeri', 'planHazirYil', 'planHazirSablon'].forEach(function (alanId) {
+      var alan = el(alanId);
+      if (alan) { alan.addEventListener('change', planHazirOnizleme); }
+    });
+
     kazaFormuBagla();
 
     formuBagla('tespitForm', function (form) {
@@ -5301,7 +5452,12 @@
      eşitler (`kapsam.kurum`). Ad değiştiyse ekran bir kez yeniden çizilir;
      okuma başarısızsa eski kurum adı TEMİZLENİR (fail-closed) ve önceki
      oturumdan kalan işyeri seçimi (`UI.kapsam`) görünür kapsamda değilse
-     boşaltılır. */
+     boşaltılır.
+
+     FAZ-4.1c: `isg_uyelik_isyeri` atamaları da okunur (`kapsam.atama`) ve
+     `isg_isyeri` eşitlemesinden SONRA yerel kapsama yazılır; böylece
+     kullanıcı "İşyeri atamanız bulunmuyor" ekranından panele kendiliğinden
+     geçer. Atama okuması başarısızsa kapsam genişletilmez. */
   function pilotKapsamOkuTetikle() {
     var b = ISG.bulut;
     var pilot = b && b.pilot;
@@ -5321,11 +5477,26 @@
         var secimTemizlendi = kapsamSeciminiDogrula();
         if (kurumDegisti || secimTemizlendi || ekDegisim) { ciz(); }
       };
-      if (typeof pilot.isyeriEsitle !== 'function') { yenile(false); return; }
+      /* FAZ-4.1c: sıra garantidir — önce `isg_isyeri` satırları yerel işyeri
+         listesiyle eşitlenir (yerel kimlikler doğar), SONRA kullanıcının
+         `isg_uyelik_isyeri` atamaları yerel işyeri kimliklerine çevrilip
+         kapsam (`kullanicilar[].isyerleri`) tazelenir; ikisinden biri
+         değiştiyse ekran bir kez yeniden çizilir. Atama okuması başarısızsa
+         `kapsam.atama` null gelir ve kapsam DEĞİŞTİRİLMEZ (fail-closed). */
+      var atamalariEsitle = function (isyeriDegisti) {
+        if (typeof pilot.atamaEsitle !== 'function') {
+          yenile(isyeriDegisti); return;
+        }
+        var atamalar = (kapsam && Array.isArray(kapsam.atama)) ? kapsam.atama : null;
+        pilot.atamaEsitle(atamalar).then(function (atamaSonucu) {
+          yenile(isyeriDegisti || !!(atamaSonucu && atamaSonucu.degisti));
+        }, function () { yenile(isyeriDegisti); });
+      };
+      if (typeof pilot.isyeriEsitle !== 'function') { atamalariEsitle(false); return; }
       var satirlar = (kapsam && Array.isArray(kapsam.isyeri)) ? kapsam.isyeri : null;
       pilot.isyeriEsitle(satirlar).then(function (sonuc) {
-        yenile(!!(sonuc && sonuc.degisen > 0));
-      }, function () { yenile(false); });
+        atamalariEsitle(!!(sonuc && sonuc.degisen > 0));
+      }, function () { atamalariEsitle(false); });
     }, function () {
       /* FAZ-3.11 (fail-closed): kapsam okunamadı; önceki oturumdan kalan
          kurum adı başlıkta/kurum şeridinde bırakılmaz. */

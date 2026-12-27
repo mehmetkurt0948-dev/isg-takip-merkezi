@@ -1218,6 +1218,175 @@
     });
   }
 
+  /* ---------- FAZ-4.1c: `isg_uyelik_isyeri` atama eşitlemesi ---------------
+
+     `ekip-uye-ekle` Edge Function'ı üyeyi `isg_uyelik` + `isg_uyelik_isyeri`
+     satırlarıyla oluşturur; ancak yerel kapsam (`kullanicilar[].isyerleri`)
+     yalnız yerel hesap kaydından okunur (`yetki.js` `kapsamHesapla`). Bu blok
+     oturumdaki kullanıcının KENDİ atamalarını okuyup yerel kapsama çevirir:
+
+       · Sorgu `user_id = <oturumdaki auth uid>` süzgeciyle gider; kimlik
+         ÇAĞIRANDAN ALINMAZ (`pilotKullaniciKimligi`). RLS aynı sınırı ayrıca
+         çizer (çift kilit).
+       · K-4 kuralı birebir uygulanır (04 `isg_erisim_var`): veri erişimi
+         (`erisim_izni`) ve görevlendirme (`aktif_gorevlendirme`) AYRI
+         bayraklardır, ikisi de `true` olmalıdır; tarih aralığı bugünü
+         kapsamalıdır (boş = sınırsız).
+       · `isyeri_id` (uuid) → yerel işyeri `id` eşlemesi `pilotIsyeriEsitle()`
+         sonrası yerel kayıtların `bulutUuid` bağı ve eşleme defteriyle
+         yapılır; karşılığı olmayan atama kapsam ÜRETMEZ (fail-closed).
+       · Boş liste kapsamı GENİŞLETMEZ: atama yoksa ya da okuma başarısızsa
+         kapsam boş kalır. `tumIsyerleri` bu yoldan AÇILMAZ.
+     Kapılar: pilot mod kapalı / pilot oturum yok / yerel katman hazır değil →
+     istek atılmaz, `null` döner (eski mod davranışı bit-bit korunur). */
+
+  var PILOT_ATAMA_SORGUSU =
+    '?select=isyeri_id,erisim_izni,aktif_gorevlendirme,baslangic_tarihi,bitis_tarihi';
+  /* Sunucu `date` sütunu tam `YYYY-AA-GG` döner; kesme (slice) YAPILMAZ:
+     kırpma `2026-13-99x` gibi bozuk değeri geçerli tarih gibi gösterirdi. */
+  var PILOT_TARIH_DESENI = /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/;
+
+  /* Bugünün YEREL tarihi (YYYY-AA-GG): sunucudaki `current_date` kuralının
+     istemci karşılığı. Saat dilimi kayması olmasın diye yerel gün alınır. */
+  function pilotBugun() {
+    var d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') +
+      '-' + String(d.getDate()).padStart(2, '0');
+  }
+
+  /* K-4 süzgeci: iki bayrak AYRI ve ikisi de `true`; tarih aralığı bugünü
+     kapsar (`baslangic_tarihi <= bugün <= bitis_tarihi`, boş = sınırsız).
+     Biçimi bozuk tarih ya da eksik bayrak satırı REDDEDİLİR (fail-closed). */
+  function pilotAtamaGecerliMi(satir, bugun) {
+    if (!satir || typeof satir !== 'object') { return false; }
+    if (satir.erisim_izni !== true) { return false; }
+    if (satir.aktif_gorevlendirme !== true) { return false; }
+    var bas = String(satir.baslangic_tarihi || '').trim();
+    var bit = String(satir.bitis_tarihi || '').trim();
+    if (bas && !PILOT_TARIH_DESENI.test(bas)) { return false; }
+    if (bit && !PILOT_TARIH_DESENI.test(bit)) { return false; }
+    if (bas && bas > bugun) { return false; }
+    if (bit && bit < bugun) { return false; }
+    return true;
+  }
+
+  /* K-4'ten geçen atamaların `isyeri_id` (uuid) listesi: sıra korunur,
+     tekrar ayıklanır, uuid olmayan değer yok sayılır. */
+  function pilotGecerliIsyeriUuidleri(satirlar) {
+    var bugun = pilotBugun();
+    var liste = [];
+    (Array.isArray(satirlar) ? satirlar : []).forEach(function (satir) {
+      if (!pilotAtamaGecerliMi(satir, bugun)) { return; }
+      var uuid = String(satir.isyeri_id || '').trim().toLowerCase();
+      if (!PILOT_UUID_DESENI.test(uuid)) { return; }
+      if (liste.indexOf(uuid) < 0) { liste.push(uuid); }
+    });
+    return liste;
+  }
+
+  /* Oturumdaki YEREL kullanıcı kimliği (`pilot-<auth uid>`); pilot yansıması
+     olmayan oturumda boş döner. */
+  function pilotYerelKullaniciKimligi() {
+    var o = oturumAl();
+    if (!o || !o.kullaniciId) { return ''; }
+    var kayit = null;
+    try {
+      if (ISG.depo && typeof ISG.depo.kullaniciBul === 'function') {
+        kayit = ISG.depo.kullaniciBul(o.kullaniciId);
+      }
+    } catch (hata) {
+      kayit = null;
+    }
+    if (!kayit || kayit.pilot !== true) { return ''; }
+    return String(kayit.id || '');
+  }
+
+  /* `isg_uyelik_isyeri.isyeri_id` (uuid) → yerel işyeri `id`.
+     Kaynak sırası: yerel kayıttaki kalıcı bağ (`bulutUuid`), sonra yerel↔uuid
+     defteri (`isgtakip.pilot.esleme`). Bulut satırının yerel karşılığı YOKSA
+     kimlik üretilmez: eşleşmeyen atama kapsam dışı kalır (fail-closed). */
+  function pilotYerelIsyeriKimlikleri(isyeriUuidleri) {
+    var yerel = (typeof ISG !== 'undefined' && ISG && ISG.depo &&
+      typeof ISG.depo.al === 'function') ? ISG.depo.al() : null;
+    var isyerleri = (yerel && Array.isArray(yerel.isyerleri)) ? yerel.isyerleri : [];
+    var defter = pilotEslemeOku();
+    var sonuc = [];
+    (Array.isArray(isyeriUuidleri) ? isyeriUuidleri : []).forEach(function (ham) {
+      var uuid = String(ham || '').trim().toLowerCase();
+      if (!PILOT_UUID_DESENI.test(uuid)) { return; }
+      var kayit = isyerleri.filter(function (isyeri) {
+        return isyeri &&
+          String(isyeri.bulutUuid || '').trim().toLowerCase() === uuid;
+      })[0] || null;
+      var yerelId = kayit ? String(kayit.id || '') : '';
+      if (!yerelId) {
+        Object.keys(defter).forEach(function (anahtar) {
+          if (yerelId) { return; }
+          if (String(defter[anahtar] || '').toLowerCase() !== uuid) { return; }
+          var varMi = isyerleri.some(function (isyeri) {
+            return isyeri && String(isyeri.id) === anahtar;
+          });
+          if (varMi) { yerelId = anahtar; }
+        });
+      }
+      if (yerelId && sonuc.indexOf(yerelId) < 0) { sonuc.push(yerelId); }
+    });
+    return sonuc;
+  }
+
+  /* Oturumdaki kullanıcının kendi `isg_uyelik_isyeri` satırları (tek okuma).
+     Pilot yansıması yoksa istek atılmaz, boş liste döner. */
+  function pilotAtamaSatirlariOku() {
+    var kullanici = String(pilotKullaniciKimligi() || '').trim();
+    if (!kullanici) { return Promise.resolve([]); }
+    return pilotListele('isg_uyelik_isyeri',
+      PILOT_ATAMA_SORGUSU + '&user_id=eq.' + encodeURIComponent(kullanici));
+  }
+
+  /* FAZ-4.1c: atama satırlarını yerel kapsama eşitler.
+     `atamaSatirlari` verilmezse (`kapsamOku()` sonucu taşınmadıysa) okuma
+     burada yapılır; verilmişse İKİNCİ istek atılmaz. `null` = okuma başarısız
+     → kapsam DEĞİŞTİRİLMEZ (fail-closed; sunucudan doğrulanmamış erişim
+     yazılmaz). Dönüş: Promise<{ atanan, degisti, hata } | null>. */
+  function pilotAtamaEsitle(atamaSatirlari) {
+    if (!pilotModu() || !pilotToken()) { return Promise.resolve(null); }
+    var yerel = (typeof ISG !== 'undefined' && ISG && ISG.depo) ? ISG.depo : null;
+    if (!yerel || typeof yerel.pilotAtamaEsitle !== 'function') {
+      return Promise.resolve(null);
+    }
+    var hazirlik;
+    if (Array.isArray(atamaSatirlari)) {
+      hazirlik = Promise.resolve(atamaSatirlari);
+    } else if (atamaSatirlari === null) {
+      /* Okuma başarısız (çağıran `null` geçti): genişletme yok. */
+      return Promise.resolve({ atanan: 0, degisti: false, hata: true });
+    } else {
+      hazirlik = pilotAtamaSatirlariOku().then(function (gelen) {
+        return Array.isArray(gelen) ? gelen : [];
+      }, function () { return null; });
+    }
+    return hazirlik.then(function (gelen) {
+      if (!Array.isArray(gelen)) {
+        return { atanan: 0, degisti: false, hata: true };
+      }
+      var kimlik = pilotYerelKullaniciKimligi();
+      if (!kimlik) { return { atanan: 0, degisti: false, hata: true }; }
+      var yerelIds = pilotYerelIsyeriKimlikleri(pilotGecerliIsyeriUuidleri(gelen));
+      var sonuc;
+      try {
+        sonuc = yerel.pilotAtamaEsitle(kimlik, yerelIds) || {};
+      } catch (hata) {
+        /* Yerel yazma başarısız (kota vb.): kapsam değişmedi, hata yutulur. */
+        return { atanan: 0, degisti: false, hata: true };
+      }
+      return {
+        atanan: Number(sonuc.atanan) || 0,
+        degisti: sonuc.degisti === true,
+        hata: false
+      };
+    });
+  }
+
   /* ---------- FAZ-3.11: OSGB adı → yerel `ayarlar.kurum` ---------------------
 
      Başlık (`sayfalar.js` sayfaBaslik) ve kurum şeridi yerel `ayarlar.kurum`
@@ -1235,11 +1404,15 @@
   function pilotKurumAdi(osgbSatirlari) {
     var kimlik = String(pilotOsgbKimligi() || '').trim();
     if (!kimlik) { return ''; }
+    /* FAZ-4.3: uuid karşılaştırması büyük/küçük harf duyarsızdır. Sunucu
+       satırı `ABC...` döndürse bile oturumdaki `abc...` kimliğiyle eşleşir;
+       aksi hâlde kurum adı eşleşmez ve başlıkta "belirtilmedi" görünürdü. */
+    var kimlikKucuk = kimlik.toLowerCase();
     var liste = Array.isArray(osgbSatirlari) ? osgbSatirlari : [];
     for (var i = 0; i < liste.length; i += 1) {
       var satir = liste[i];
       if (!satir || typeof satir !== 'object') { continue; }
-      if (String(satir.id || '').trim() !== kimlik) { continue; }
+      if (String(satir.id || '').trim().toLowerCase() !== kimlikKucuk) { continue; }
       if (satir.aktif === false) { continue; }
       return String(satir.ad || '').trim();
     }
@@ -1255,25 +1428,38 @@
     return yerel.pilotKurumEsitle({ osgbId: kimlik, ad: ad }) || bos;
   }
 
-  /* Pilot oturum açıldıktan sonraki ilk tablo okuması: `isg_osgb` ve
-     `isg_isyeri`. RLS zaten yalnız aktif kullanıcının kapsamını gösterir;
-     sorgu ayrıca `aktif=eq.true` süzer.
-     Dönüş: Promise<{ osgb, isyeri, kurum }>.
+  /* Pilot oturum açıldıktan sonraki ilk tablo okuması: `isg_osgb`,
+     `isg_isyeri` ve (FAZ-4.1c) oturumdaki kullanıcının kendi
+     `isg_uyelik_isyeri` atamaları. RLS zaten yalnız aktif kullanıcının
+     kapsamını gösterir; `isg_osgb`/`isg_isyeri` sorguları ayrıca
+     `aktif=eq.true` süzer.
+     Dönüş: Promise<{ osgb, isyeri, atama, kurum }>.
 
      FAZ-3.11: okunan `isg_osgb` satırlarından oturumdaki `osgb_id` ile
      eşleşen satırın adı yerel `ayarlar.kurum` alanına eşitlenir; eşleşme
-     yoksa eski değer temizlenir (fail-closed). */
+     yoksa eski değer temizlenir (fail-closed).
+
+     FAZ-4.1c: `atama` K-4 süzgecinden GEÇMEMİŞ ham satırlardır; süzgeç
+     `pilotAtamaEsitle()` içinde uygulanır. Bu okumanın hatası kapsam
+     okumasını DÜŞÜRMEZ (kurum adı ve işyeri eşitlemesi sürer): `atama`
+     `null` kalır ve çağıran yerel kapsamı DEĞİŞTİRMEZ (fail-closed). */
   function pilotKapsamOku() {
     if (!pilotModu()) {
       return Promise.reject(pilotGecersizHata('Pilot mod kapalı.', 'pilot_yok'));
     }
     return Promise.all([
       pilotListele('isg_osgb', PILOT_OSGB_SORGUSU),
-      pilotListele('isg_isyeri', PILOT_ISYERI_SORGUSU)
+      pilotListele('isg_isyeri', PILOT_ISYERI_SORGUSU),
+      pilotAtamaSatirlariOku().then(function (satirlar) {
+        return Array.isArray(satirlar) ? satirlar : null;
+      }, function () { return null; })
     ]).then(function (sonuc) {
       var osgb = Array.isArray(sonuc[0]) ? sonuc[0] : [];
       var isyeri = Array.isArray(sonuc[1]) ? sonuc[1] : [];
-      var kapsam = { osgb: osgb, isyeri: isyeri, kurum: pilotKurumEsitle(osgb) };
+      var atama = Array.isArray(sonuc[2]) ? sonuc[2] : null;
+      var kapsam = {
+        osgb: osgb, isyeri: isyeri, atama: atama, kurum: pilotKurumEsitle(osgb)
+      };
       pilotSonKapsam = kapsam;
       return kapsam;
     });
@@ -1366,6 +1552,9 @@
        · sunucu hata gövdesini TAŞIMAZ (H.8-C), 401'de en fazla BİR kez
          `pilotTokenYenile()` dener,
        · gizli sunucu anahtarı, parola ya da token ÜRETMEZ/SAKLAMAZ/LOGlamaz.
+     FAZ-4.1b: yöneticinin formda yazdığı OPSİYONEL `gecici_sifre` yalnız
+     biçim denetiminden geçirilip gövdeye taşınır; üretilmez, saklanmaz,
+     loglanmaz ve sunucu yanıtından geri OKUNMAZ.
      Pilot mod kapalıyken veya oturum yokken HİÇ istek oluşmaz (fail-closed). */
   var PILOT_EKIP_YOLU = '/functions/v1/ekip-uye-ekle';
   var PILOT_EKIP_ROLLERI = ['yonetici', 'yetkili', 'goruntuleyici'];
@@ -1373,6 +1562,12 @@
   var PILOT_EKIP_SINIFLARI = ['A', 'B', 'C'];
   var PILOT_EKIP_EPOSTA = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
   var PILOT_EKIP_TARIH = /^\d{4}-\d{2}-\d{2}$/;
+  /* FAZ-4.1b: geçici şifre sınırları sunucudaki kuralla aynıdır
+     (dogrulama.ts GECICI_SIFRE_MIN / GECICI_SIFRE_MAKS). */
+  var PILOT_EKIP_SIFRE_MIN = 10;
+  var PILOT_EKIP_SIFRE_MAKS = 72;
+  var PILOT_EKIP_BOSLUK = /\s/;
+  var PILOT_EKIP_KONTROL = /[\u0000-\u001f\u007f]/;
 
   /* İstek gövdesi: YALNIZ beyaz listedeki alanlar, 02 şemasına uygun adlarla.
      Geçersiz paket `null` döner ve istek HİÇ atılmaz (sunucu yine doğrular). */
@@ -1386,6 +1581,10 @@
     var belge = govde.belge_bitis ? String(govde.belge_bitis).trim() : '';
     var bas = govde.baslangic_tarihi ? String(govde.baslangic_tarihi).trim() : '';
     var bitis = govde.bitis_tarihi ? String(govde.bitis_tarihi).trim() : '';
+    /* FAZ-4.1b: `gecici_sifre` KIRPILMAZ (kırpma parolayı değiştirirdi);
+       yalnız tamamen boş/boşluk ise "verilmemiş" sayılır. */
+    var sifreHam = (typeof govde.gecici_sifre === 'string') ? govde.gecici_sifre : '';
+    var geciciSifre = (sifreHam.trim() === '') ? '' : sifreHam;
     if (!eposta || eposta.length > 254 || !PILOT_EKIP_EPOSTA.test(eposta)) { return null; }
     if (adSoyad.length < 2 || adSoyad.length > 120) { return null; }
     if (PILOT_EKIP_ROLLERI.indexOf(rol) < 0) { return null; }
@@ -1415,11 +1614,18 @@
       isyeriIds.push(kimlik);
     }
     if (!isyeriIds.length || isyeriIds.length > 50) { return null; }
+    if (geciciSifre) {
+      if (geciciSifre.length < PILOT_EKIP_SIFRE_MIN || geciciSifre.length > PILOT_EKIP_SIFRE_MAKS) { return null; }
+      if (PILOT_EKIP_BOSLUK.test(geciciSifre) || PILOT_EKIP_KONTROL.test(geciciSifre)) { return null; }
+    }
     var paket = {
       eposta: eposta, ad_soyad: adSoyad, rol: rol,
       nitelik: nitelik || null, uzman_sinifi: sinif || null, belge_bitis: belge || null,
       isyeri_ids: isyeriIds,
-      baslangic_tarihi: bas || null, bitis_tarihi: bitis || null
+      baslangic_tarihi: bas || null, bitis_tarihi: bitis || null,
+      /* FAZ-4.1b: boş bırakıldıysa null gider → sunucu davet e-postası yolunu
+         kullanır. Doluysa yöneticinin verdiği geçici şifre taşınır. */
+      gecici_sifre: geciciSifre || null
     };
     /* `osgb_id` ÇAĞIRANDAN ALINMAZ: oturumdaki OSGB kimliği eklenir.
        osgbMuduru için sunucu bu alanı zaten YOK SAYAR; sistemYoneticisi
@@ -1439,9 +1645,11 @@
   }
 
   /* Ekip üyesi ekleme: POST /functions/v1/ekip-uye-ekle.
-     Dönüş: Promise<{ tamam, rol, isyeriSayisi }>. 401'da token yenileme TEK
-     noktadan (`pilotIstekYenilemeli`) yapılır; ikinci 401 `oturum_yok` ile
-     kapanır. Sunucu yanıtındaki fazla alanlar çağırana TAŞINMAZ. */
+     Dönüş: Promise<{ tamam, rol, isyeriSayisi, epostaGonderildi }>. 401'da token
+     yenileme TEK noktadan (`pilotIstekYenilemeli`) yapılır; ikinci 401
+     `oturum_yok` ile kapanır. Sunucu yanıtındaki fazla alanlar çağırana
+     TAŞINMAZ; `epostaGonderildi` yalnız "şifre belirleme e-postası gönderildi
+     mi" bilgisidir, parola yanıttan HİÇ okunmaz. */
   function pilotEkipUyeEkle(govde) {
     if (!pilotModu()) {
       return Promise.reject(pilotGecersizHata('Pilot mod kapalı.', 'pilot_yok'));
@@ -1456,7 +1664,9 @@
       return {
         tamam: govdeYanit.tamam === true,
         rol: String(uye.rol || ''),
-        isyeriSayisi: Number(uye.isyeri_sayisi) || 0
+        isyeriSayisi: Number(uye.isyeri_sayisi) || 0,
+        /* FAZ-4.1b: geçici şifre verildiyse sunucu e-posta göndermez. */
+        epostaGonderildi: govdeYanit.davet === true
       };
     });
   }
@@ -3152,6 +3362,10 @@
       /* FAZ-3.6: bulut `isg_isyeri` satırları ↔ yerel işyerleri listesi
          eşitlemesi. `isyeriListele` (genel passthrough) imzası DEĞİŞMEDİ. */
       isyeriEsitle: pilotIsyeriEsitle,
+      /* FAZ-4.1c: `isg_uyelik_isyeri` atamaları → yerel kullanıcı kapsamı
+         (`kullanicilar[].isyerleri`). K-4 süzgeci + fail-closed; satırlar
+         verilmezse bir kez okunur. */
+      atamaEsitle: pilotAtamaEsitle,
       /* Kullanıcıya giden hata metni TEK KAPIDAN (H.8-C): sunucu gövdesi
          taşınmaz. Arayüz katmanı bulut hatasını buradan metne çevirir. */
       hataMetni: guvenliHataMesaji,

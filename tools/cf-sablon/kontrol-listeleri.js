@@ -47,7 +47,7 @@
         { no: 6, madde: "Gebe, yeni doğum yapmış ve genç çalışan özel durum kayıtları", isaret: "", dayanak: "6331 s.K. m.15 / İlgili yönetmelikler" },
         { no: 7, madde: "Meslek hastalığı ve işe bağlı sağlık sorunu bildirim kayıtları", isaret: "", dayanak: "6331 s.K. m.14" },
         { no: 8, madde: "Sağlık verilerinin saklanması ve yetkisiz erişime karşı korunması kontrolü", isaret: "", dayanak: "KVKK ve 6331 s.K. m.15" },
-        { no: 9, madde: "İlkyardımcı belgelerinin geçerlilik süresi ve yenileme eğitimi takibi", isaret: "", dayanak: "İlkyardın Yön. / Belge geçerlilik ve yenileme süresi" },
+        { no: 9, madde: "İlkyardımcı belgelerinin geçerlilik süresi ve yenileme eğitimi takibi", isaret: "", dayanak: "İlkyardım Yön. / Belge geçerlilik ve yenileme süresi" },
         { no: 10, madde: "İş kazası veya meslek hastalığı sonrası işe dönüş muayenesi", isaret: "", dayanak: "İşyeri Hekimi Yön. / İşe dönüşte" },
         { no: 11, madde: "Uzun süreli hastalık ve tedavi sonrası işe dönüş muayenesi", isaret: "", dayanak: "İşyeri Hekimi Yön. / İşe dönüşte" },
         { no: 12, madde: "Özel politika gerektiren gruplar (çocuk, genç, gebe, emziren) için 6 aylık periyotlu muayene takibi", isaret: "", dayanak: "6331 s.K. m.15 / İşyeri Hekimi Yön. / 6 aylık periyot" },
@@ -121,7 +121,7 @@
         { no: 3, madde: "Ortam ölçümlerinin (gürültü, toz, kimyasal) yenilenmesi", isaret: "", dayanak: "İş Hijyeni Ölçüm Yön. / Risk değerlendirmesine göre" },
         { no: 4, madde: "Kişisel koruyucu donanım ihtiyaç ve teslim güncellemesi", isaret: "", dayanak: "KKD Yön. m.8 / Sürekli" },
         { no: 5, madde: "İSG kurulları kararlarının uygulama takibi", isaret: "", dayanak: "İSG Kurulları Yön. m.11" },
-        { no: 6, madde: "İlkyardımcı sayısının korunması ve belge geçerlilik sürelerinin takibi", isaret: "", dayanak: "İlkyardın Yön. / Çalışan sayısına göre ilkyardımcı" },
+        { no: 6, madde: "İlkyardımcı sayısının korunması ve belge geçerlilik sürelerinin takibi", isaret: "", dayanak: "İlkyardım Yön. / Çalışan sayısına göre ilkyardımcı" },
         { no: 7, madde: "Özel politika gerektiren grupların 6 aylık periyotlu sağlık muayeneleri", isaret: "", dayanak: "İşyeri Hekimi Yön. / 6 aylık periyot" },
         { no: 8, madde: "İş ekipmanı periyodik kontrollerinin İSG-KATİP sözleşmesiyle yetkili kuruluşa yaptırılması", isaret: "", dayanak: "İş Ekipmanları Yön. m.7 / İSG-KATİP sözleşmesi" },
         { no: 9, madde: "Destek elemanı ve acil durum ekibi görevlendirmelerinin güncellenmesi", isaret: "", dayanak: "6331 s.K. m.3, 11 / Görevlendirme güncellemesi" }

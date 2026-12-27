@@ -59,6 +59,27 @@
           OSGB A → çıkış → OSGB B geçişinde önceki OSGB'nin adı, işyeri ve
           seçili kapsamı (`UI.kapsam`) ekranda kalmaz.
 
+   FAZ-4.1c (`isg_uyelik_isyeri` → yerel kapsam) regresyonları:
+     T20) `yetkili` (İSG Uzmanı) girişinde K-4'e uyan atama (`erisim_izni`
+          ve `aktif_gorevlendirme` ayrı ayrı true + tarih aralığı bugünü
+          kapsıyor) yerel `kullanicilar[].isyerleri` kapsamına yazılır:
+          "İşyeri atamanız bulunmuyor" ekranı kalkar, panel açılır,
+          `degistirebilir(işyeriId)` atanan işyerinde true olur. Eksik bayrak,
+          süresi geçmiş / başlamamış / biçimi bozuk tarihli ya da yerelde
+          karşılığı olmayan atama REDDEDİLİR (K-4 + fail-closed). Eşitleme
+          idempotenttir; atama okuması başarısızken kapsam genişlemez.
+          OSGB Müdürü, Sistem Yöneticisi, İşyeri Yetkilisi ve Görüntüleyici
+          davranışı ile K-03=A kilidi bozulmaz.
+
+   FAZ-4.3 (kurum şeridi + uuid harf duyarsızlığı) regresyonları:
+     T21) `isg_osgb.id` büyük harf döndüğünde oturumdaki küçük harfli
+          `osgb_id` ile eşleşme korunur; kurum adı eşitlenir, başlıkta
+          "belirtilmedi" görünmez.
+     T22) Kurumu yönetemeyen rol (OSGB Müdürü) kurum şeridinde yalnız
+          "belirtilmedi" görür; sahip olmadığı "Kurum adını düzenle"
+          düğmesine yönlendirilmez. Kurumu yönetebilen rol (Sistem Yöneticisi)
+          yönlendirmeyi ve düğmeyi görmeye devam eder.
+
    Çalıştırma: node test/p3_pilot_tablo_sync_test.js */
 const fs = require('fs');
 const path = require('path');
@@ -189,6 +210,9 @@ function pencereKur(secenek) {
     osgb401Kalici: false,
     /* Defter kaybı çözümlemesi (T3b) için `ad=eq.` aramasının sonucu. */
     aramaSatirlari: [],
+    /* FAZ-4.1c: oturumdaki kullanıcının `isg_uyelik_isyeri` atamaları. */
+    isyeriAtamaSatirlari: [],
+    atamaDurum: 200,
     izDurum: 201
   };
   pencere.fetch = function (adres, istek) {
@@ -205,6 +229,14 @@ function pencereKur(secenek) {
       return Promise.resolve(yanitla(durum.tokenGovde, durum.tokenDurum));
     }
     if (url.indexOf('/auth/v1/logout') >= 0) { return Promise.resolve(yanitla({}, 204)); }
+    /* FAZ-4.1c: atama okuması. `isg_uyelik` kontrolünden ÖNCE gelmeli:
+       `/rest/v1/isg_uyelik_isyeri` da `/rest/v1/isg_uyelik` ile başlar. */
+    if (url.indexOf('/rest/v1/isg_uyelik_isyeri') >= 0) {
+      if (durum.atamaDurum >= 400) {
+        return Promise.resolve(yanitla({ message: 'atama okunamadi' }, durum.atamaDurum));
+      }
+      return Promise.resolve(yanitla(durum.isyeriAtamaSatirlari, 200));
+    }
     if (url.indexOf('/rest/v1/isg_uyelik') >= 0) {
       return Promise.resolve(yanitla(durum.uyelikSatirlari, 200));
     }
@@ -1203,6 +1235,277 @@ async function pilotGiris(kurulum) {
   ok(q.ISG.ui.kapsam === '',
     'T19c: görünür kapsamda olmayan işyeri seçimi kapsam okumasında temizlendi',
     JSON.stringify(q.ISG.ui.kapsam));
+
+  /* --- T20: FAZ-4.1c — `isg_uyelik_isyeri` atamaları → yerel kapsam ---
+     `ekip-uye-ekle` üyeyi `isg_uyelik` + `isg_uyelik_isyeri` satırlarıyla
+     oluşturur; girişte bu atamalar okunup yerel `kullanicilar[].isyerleri`
+     alanına yazılmalıdır (K-4: iki bayrak ayrı + tarih aralığı). Bütün
+     kimlikler sentetiktir; canlı ağa istek gitmez. */
+  const ISYERI_C_UUID = '66666666-6666-4666-8666-666666666666';
+  const ISYERI_D_UUID = '77777777-7777-4777-8777-777777777777';
+  const BUGUN_20 = (function () {
+    const d = new Date();
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') +
+      '-' + String(d.getDate()).padStart(2, '0');
+  })();
+  const gecerliAtama20 = function (isyeriId) {
+    return {
+      isyeri_id: isyeriId, erisim_izni: true, aktif_gorevlendirme: true,
+      baslangic_tarihi: null, bitis_tarihi: null
+    };
+  };
+  const uyelik20 = function (rol, ek) {
+    return Object.assign({
+      id: 'uy-20-' + rol, user_id: AUTH_UID, osgb_id: OSGB_UUID, rol: rol,
+      nitelik: null, uzman_sinifi: null, belge_bitis: null, aktif: true
+    }, ek || {});
+  };
+  const ikiIsyeri20 = [
+    { id: ISYERI_UUID, osgb_id: OSGB_UUID, ad: 'Pilot İşyeri', tehlike_sinifi: 'tehlikeli', aktif: true },
+    { id: ISYERI_C_UUID, osgb_id: OSGB_UUID, ad: 'Atanmamış İşyeri', tehlike_sinifi: 'az', aktif: true }
+  ];
+
+  /* T20a: `yetkili` (İSG Uzmanı) — atandığı işyeri panelde açılır. */
+  const r = pencereKur();
+  r.durum.uyelikSatirlari = [uyelik20('yetkili', { nitelik: 'isgUzmani', uzman_sinifi: 'A' })];
+  r.durum.isyeriSatirlari = ikiIsyeri20;
+  r.durum.isyeriAtamaSatirlari = [gecerliAtama20(ISYERI_UUID)];
+  await pilotGiris(r);
+  await bekle(200);
+  const rIsyerleri = r.ISG.depo.al().isyerleri || [];
+  const rIsyeri = rIsyerleri.filter((i) => i && i.bulutUuid === ISYERI_UUID)[0];
+  const rAtanmayan = rIsyerleri.filter((i) => i && i.bulutUuid === ISYERI_C_UUID)[0];
+  const rKullanici = r.ISG.depo.kullaniciBul('pilot-' + AUTH_UID);
+  ok(!!rIsyeri && !!rAtanmayan && !!rKullanici &&
+    JSON.stringify(rKullanici.isyerleri) === JSON.stringify([rIsyeri.id]) &&
+    rKullanici.tumIsyerleri === false,
+    'T20a: yetkili girişinde isg_uyelik_isyeri ataması yerel isyerleri kapsamına yazıldı',
+    JSON.stringify({ kapsam: rKullanici && rKullanici.isyerleri, isyeri: rIsyeri && rIsyeri.id }));
+  ok(r.ISG.yetki.atamaYok() === false && r.ISG.yetki.kapsamda(rIsyeri.id) === true &&
+    r.ISG.yetki.degistirebilir(rIsyeri.id) === true &&
+    r.ISG.yetki.degistirebilir(rAtanmayan.id) === false,
+    'T20a: yetkili atandığı işyerinde değiştirebilir, atanmadığında değiştiremez',
+    JSON.stringify(r.ISG.yetki.kapsam()));
+  const rMetin20 = gorunumMetni(r);
+  ok(rMetin20.indexOf('İşyeri atamanız bulunmuyor') < 0 &&
+    String(r.doc.title).indexOf('Genel bakış') === 0,
+    'T20a: "İşyeri atamanız bulunmuyor" ekranı kalktı, panel otomatik açıldı',
+    String(r.doc.title));
+  const rGorunur20 = (r.ISG.yetki.gorunum().isyerleri || []).map((i) => i.ad);
+  ok(JSON.stringify(rGorunur20) === JSON.stringify(['Pilot İşyeri']),
+    'T20a: arayüzün gördüğü işyeri listesi yalnız atanan işyeri (atanmamış görünmüyor)',
+    JSON.stringify(rGorunur20));
+  r.pencere.location.hash = '#personel';
+  r.ISG.uygulama.ciz();
+  ok(gorunumMetni(r).indexOf('Erişim yok') < 0 &&
+    String(r.doc.title).indexOf('Personel listesi') === 0,
+    'T20a: yetkili atamasıyla veri ekranını açabiliyor (personel listesi)',
+    String(r.doc.title));
+  const atamaIstek20 = uclari(r.gunluk, '/rest/v1/isg_uyelik_isyeri')
+    .filter((k) => k.yontem === 'GET');
+  ok(atamaIstek20.length === 1 &&
+    /select=isyeri_id,erisim_izni,aktif_gorevlendirme,baslangic_tarihi,bitis_tarihi/.test(atamaIstek20[0].url) &&
+    atamaIstek20[0].url.indexOf('user_id=eq.' + AUTH_UID) >= 0 &&
+    atamaIstek20[0].basliklar.Authorization === 'Bearer ' + ILK_TOKEN,
+    'T20a: atama okuması oturumdaki kullanıcıya süzülüp Bearer token ile tek kez gitti',
+    atamaIstek20[0] && atamaIstek20[0].url);
+
+  /* T20b: K-4 — eksik bayrak, süresi geçmiş/başlamamış, bozuk tarih. */
+  const k4Durumlari20 = [
+    { etiket: 'erisim_izni=false', satir: { isyeri_id: ISYERI_UUID, erisim_izni: false, aktif_gorevlendirme: true } },
+    { etiket: 'aktif_gorevlendirme=false', satir: { isyeri_id: ISYERI_UUID, erisim_izni: true, aktif_gorevlendirme: false } },
+    { etiket: 'bitis_tarihi gecmis', satir: { isyeri_id: ISYERI_UUID, erisim_izni: true, aktif_gorevlendirme: true, bitis_tarihi: '2020-01-01' } },
+    { etiket: 'baslangic_tarihi gelecekte', satir: { isyeri_id: ISYERI_UUID, erisim_izni: true, aktif_gorevlendirme: true, baslangic_tarihi: '2999-01-01' } },
+    { etiket: 'bozuk tarih', satir: { isyeri_id: ISYERI_UUID, erisim_izni: true, aktif_gorevlendirme: true, bitis_tarihi: '2026-13-99x' } },
+    { etiket: 'bayraklar eksik', satir: { isyeri_id: ISYERI_UUID } }
+  ];
+  const k4Sonuc20 = [];
+  for (let i = 0; i < k4Durumlari20.length; i += 1) {
+    const sonucK4 = await r.ISG.bulut.pilot.atamaEsitle([k4Durumlari20[i].satir]);
+    k4Sonuc20.push({
+      etiket: k4Durumlari20[i].etiket,
+      atanan: sonucK4 && sonucK4.atanan,
+      kapsam: r.ISG.yetki.kapsam().length
+    });
+  }
+  ok(k4Sonuc20.every((s) => s.atanan === 0 && s.kapsam === 0),
+    'T20b: K-4 — eksik bayrak / süresi geçmiş / başlamamış / bozuk tarihli atama reddedildi',
+    JSON.stringify(k4Sonuc20));
+
+  /* T20c: bugünü kapsayan tarih aralığı geçerli (sınırlar dahil) + idempotent. */
+  const bugunAtama20 = await r.ISG.bulut.pilot.atamaEsitle([{
+    isyeri_id: ISYERI_UUID, erisim_izni: true, aktif_gorevlendirme: true,
+    baslangic_tarihi: BUGUN_20, bitis_tarihi: BUGUN_20
+  }]);
+  ok(!!bugunAtama20 && bugunAtama20.atanan === 1 &&
+    JSON.stringify(r.ISG.yetki.kapsam()) === JSON.stringify([rIsyeri.id]),
+    'T20c: bugünü kapsayan tarih aralığı geçerli (sınır günler dahil)',
+    JSON.stringify(bugunAtama20));
+  let kaydet20 = 0;
+  const depo20 = r.ISG.depo;
+  const kaydetAsil20 = depo20.kaydet;
+  depo20.kaydet = function () { kaydet20 += 1; return kaydetAsil20.apply(this, arguments); };
+  const tekrar20 = await r.ISG.bulut.pilot.atamaEsitle([gecerliAtama20(ISYERI_UUID)]);
+  depo20.kaydet = kaydetAsil20;
+  ok(!!tekrar20 && tekrar20.degisti === false && tekrar20.atanan === 1 && kaydet20 === 0 &&
+    rKullanici.tumIsyerleri === false,
+    'T20c: aynı atama ikinci kez yazılmadı (idempotent, depo.kaydet çağrılmadı)',
+    JSON.stringify({ tekrar: tekrar20, kaydet: kaydet20 }));
+  const eslesmeyen20 = await r.ISG.bulut.pilot.atamaEsitle([gecerliAtama20(ISYERI_D_UUID)]);
+  ok(!!eslesmeyen20 && eslesmeyen20.atanan === 0 && r.ISG.yetki.kapsam().length === 0,
+    'T20c: yerelde karşılığı olmayan isyeri_id kapsam üretmedi (fail-closed)',
+    JSON.stringify(eslesmeyen20));
+
+  /* T20d: atama okuması başarısızken kapsam DEĞİŞMEZ (genişleme yok). */
+  await r.ISG.bulut.pilot.atamaEsitle([gecerliAtama20(ISYERI_UUID)]);
+  r.durum.atamaDurum = 500;
+  r.ISG.uygulama.pilotKapsamOkuTetikle();
+  await bekle(240);
+  const kapsamSon20 = r.ISG.bulut.pilot.sonKapsam();
+  ok(!!kapsamSon20 && kapsamSon20.atama === null &&
+    JSON.stringify(r.ISG.yetki.kapsam()) === JSON.stringify([rIsyeri.id]) &&
+    uclari(r.gunluk, '/rest/v1/isg_osgb').length === 2,
+    'T20d: atama okuması başarısızken kurum/işyeri eşitlemesi sürdü, kapsam genişlemedi',
+    JSON.stringify({ atama: kapsamSon20 && kapsamSon20.atama, kapsam: r.ISG.yetki.kapsam() }));
+  r.durum.atamaDurum = 200;
+
+  /* T20e: rol kilitleri ve eski davranış bozulmadı. */
+  const s = pencereKur();
+  s.durum.uyelikSatirlari = [uyelik20('osgbMuduru')];
+  s.durum.isyeriSatirlari = ikiIsyeri20;
+  s.durum.isyeriAtamaSatirlari = [];
+  await pilotGiris(s);
+  await bekle(200);
+  const sKullanici = s.ISG.depo.kullaniciBul('pilot-' + AUTH_UID);
+  const sKapsam = s.ISG.yetki.kapsam();
+  ok(!!sKullanici && Array.isArray(sKullanici.isyerleri) && sKullanici.isyerleri.length === 0 &&
+    sKullanici.tumIsyerleri === false && sKapsam.length === 2 &&
+    s.ISG.yetki.saglikGoruntule() === false && s.ISG.yetki.saglikIzin('ekle') === false,
+    'T20e: OSGB Müdürü atamasız olsa da kurum kapsamını görür; K-03=A sağlık erişimi kapalı',
+    JSON.stringify({ kapsam: sKapsam }));
+
+  const t = pencereKur();
+  t.durum.uyelikSatirlari = [uyelik20('sistemYoneticisi')];
+  t.durum.isyeriSatirlari = ikiIsyeri20;
+  t.durum.isyeriAtamaSatirlari = [gecerliAtama20(ISYERI_UUID)];
+  await pilotGiris(t);
+  await bekle(200);
+  const tIsyerleri = t.ISG.depo.al().isyerleri || [];
+  const tC = tIsyerleri.filter((i) => i && i.bulutUuid === ISYERI_C_UUID)[0];
+  const tKapsam = t.ISG.yetki.kapsam();
+  ok(tKapsam.length === 2 && !!tC && t.ISG.yetki.degistirebilir(tC.id) === true &&
+    t.ISG.yetki.atamaYok() === false,
+    'T20e: Sistem Yöneticisi tüm işyerlerini görmeye devam ediyor (atama kapsamı daraltmadı)',
+    JSON.stringify(tKapsam));
+
+  const u = pencereKur();
+  u.durum.uyelikSatirlari = [uyelik20('yonetici')];
+  u.durum.isyeriSatirlari = ikiIsyeri20;
+  u.durum.isyeriAtamaSatirlari = [gecerliAtama20(ISYERI_C_UUID)];
+  await pilotGiris(u);
+  await bekle(200);
+  const uC = (u.ISG.depo.al().isyerleri || []).filter((i) => i && i.bulutUuid === ISYERI_C_UUID)[0];
+  ok(!!uC && JSON.stringify(u.ISG.yetki.kapsam()) === JSON.stringify([uC.id]) &&
+    u.ISG.yetki.degistirebilir(uC.id) === true && u.ISG.yetki.atamaYok() === false,
+    'T20e: İşyeri Yetkilisi (yonetici) yalnız atandığı işyeriyle açılıyor',
+    JSON.stringify(u.ISG.yetki.kapsam()));
+
+  const v = pencereKur();
+  v.durum.uyelikSatirlari = [uyelik20('goruntuleyici')];
+  v.durum.isyeriSatirlari = ikiIsyeri20;
+  v.durum.isyeriAtamaSatirlari = [gecerliAtama20(ISYERI_UUID)];
+  await pilotGiris(v);
+  await bekle(200);
+  const vKapsam = v.ISG.yetki.kapsam();
+  ok(vKapsam.length === 1 && v.ISG.yetki.degistirebilir(vKapsam[0]) === false &&
+    v.ISG.yetki.atamaYok() === false,
+    'T20e: Görüntüleyici atandığı işyerini görür ama değiştiremez (salt okunur)',
+    JSON.stringify(vKapsam));
+
+  /* T20f: kaynak sözleşmesi — K-4 süzgeci, alan adı ve eşitleme sırası. */
+  ok(/function pilotAtamaGecerliMi[\s\S]*?erisim_izni !== true[\s\S]*?aktif_gorevlendirme !== true[\s\S]*?bas > bugun[\s\S]*?bit < bugun/.test(bulutKaynak) &&
+    /atamaEsitle: pilotAtamaEsitle/.test(bulutKaynak) &&
+    /PILOT_ATAMA_SORGUSU \+ '&user_id=eq\.'/.test(bulutKaynak),
+    'T20f: K-4 süzgeci (iki bayrak + tarih aralığı) ve user_id süzgeçli sorgu kaynakta tanımlı');
+  ok(/ISG\.depo\.pilotAtamaEsitle = function/.test(depoKaynak) &&
+    /kullanici\.isyerleri = istenen/.test(depoKaynak) &&
+    /kullanici\.tumIsyerleri = false/.test(depoKaynak),
+    'T20f: yerel kapsam yalnız `isyerleri` alanına yazılıyor; `tumIsyerleri` açılmıyor');
+  ok(/pilot\.isyeriEsitle\(satirlar\)\.then\(function \(sonuc\) \{\s*\n\s*atamalariEsitle/.test(uygulamaKaynak) &&
+    /pilot\.atamaEsitle\(atamalar\)/.test(uygulamaKaynak),
+    'T20f: kapsam okumasında sıra isg_isyeri eşitle → atama eşitle → yeniden çiz');
+
+  /* --- T21-T22: FAZ-4.3 — kurum şeridi ve uuid harf duyarsızlığı ---
+     T21) `isg_osgb.id` BÜYÜK harfle döndüğünde oturumdaki küçük harfli
+          `osgb_id` ile eşleşme korunur: kurum adı yazılır, başlık
+          "belirtilmedi" demez.
+     T22) Kurumu yönetemeyen rol (OSGB Müdürü) kurum şeridinde sahip olmadığı
+          bir düğmeye ("Kurum adını düzenle") yönlendirilmez; yalnız
+          "belirtilmedi" yazar. Kurumu yönetebilen rol (Sistem Yöneticisi)
+          yönlendirmeyi görmeye devam eder. */
+  const q21 = pencereKur();
+  eskiKurumYerlestir(q21);
+  q21.durum.uyelikSatirlari = [mudurUyelik('uy-21', OSGB_B_UUID)];
+  q21.durum.osgbSatirlari = [
+    { id: OSGB_B_UUID.toUpperCase(), ad: 'Test OSGB B', aktif: true },
+    { id: OSGB_UUID.toUpperCase(), ad: 'Test OSGB A', aktif: true }
+  ];
+  q21.durum.isyeriSatirlari = [{
+    id: ISYERI_B_UUID, osgb_id: OSGB_B_UUID, ad: 'Test İşyeri B',
+    tehlike_sinifi: 'tehlikeli', aktif: true
+  }];
+  await pilotGiris(q21);
+  await bekle(140);
+  const es21 = q21.ISG.bulut.pilot.kurumEsitle([
+    { id: OSGB_B_UUID.toUpperCase(), ad: 'Test OSGB B', aktif: true }
+  ]);
+  ok(q21.ISG.depo.al().ayarlar.kurum === 'Test OSGB B' && !!es21 &&
+    es21.kurum === 'Test OSGB B' && es21.degisti === false,
+    'T21: isg_osgb.id BÜYÜK harfli uuid eşleşti; kurum adı eşitlendi (harf duyarsız)',
+    JSON.stringify({ kurum: q21.ISG.depo.al().ayarlar.kurum, es: es21 && es21.kurum }));
+  ok(gorunumMetni(q21).indexOf('Test OSGB B') >= 0 &&
+    gorunumMetni(q21).indexOf(ESKI_KURUM) < 0,
+    'T21: başlıkta yeni kurum adı var, eski kurum adı kalmadı');
+  q21.pencere.location.hash = '#isyerleri';
+  q21.ISG.uygulama.ciz();
+  ok(/Kurum: <strong>Test OSGB B<\/strong>/.test(gorunumMetni(q21)),
+    'T21: kurum şeridi eşleşen OSGB adını yazıyor');
+
+  /* T22a: OSGB Müdürü + kurum adı boş → yalnız "belirtilmedi". */
+  const q22 = pencereKur();
+  q22.durum.uyelikSatirlari = [mudurUyelik('uy-22', OSGB_B_UUID)];
+  q22.durum.osgbSatirlari = [{ id: OSGB_B_UUID, ad: '', aktif: true }];
+  q22.durum.isyeriSatirlari = [{
+    id: ISYERI_B_UUID, osgb_id: OSGB_B_UUID, ad: 'Test İşyeri B',
+    tehlike_sinifi: 'tehlikeli', aktif: true
+  }];
+  await pilotGiris(q22);
+  await bekle(140);
+  q22.pencere.location.hash = '#isyerleri';
+  q22.ISG.uygulama.ciz();
+  const mudurSerit22 = gorunumMetni(q22);
+  ok(q22.ISG.depo.al().ayarlar.kurum === '' &&
+    /Kurum: <strong>belirtilmedi<\/strong>/.test(mudurSerit22) &&
+    mudurSerit22.indexOf('Kurum adını düzenle') < 0 &&
+    q22.ISG.yetki.izin('ayarKaydet') === false,
+    'T22a: OSGB Müdüründe kurum şeridi yalnız "belirtilmedi" yazar; düğme yönlendirmesi yok');
+
+  /* T22b: Sistem Yöneticisi (kurumu yönetebilir) yönlendirmeyi görür. */
+  const q23 = pencereKur();
+  q23.durum.uyelikSatirlari = [uyelik20('sistemYoneticisi', { osgb_id: OSGB_B_UUID })];
+  q23.durum.osgbSatirlari = [{ id: OSGB_B_UUID, ad: '', aktif: true }];
+  q23.durum.isyeriSatirlari = [{
+    id: ISYERI_B_UUID, osgb_id: OSGB_B_UUID, ad: 'Test İşyeri B',
+    tehlike_sinifi: 'tehlikeli', aktif: true
+  }];
+  await pilotGiris(q23);
+  await bekle(140);
+  q23.pencere.location.hash = '#isyerleri';
+  q23.ISG.uygulama.ciz();
+  const yoneticiSerit23 = gorunumMetni(q23);
+  ok(yoneticiSerit23.indexOf('belirtilmedi — "Kurum adını düzenle" ile girin') >= 0 &&
+    /data-islem="kurum-duzenle"/.test(yoneticiSerit23),
+    'T22b: kurumu yönetebilen rolde yönlendirme ve düğme korunuyor');
 
   console.log(process.exitCode ? 'SONUC: FAIL' : 'SONUC: PASS');
   hepsiniKapat();

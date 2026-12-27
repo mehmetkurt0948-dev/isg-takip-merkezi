@@ -1,4 +1,4 @@
-# `ekip-uye-ekle` Edge Function (FAZ-4.1)
+# `ekip-uye-ekle` Edge Function (FAZ-4.1 / FAZ-4.1b)
 
 OSGB Müdürü (veya Sistem Yöneticisi) **kendi OSGB'si ve kendi işyerleri** içinde
 gerçek giriş hesabı olan bir ekip üyesi ekler:
@@ -56,6 +56,16 @@ npx supabase functions deploy ekip-uye-ekle --project-ref ihvlgjdibgurtfmcxhbu
   kullanımlık şifre belirleme bağlantısı gönderilir (`#access_token=…&type=recovery`
   → istemci `giris.js` "Yeni şifre" formunu açar). Parola üretilmez, istenmez,
   yanıtta dönmez.
+- **FAZ-4.1b — opsiyonel geçici şifre:** gövdede `gecici_sifre` verilirse
+  (10–72 karakter, boşluksuz, kontrol karakteri yok; değilse **400
+  `gecersiz_sifre`**) hesap bu parolayla, e-postası onaylı olarak açılır ve
+  **davet e-postası hiç gönderilmez** (Supabase ücretsiz SMTP saatlik sınırına
+  takılmamak için). `user_metadata.sifre_degistir = true` işaretlenir; istemci
+  ilk girişte "İlk giriş: lütfen yeni şifrenizi belirleyin" ekranını açar ve
+  `PUT /auth/v1/user` ile şifreyi güncellerken işareti `false` yapar. Yanıt
+  `davet: true|false` döndürür; **parola değeri yanıta, denetim izine
+  (`isg_denetim_iz.ozet` yalnız "geçici şifre" etiketi alır), loglara ve hata
+  mesajlarına hiçbir yolda yazılmaz.**
 - Herhangi bir adım düşerse o ana kadar yazılanlar geri alınır (atamalar →
   üyelik → auth kullanıcısı) ve sabit, sızıntısız Türkçe hata dönülür.
 - CORS: joker `*` yok; yalnız `https://isgtakipmerkezi.com.tr` ve

@@ -90,6 +90,11 @@ const isyeri = (id, ad, tehlike, kurumId, atama, onayYetkilisiId) => ({
   uzmanGorevlendirmeleri: (atama || []).map((kullaniciId) => ({ kullaniciId: kullaniciId, aktif: true })),
   onayYetkilisiId: onayYetkilisiId || ''
 });
+/* FAZ-4.2: pasif görevlendirme gibi ham atama listesi gereken işyerleri için. */
+const isyeriAtamali = (id, ad, tehlike, kurumId, atamalar) => ({
+  id: id, ad: ad, kurumId: kurumId, tehlikeSinifi: tehlike, calisanSayisi: 1140,
+  uzmanGorevlendirmeleri: atamalar, onayYetkilisiId: ''
+});
 
 const fikstur = ISG.BOS_VERI();
 fikstur.kurumlar = [{ id: 'k1', ad: 'Kurum 1' }, { id: 'k2', ad: 'Kurum 2' }];
@@ -111,7 +116,19 @@ fikstur.isyerleri = [
   isyeri('atamasiz', 'Görevlendirmesiz İşyeri', 'tehlikeli', 'k1', []),
   isyeri('kapsamsiz', 'Erişimsiz İşyeri', 'tehlikeli', 'k1', ['ua']),
   isyeri('kurum-disi', 'Kurum 2 İşyeri', 'tehlikeli', 'k2', ['ua']),
-  isyeri('k2-site', 'Kurum 2 Kendi İşyeri', 'tehlikeli', 'k2', ['uk2'])
+  isyeri('k2-site', 'Kurum 2 Kendi İşyeri', 'tehlikeli', 'k2', ['uk2']),
+  /* ---- FAZ-4.2: çok tehlikeli işyerinde 1 A + 4 B (ASKI 1 senaryosu) ---- */
+  isyeri('cok-4b', 'Çok Tehlikeli 1A+4B', 'cokTehlikeli', 'k1', ['ua4', 'ub4a', 'ub4b', 'ub4c', 'ub4d']),
+  /* Başka işyerinin kendi A onay mercii var: ua4 kapsamda ama mercii değil. */
+  isyeri('cok-4b-diger', 'Çok Tehlikeli Başka A', 'cokTehlikeli', 'k1', ['ua6', 'ub4b']),
+  isyeri('cok-4b-atanmamis', 'Çok Tehlikeli A Atanmamış', 'cokTehlikeli', 'k1', ['ub4a']),
+  isyeriAtamali('cok-4b-pasifAtama', 'Çok Tehlikeli A Pasif Atama', 'cokTehlikeli', 'k1', [
+    { kullaniciId: 'ua4', aktif: false }, { kullaniciId: 'ub4a', aktif: true }
+  ]),
+  isyeri('cok-4b-pasifHesap', 'Çok Tehlikeli A Pasif Hesap', 'cokTehlikeli', 'k1', ['ua5', 'ub4a']),
+  isyeri('cok-4b-kapsamdisi', 'Çok Tehlikeli A Kapsam Dışı', 'cokTehlikeli', 'k1', ['ua4', 'ub4a']),
+  /* K-4: başka OSGB/kurumdaki çok tehlikeli işyeri (kendi A mercii ile). */
+  isyeri('k2-cok', 'Kurum 2 Çok Tehlikeli', 'cokTehlikeli', 'k2', ['uk2', 'uk2b'])
 ];
 fikstur.ayarlar.onayModeli = '';
 fikstur.kullanicilar = [
@@ -121,7 +138,16 @@ fikstur.kullanicilar = [
   kullanici('ua2', 'A', 'k1', ['ask-1-pin', 'b-cok', 'c-cok']),
   kullanici('ub', 'B', 'k1', ['b-teh', 'b-cok', 'b-cok-tek', 'c-teh']),
   kullanici('uc', 'C', 'k1', ['c-az', 'c-teh', 'c-cok', 'ask-1-pin']),
-  kullanici('uk2', 'A', 'k2', ['k2-site'])
+  kullanici('uk2', 'A', 'k2', ['k2-site', 'k2-cok']),
+  /* ---- FAZ-4.2 kullanıcıları ---- */
+  kullanici('ua4', 'A', 'k1', ['cok-4b', 'cok-4b-diger', 'cok-4b-atanmamis', 'cok-4b-pasifAtama', 'cok-4b-pasifHesap']),
+  kullanici('ua6', 'A', 'k1', ['cok-4b-diger']),
+  Object.assign(kullanici('ua5', 'A', 'k1', ['cok-4b-pasifHesap']), { aktif: false }),
+  kullanici('ub4a', 'B', 'k1', ['cok-4b', 'cok-4b-atanmamis', 'cok-4b-pasifAtama', 'cok-4b-pasifHesap', 'cok-4b-kapsamdisi']),
+  kullanici('ub4b', 'B', 'k1', ['cok-4b', 'cok-4b-diger']),
+  kullanici('ub4c', 'B', 'k1', ['cok-4b']),
+  kullanici('ub4d', 'B', 'k1', ['cok-4b']),
+  kullanici('uk2b', 'B', 'k2', ['k2-cok'])
 ];
 D.yukle(JSON.parse(JSON.stringify(fikstur)));
 D.kaydet();
@@ -130,6 +156,21 @@ D.kaydet();
 function oturum(kullaniciId) {
   Y.oturumKapat();
   Y.oturumAc(D.kullaniciBul(kullaniciId));
+}
+/* FAZ-4.2: arayüzden onay kuyruğu sayfasını açar (onayui_test ile aynı akış). */
+function onaylarArayuz(kullaniciId) {
+  if (Y.oturum()) { Y.oturumKapat(); }
+  pencere.location.hash = '#onaylar';
+  Y.oturumAc(D.kullaniciBul(kullaniciId));
+  ISG.uygulama.girisSonrasi();
+}
+function onayDugmesi(talepId) {
+  if (!talepId) { return null; }
+  return belge.querySelector('[data-islem="talep-onayla"][data-id="' + talepId + '"]');
+}
+function gorunumMetni() {
+  var kap = belge.getElementById('gorunum');
+  return kap ? String(kap.textContent || '').replace(/\s+/g, ' ') : '';
 }
 function talepSayisi() { return (D.al().talepler || []).length; }
 function personelVar(adSoyad) {
@@ -355,6 +396,188 @@ const talepEtiket = belge.getElementById('personelTopluKaydet');
 ok(!!talepEtiket && /Onaya gönder/.test(talepEtiket.textContent || ''),
   '13) C sınıfı uzmanda toplu personel düğmesi "Onaya gönder" diyor',
   talepEtiket && talepEtiket.textContent);
+
+console.log('\n14) FAZ-4.2: çok tehlikeli işyerinde B/C talebi A sınıfı uzmanın onayına gider');
+oturum('ub4a');
+const durum4b = Y.onayDurumu('cok-4b');
+ok(durum4b.esik.join(',') === 'A', '14) çok tehlikeli eşiği yalnız A', durum4b.esik.join(','));
+ok(durum4b.uzmanSayisi === 5, '14) 1 A + 4 B görevlendirilmiş uzman sayılıyor', String(durum4b.uzmanSayisi));
+ok(durum4b.onaylayanIdler.join(',') === 'ua4',
+  '14) onay mercii yalnız A sınıfı uzman (B sınıfı onaylayan sayılmaz)', durum4b.onaylayanIdler.join(','));
+ok(durum4b.birincilOnaylayanIdler.join(',') === 'ua4',
+  '14) birincil onay mercii A sınıfı uzman', durum4b.birincilOnaylayanIdler.join(','));
+ok(durum4b.yazanIdler.join(',') === 'ua4',
+  '14) doğrudan yazan da yalnız A sınıfı uzman', durum4b.yazanIdler.join(','));
+ok(Y.yazmaModu('cok-4b') === 'talep', '14) B sınıfı uzmanın yazımı onaya düşer', Y.yazmaModu('cok-4b'));
+const b4bTalep = yaz('cok-4b', 'B4 çok tehlikeli kaydı', 'talep');
+const b4bTalepId = b4bTalep && b4bTalep.talep ? b4bTalep.talep.id : '';
+ok(!!b4bTalepId && b4bTalep.talep.isyeriId === 'cok-4b' && b4bTalep.talep.durum === 'bekliyor',
+  '14) talep oluştu ve bekliyor', b4bTalepId);
+ok(Y.izin('onayla', 'cok-4b') === false, '14) B sınıfı uzman kendi işyerinde karar veremez');
+ok(Y.onayYetkisi(D.talepBul(b4bTalepId)) === false, '14) onayYetkisi B sınıfı uzmanı reddeder');
+ok(Y.talepler(true).some((t) => t.id === b4bTalepId),
+  '14) talep sahibi kendi talebini kuyruğunda görür');
+
+/* Başka bir B sınıfı uzman onaylayamaz; talebi göremez. */
+oturum('ub4b');
+ok(Y.izin('onayla', 'cok-4b') === false, '14) ikinci B sınıfı uzman da karar veremez');
+ok(!Y.talepler(true).some((t) => t.id === b4bTalepId),
+  '14) ikinci B sınıfı uzman başkasının talebini kuyruğunda görmez');
+const bHata = hataMetni(() => Y.talepOnayla(b4bTalepId, 'B onayı'));
+ok(/onaylama yetkiniz yok/.test(bHata), '14) B sınıfı uzmanın onay denemesi reddedildi', bHata);
+ok(!personelVar('B4 çok tehlikeli kaydı'), '14) reddedilen onay kaydı yazmadı');
+
+/* A sınıfı uzman talebi görür ve onaylar (gerçek yazma). */
+oturum('ua4');
+ok(Y.izin('onayla', 'cok-4b') === true, '14) A sınıfı uzman onay mercii olarak karar verebiliyor');
+ok(Y.onayYetkisi(D.talepBul(b4bTalepId)) === true, '14) onayYetkisi A sınıfı uzmanı kabul eder');
+ok(Y.talepler(true).some((t) => t.id === b4bTalepId),
+  '14) A sınıfı uzman onay kuyruğunda B talebini görür');
+ok(Y.bekleyenSayisi() >= 1, '14) bekleyen talep sayısı A sınıfı uzmanda artar', String(Y.bekleyenSayisi()));
+Y.talepOnayla(b4bTalepId, 'A sınıfı uzman onayı');
+ok(personelVar('B4 çok tehlikeli kaydı'), '14) A sınıfı uzmanın onayı kaydı gerçekten yazdı');
+ok((D.talepBul(b4bTalepId) || {}).durum === 'onaylandi', '14) talep onaylandı durumuna geçti');
+ok((D.talepBul(b4bTalepId) || {}).kararVerenId === 'ua4',
+  '14) kararı veren hesap A sınıfı uzman', String((D.talepBul(b4bTalepId) || {}).kararVerenId));
+
+/* A sınıfı uzman YÖNETİM yetkisi kazanmaz (rol: yetkili kalır). */
+ok(Y.rolTanimi('yetkili').yonetir === false, '14) yetkili rolü yönetim yetkisi taşımaz');
+ok(Y.izin('kullaniciKaydet') === false, '14) A sınıfı uzman kullanıcı yönetemez');
+ok(Y.izin('isyeriSil', 'cok-4b') === false, '14) A sınıfı uzman işyeri silemez');
+ok(Y.izin('kurumKaydet') === false, '14) A sınıfı uzman kurum açamaz');
+ok(Y.izin('ayarKaydet') === false, '14) A sınıfı uzman ayar değiştiremez');
+ok(Y.izin('sifirla') === false, '14) A sınıfı uzman veriyi sıfırlayamaz');
+ok(Y.saglikKarar('goruntule') === false,
+  '14) K-01/K-03: onaysız sağlık verisi A sınıfı uzmana açılmaz');
+
+/* A sınıfı uzman yalnız KENDİ onay mercii olduğu işyerinde karar verir. */
+oturum('ub4b');
+const digerTalep = yaz('cok-4b-diger', 'Başka A talebi', 'talep');
+const digerTalepId = digerTalep && digerTalep.talep ? digerTalep.talep.id : '';
+ok(!!digerTalepId && Y.onayDurumu('cok-4b-diger').onaylayanIdler.join(',') === 'ua6',
+  '14) başka işyerinin onay mercii kendi A sınıfı uzmanı',
+  Y.onayDurumu('cok-4b-diger').onaylayanIdler.join(','));
+oturum('ua4');
+ok(Y.izin('onayla', 'cok-4b-diger') === false,
+  '14) A sınıfı uzman onay mercii olmadığı işyerinde karar veremez');
+ok(Y.onayYetkisi(D.talepBul(digerTalepId)) === false,
+  '14) onayYetkisi kapsam içi ama mercii olmayan A uzmanını reddeder');
+ok(!Y.talepler(true).some((t) => t.id === digerTalepId),
+  '14) A sınıfı uzman başka işyerinin talebini kuyruğunda görmez');
+const aDigerHata = hataMetni(() => Y.talepOnayla(digerTalepId, 'yetkisiz onay'));
+ok(/onaylama yetkiniz yok/.test(aDigerHata), '14) yetkisiz işyeri talebi A tarafından onaylanamadı', aDigerHata);
+oturum('ua6');
+ok(Y.izin('onayla', 'cok-4b-diger') === true && Y.talepler(true).some((t) => t.id === digerTalepId),
+  '14) kendi işyerinin A sınıfı uzmanı talebi görür ve onaylayabilir');
+Y.talepOnayla(digerTalepId, 'A onayı');
+ok(personelVar('Başka A talebi'), '14) kendi işyerinin A onayı kaydı yazdı');
+
+/* K-4: başka kurumun (OSGB) talebi görünmez ve karar verilemez. */
+oturum('uk2b');
+const k2Talep = yaz('k2-cok', 'Kurum 2 talebi', 'talep');
+const k2TalepId = k2Talep && k2Talep.talep ? k2Talep.talep.id : '';
+ok(!!k2TalepId && Y.onayDurumu('k2-cok').onaylayanIdler.join(',') === 'uk2',
+  '14) K-4: başka kurumdaki çok tehlikeli işyerinin mercii kendi A uzmanı', k2TalepId);
+oturum('ua4');
+ok(Y.izin('onayla', 'k2-cok') === false, '14) K-4: başka kurumun işyerine onay izni yok');
+ok(!Y.talepler(true).some((t) => t.id === k2TalepId),
+  '14) K-4: başka kurumun talebi A sınıfı uzmanın kuyruğunda görünmez');
+ok(Y.onayYetkisi(D.talepBul(k2TalepId)) === false, '14) K-4: onayYetkisi başka kurum talebini reddeder');
+oturum('uk2b');
+Y.talepReddet(k2TalepId, 'test temizliği');
+
+console.log('\n14b) FAZ-4.2: A sınıfı onay mercii geçersizse fail-closed ve net uyarı');
+oturum('ub4a');
+const atanmamisDurum = Y.onayDurumu('cok-4b-atanmamis');
+ok(atanmamisDurum.onaylayanIdler.length === 0 && atanmamisDurum.birincilOnaylayanIdler.length === 0,
+  '14b) A görevlendirilmemişse onay mercii listesi boş (uydurma mercii yok)');
+ok(atanmamisDurum.uyarilar.some((u) => u.kod === 'sinif-eksik' && u.seviye === 'kritik'),
+  '14b) net kritik uyarı: sınıf eşiği eksik', atanmamisDurum.uyarilar.map((u) => u.kod).join(','));
+ok(Y.yazmaModu('cok-4b-atanmamis') === 'eksik',
+  '14b) yazma "eksik" moduna düşer', Y.yazmaModu('cok-4b-atanmamis'));
+const atanmamisTalep = yaz('cok-4b-atanmamis', 'A atanmamış kaydı', 'talep');
+const atanmamisTalepId = atanmamisTalep && atanmamisTalep.talep ? atanmamisTalep.talep.id : '';
+ok(!!atanmamisTalep && atanmamisTalep.yetkiDurumu === 'eksik' &&
+  atanmamisTalep.talep.yetkiDurumu === 'eksik',
+  '14b) talep "onay yetkilisi eksik" olarak kuyruğa girdi', atanmamisTalep && atanmamisTalep.yetkiDurumu);
+oturum('ua4');
+ok(Y.izin('onayla', 'cok-4b-atanmamis') === false,
+  '14b) görevlendirilmemiş A sınıfı uzman kapsam içinde olsa da karar veremez');
+ok(!Y.talepler(true).some((t) => t.id === atanmamisTalepId),
+  '14b) A sınıfı uzman mercii olmadığı talebi kuyruğunda görmez');
+const atanmamisHata = hataMetni(() => Y.talepOnayla(atanmamisTalepId, 'yetkisiz onay'));
+ok(/onaylama yetkiniz yok/.test(atanmamisHata), '14b) yetkisiz onay reddedildi', atanmamisHata);
+
+oturum('ub4a');
+const pasifAtamaDurum = Y.onayDurumu('cok-4b-pasifAtama');
+ok(pasifAtamaDurum.pasifAtama >= 1 && pasifAtamaDurum.onaylayanIdler.length === 0,
+  '14b) pasif görevlendirilmiş A onay mercii sayılmaz', String(pasifAtamaDurum.pasifAtama));
+ok(pasifAtamaDurum.uyarilar.some((u) => u.kod === 'sinif-eksik'),
+  '14b) pasif görevlendirmede net uyarı üretilir', pasifAtamaDurum.uyarilar.map((u) => u.kod).join(','));
+ok(Y.yazmaModu('cok-4b-pasifAtama') === 'eksik', '14b) pasif A ile yazma "eksik" moduna düşer');
+
+const pasifHesapDurum = Y.onayDurumu('cok-4b-pasifHesap');
+ok(pasifHesapDurum.uyarilar.some((u) => u.kod === 'atama-gecersiz' && u.neden === 'hesap-pasif'),
+  '14b) pasif hesap "atama-gecersiz / hesap-pasif" uyarısı üretir',
+  pasifHesapDurum.uyarilar.map((u) => u.kod + ':' + (u.neden || '')).join(','));
+ok(pasifHesapDurum.onaylayanIdler.length === 0 && Y.yazmaModu('cok-4b-pasifHesap') === 'eksik',
+  '14b) pasif A hesabıyla yazma "eksik" moduna düşer');
+oturum('ua5');
+ok(Y.oturum() === null, '14b) pasif hesap oturum açamaz');
+ok(Y.izin('onayla', 'cok-4b-pasifHesap') === false, '14b) pasif hesap onay veremez');
+
+oturum('ub4a');
+const kapsamDisiDurum = Y.onayDurumu('cok-4b-kapsamdisi');
+ok(kapsamDisiDurum.uyarilar.some((u) => u.kod === 'atama-kapsam'),
+  '14b) kapsam dışı görevlendirme "atama-kapsam" uyarısı üretir',
+  kapsamDisiDurum.uyarilar.map((u) => u.kod).join(','));
+ok(kapsamDisiDurum.onaylayanIdler.length === 0, '14b) kapsam dışı A onay mercii listesine girmez');
+ok(Y.yazmaModu('cok-4b-kapsamdisi') === 'eksik', '14b) kapsam dışı A ile yazma "eksik" moduna düşer');
+const kapsamDisiTalep = yaz('cok-4b-kapsamdisi', 'Kapsam dışı A kaydı', 'talep');
+ok(!!kapsamDisiTalep && kapsamDisiTalep.yetkiDurumu === 'eksik',
+  '14b) talep "eksik" durumuyla kuyruğa girdi', kapsamDisiTalep && kapsamDisiTalep.yetkiDurumu);
+oturum('ua4');
+ok(Y.izin('onayla', 'cok-4b-kapsamdisi') === false, '14b) kapsam dışı işyerinde A karar veremez');
+ok(Y.yazmaModu('cok-4b-kapsamdisi') === 'kapsam-disi', '14b) yazma kapsam-dışı döner');
+
+console.log('\n14c) FAZ-4.2: onay kuyruğu arayüzü (A sınıfı uzman karar düğmesi)');
+oturum('ub4c');
+const uiTalep = yaz('cok-4b', 'UI A onayı kaydı', 'talep');
+const uiTalepId = uiTalep && uiTalep.talep ? uiTalep.talep.id : '';
+onaylarArayuz('ua4');
+const aMetin = gorunumMetni();
+ok(!!onayDugmesi(uiTalepId), '14c) A sınıfı uzman onay kuyruğunda "Onayla" düğmesini görür');
+ok(!!belge.querySelector('[data-islem="talep-reddet"][data-id="' + uiTalepId + '"]'),
+  '14c) A sınıfı uzman "Reddet" düğmesini de görür');
+ok(/Onay mercii: Uzman UA4 \(A sınıfı\)/.test(aMetin),
+  '14c) satırda birincil onay mercii A sınıfı uzman yazıyor',
+  (aMetin.match(/Onay mercii:[^(]{0,24}/) || [''])[0]);
+ok(aMetin.indexOf('Başka A talebi') < 0 && !onayDugmesi(digerTalepId),
+  '14c) A sınıfı uzman mercii olmadığı işyerinin talebini görmez');
+const uiDugme = onayDugmesi(uiTalepId);
+if (uiDugme) {
+  uiDugme.click();
+  const evet = belge.getElementById('onayEvet');
+  if (evet) { evet.click(); }
+}
+ok(personelVar('UI A onayı kaydı'), '14c) arayüzden verilen A onayı kaydı yazdı');
+ok((D.talepBul(uiTalepId) || {}).durum === 'onaylandi', '14c) arayüzden onaylanan talep kapandı');
+
+/* Sistem yöneticisi birincil onaylayıcı değil: yedek/denetim yolu olduğu yazılır. */
+oturum('ub4d');
+const yedekTalep = yaz('cok-4b', 'UI yedek onay kaydı', 'talep');
+const yedekTalepId = yedekTalep && yedekTalep.talep ? yedekTalep.talep.id : '';
+onaylarArayuz('u1');
+const yonMetin = gorunumMetni();
+ok(/yedek ve denetim onayı/.test(yonMetin),
+  '14c) sistem yöneticisi ekranında birincil onaylayıcı O değil; yedek/denetim notu var');
+ok(/Onay mercii: Uzman UA4 \(A sınıfı\)/.test(yonMetin),
+  '14c) sistem yöneticisi de satırda birincil onay merciini görür');
+ok(!!onayDugmesi(yedekTalepId),
+  '14c) geçerli mercii varken sistem yöneticisinin karar düğmesi yedek yol olarak durur');
+oturum('ua4');
+Y.talepOnayla(yedekTalepId, 'A sınıfı uzman onayı');
+ok(personelVar('UI yedek onay kaydı'), '14c) birincil onay mercii talebi onayladı');
 
 console.log('\nASKI 1 yetki testi: ' + gecen + ' geçti, ' + kalan + ' başarısız');
 if (ISG.bulut && typeof ISG.bulut.durdur === 'function') { ISG.bulut.durdur(); }

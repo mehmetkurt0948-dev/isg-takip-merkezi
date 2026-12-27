@@ -681,7 +681,7 @@
     'olayKaydet', 'olaySil',
     'dosyaKaydet', 'dosyaSil', 'dosyaDurumToplu', 'listeUygula', 'listeGeriAl',
     'belgeKaydet', 'belgeSil',
-    'planKaydet', 'planSil', 'planDurumDegistir', 'planTopluEkle', 'planTopluSil',
+    'planKaydet', 'planSil', 'planDurumDegistir', 'planTopluEkle', 'planTopluSil', 'planSablonUygula',
     'tespitKaydet', 'tespitSil', 'tespitDurumDegistir',
     'riskEkipKaydet', 'acilPlanKaydet', 'riskEkipUyeEkle', 'riskEkipUyeSil',
     'acilEkipEkle', 'acilEkipSil'
@@ -718,6 +718,7 @@
     belgeKaydet: 'Belge yükleme', belgeSil: 'Belge silme',
     planKaydet: 'Çalışma planı maddesi', planSil: 'Plan maddesi silme', planDurumDegistir: 'Plan durumu',
     planTopluEkle: 'Çalışma planı toplu yükleme', planTopluSil: 'Çalışma planı toplu silme',
+    planSablonUygula: 'Hazır çalışma planı',
     tespitKaydet: 'Saha tespiti', tespitSil: 'Tespit silme', tespitDurumDegistir: 'Tespit durumu',
     riskEkipKaydet: 'Risk değerlendirme ekibi', acilPlanKaydet: 'Acil durum planı',
     riskEkipUyeEkle: 'Risk ekibi üyesi', riskEkipUyeSil: 'Risk ekibi üyesi silme',
@@ -737,13 +738,13 @@
     dosyaKaydet: 'dosyalar', dosyaSil: 'dosyalar', dosyaDurumToplu: 'dosyalar', listeUygula: 'dosyalar', listeGeriAl: 'dosyalar',
     belgeKaydet: 'dosyalar', belgeSil: 'dosyalar',
     planKaydet: 'plan', planSil: 'plan', planDurumDegistir: 'plan',
-    planTopluEkle: 'plan', planTopluSil: 'plan',
+    planTopluEkle: 'plan', planTopluSil: 'plan', planSablonUygula: 'plan',
     acilPlanKaydet: 'acil', acilEkipEkle: 'acil', acilEkipSil: 'acil'
   };
 
   var ISYERI_ILK_ARG = {
     personelTemizle: 1, personelTopluEkle: 1, dosyaDurumToplu: 1, listeUygula: 1, listeGeriAl: 1,
-    planTopluEkle: 1,
+    planTopluEkle: 1, planSablonUygula: 1,
     riskEkipKaydet: 1, acilPlanKaydet: 1,
     riskEkipUyeEkle: 1, riskEkipUyeSil: 1, acilEkipEkle: 1, acilEkipSil: 1
   };
@@ -795,6 +796,7 @@
      "Kayıt artık bulunmuyor" diyip Onayla düğmesini kalıcı olarak kilitliyordu. */
   var ISYERI_TOPLU_EYLEMLER = {
     personelTemizle: 'sil', personelTopluEkle: 'ekle', planTopluEkle: 'ekle',
+    planSablonUygula: 'ekle',
     dosyaDurumToplu: 'guncelle', listeUygula: 'ekle', listeGeriAl: 'sil'
   };
 
@@ -882,6 +884,30 @@
       ? ISG.tehlikeSinifiKodu(tehlikeSinifi) : (tehlikeSinifi || '');
     var tablo = ISG.ONAY_ESIGI || {};
     return (tablo[kod] || []).slice();
+  }
+
+  /* FAZ-4.2: uzman sınıfı ÖNCELİĞİ — yalnız yönlendirme/gösterim sırasıdır
+     (A > B > C). Karar yetkisi bu tabloyla DARALTILMAZ: karar kapıları
+     (`izin`, `onayYetkisi`) hâlâ işyerinin onaylayan listesiyle sınanır.
+     Çok tehlikeli işyerinde eşik zaten yalnız A olduğundan birincil onaylayan
+     listesi onaylayan listesiyle aynıdır; tehlikeli işyerinde A + B birlikte
+     eşiği karşılıyorsa A sınıfı uzman birincil onay mercii olarak öne çıkar. */
+  var SINIF_ONCELIGI = { A: 3, B: 2, C: 1 };
+
+  /* Birincil onay mercii: onaylayanlar içinde en yüksek sınıf önceliğine sahip
+     olan(lar). Liste boşsa boş döner (fail-closed; uydurma onaycı üretilmez). */
+  function birincilOnaylayanSec(uygunlar) {
+    var liste = (uygunlar || []).slice();
+    if (!liste.length) { return []; }
+    var enIyiSira = 0;
+    liste.forEach(function (uzman) {
+      var sira = SINIF_ONCELIGI[uzmanSinifKodu(uzman)] || 0;
+      if (sira > enIyiSira) { enIyiSira = sira; }
+    });
+    if (!enIyiSira) { return liste; }
+    return liste.filter(function (uzman) {
+      return (SINIF_ONCELIGI[uzmanSinifKodu(uzman)] || 0) === enIyiSira;
+    });
   }
 
   /* Kullanıcı kimliği karşılaştırması TEK biçimde: yedekten/buluttan gelen
@@ -1271,6 +1297,13 @@
       if (uzmanlar.length === 1) { mod = yazanlar.length ? 'tekUzman' : 'tekUzmanSinifEksik'; }
       else { mod = yazanlar.length ? 'onayli' : 'eksik'; }
     }
+    /* FAZ-4.2: BİRİNCİL ONAY MERcii (yönlendirme). Çok tehlikeli işyerinde
+       eşik yalnız A olduğu için liste `onaylayanlar` ile aynıdır: B/C sınıfı
+       uzmanın talebi doğrudan işyerinin A sınıfı uzmanına gider. Eşiği birden
+       çok sınıf karşılıyorsa (tehlikeli: A-B) en yüksek sınıf birincil olur.
+       `onaylayanIdler` karar yetkisini belirlemeye devam eder; bu alan yalnız
+       gösterim/yönlendirme içindir ve onaylayan listesinin ALT KÜMESİDİR. */
+    var birincilUygun = birincilOnaylayanSec(onaylayanlar);
     return {
       mod: mod,
       atamaModu: atama.mod,
@@ -1286,6 +1319,10 @@
       onayYetkilisiId: yetkiliId,
       onayYetkilisi: yetkili,
       onaylayanlar: onaylayanlar,
+      /* FAZ-4.2: birincil onay mercii (en yüksek sınıf). Boş liste → geçerli
+         onay mercii yok; talep karar bekler (fail-closed). */
+      birincilOnaylayanlar: birincilUygun,
+      birincilOnaylayanIdler: birincilUygun.map(function (uzman) { return String(uzman.id); }),
       /* Doğrudan yazma listesi (onay listesinden bağımsız): sınıf eşiğini
          karşılayan görevlendirilmiş uzmanlar. */
       yazanlar: yazanlar,
@@ -1669,6 +1706,10 @@
       var ilkKayit = (args[1] || [])[0] || {};
       return etiket + ' · ' + ((args[1] || []).length) + ' faaliyet' +
         (ilkKayit.yil ? ' · ' + ilkKayit.yil + ' yılı' : '');
+    }
+    if (ad === 'planSablonUygula') {
+      return etiket + ' · ' + String(args[2] || 'GENEL-02') +
+        (Number(args[1]) ? ' · ' + Number(args[1]) + ' yılı' : '');
     }
     if (ad === 'planTopluSil') {
       var filtre = args[0] || {};

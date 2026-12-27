@@ -305,7 +305,11 @@
         : '') +
 
       '<div class="kurum-serit">' +
-        '<span>Kurum: <strong>' + (hesap.ayarlar.kurum ? kacis(hesap.ayarlar.kurum) : 'belirtilmedi — "Kurum adını düzenle" ile girin') + '</strong></span>' +
+        /* FAZ-4.3: "Kurum adını düzenle" yönlendirmesi yalnız kurumu
+           yönetebilen role gösterilir; yetkisi olmayan hesap (ör. OSGB
+           Müdürü, uzman) sahip olmadığı bir düğmeye yönlendirilmez. */
+        '<span>Kurum: <strong>' + (hesap.ayarlar.kurum ? kacis(hesap.ayarlar.kurum)
+          : (kurumYonetilir ? 'belirtilmedi — "Kurum adını düzenle" ile girin' : 'belirtilmedi')) + '</strong></span>' +
         '<span class="kurum-serit-sag">' +
           (anaKurum ? B.rozet('Ana kurum', 'bilgi') : '') +
           (kurumYonetilir

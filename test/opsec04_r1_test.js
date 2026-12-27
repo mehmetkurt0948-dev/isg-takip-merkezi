@@ -153,13 +153,13 @@ function hamTalep(kayit) {
   return kayit;
 }
 /* Beyaz liste sozlesmesi (test sabiti — uretim kodu bu listeden turetilir):
-   YAZMA_ISLEMLERI'nin 31 adi. Genisleme once oraya eklenir. */
+   YAZMA_ISLEMLERI'nin 32 adi. Genisleme once oraya eklenir. */
 const BEKLENEN_BEYAZ = [
   'personelKaydet', 'personelSil', 'personelTemizle', 'personelTopluEkle',
   'egitimKaydet', 'egitimSil', 'riskKaydet', 'riskSil', 'olayKaydet', 'olaySil',
   'dosyaKaydet', 'dosyaSil', 'dosyaDurumToplu', 'listeUygula', 'listeGeriAl',
   'belgeKaydet', 'belgeSil', 'planKaydet', 'planSil', 'planDurumDegistir',
-  'planTopluEkle', 'planTopluSil', 'tespitKaydet', 'tespitSil', 'tespitDurumDegistir',
+  'planTopluEkle', 'planTopluSil', 'planSablonUygula', 'tespitKaydet', 'tespitSil', 'tespitDurumDegistir',
   'riskEkipKaydet', 'acilPlanKaydet', 'riskEkipUyeEkle', 'riskEkipUyeSil',
   'acilEkipEkle', 'acilEkipSil'
 ];
@@ -355,7 +355,7 @@ ok(/kapsamınızda değil/.test(h15b), 'T-15 kapsam disi isyeri reddedilir', h15
 ok(talepSayisi() === 0, 'T-15 kuyruk temiz kaldi');
 
 /* T-16: sozlesme taramasi — depodaki HER islem adi tek tek denenir; yalnizca
-   31 yazma islemi kabul edilir, digerleri ad bazinda reddedilir. */
+   32 yazma islemi kabul edilir, digerleri ad bazinda reddedilir. */
 const D_ADLARI = Object.keys(D);
 const kabulEdilen = [];
 const reddedilen = [];
@@ -365,7 +365,7 @@ D_ADLARI.forEach((ad) => {
   if (/onay talebine konulamaz/.test(h)) { reddedilen.push(ad); } else { kabulEdilen.push(ad); }
 });
 ok(kabulEdilen.slice().sort().join(',') === BEKLENEN_BEYAZ.slice().sort().join(','),
-  'T-16 kabul edilen eylem adlari tam olarak YAZMA_ISLEMLERI (31 ad) olmali',
+  'T-16 kabul edilen eylem adlari tam olarak YAZMA_ISLEMLERI (32 ad) olmali',
   'fazla: ' + kabulEdilen.filter((a) => BEKLENEN_BEYAZ.indexOf(a) < 0).join(',') +
   ' | eksik: ' + BEKLENEN_BEYAZ.filter((a) => kabulEdilen.indexOf(a) < 0).join(','));
 ok(reddedilen.length === D_ADLARI.length - BEKLENEN_BEYAZ.length,

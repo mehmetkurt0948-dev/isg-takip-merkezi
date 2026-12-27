@@ -36,10 +36,26 @@
          `message`/`hint` alanları ekrana TAŞINMAZ, diyalog açık kalır.
      K6) İstemciden rol yükseltme denemesi (`rol: 'sistemYoneticisi'`) istek
          ATILMADAN reddedilir.
-     K7) Kaynak taraması: istemcide `service_role`/`sb_secret_` yok, yeni formda
-         parola alanı yok, Edge Function `console.log` ile token/PII yazmıyor,
-         CORS'ta joker origin yok, `_headers` CSP `connect-src` Edge Function
-         adresini (`https://*.supabase.co`) zaten kapsıyor.
+     S1h) FAZ-4.1b — opsiyonel `gecici_sifre`: 10–72 karakter, boşluksuz;
+         kısa/uzun/boşluklu/dize olmayan değer `gecersiz_sifre`; boş bırakılırsa
+         `geciciSifre: null` (eski davet akışı). Parola DEĞERİ `istek` nesnesine,
+         meta veriye ve denetim özetine girmez (`sifre_degistir: true` etiketi).
+     K8) İstemcide geçici şifreyle ekleme: kısa şifre istemcide reddedilir;
+         geçerli şifre gövdede gider; başarıda alan temizlenir; şifre bildirime,
+         DOM'a ve `localStorage`'a YAZILMAZ; bildirim "geçici şifre tanımlandı"
+         der, e-posta gönderilmediğini belirtir.
+     K9) `gecici_sifre` boş/boşluk → gövdede `null`; davet akışı ve "e-posta ile
+         gönderildi" bildirimi aynen korunur.
+     K10) İlk giriş: `user_metadata.sifre_degistir === true` ise oturum
+         AÇILMADAN "İlk giriş: lütfen yeni şifrenizi belirleyin" ekranı gelir;
+         `PUT /auth/v1/user` gövdesi `{ password, data: { sifre_degistir: false } }`
+         olur; şifre DOM'a/`localStorage`'a yazılmaz.
+     K7) Kaynak taraması: istemcide `service_role`/`sb_secret_` yok, istemci blok
+         parola ÜRETMİYOR, Edge Function `console.log` ile token/PII/parola
+         yazmıyor, `password:` yalnız tek bir yerde (geçici şifre dalındaki
+         `createUser`) geçiyor, 200 yanıtı parola döndürmüyor, CORS'ta joker
+         origin yok, `_headers` CSP `connect-src` Edge Function adresini
+         (`https://*.supabase.co`) zaten kapsıyor.
 
    Çalıştırma: node test/p41_ekip_uye_ekle_test.js
    (Node ≥ 22.22: `.ts` dosyası tip soyma ile doğrudan import edilir; Node'un
@@ -92,6 +108,9 @@ const ISYERI_UUID = '22222222-2222-4222-8222-222222222222';
 const YABANCI_UUID = '33333333-3333-4333-8333-333333333333';
 const TOKEN = 'tok-p41-A';
 const REFRESH = 'refresh-p41-A1';
+/* FAZ-4.1b: sentetik geçici şifreler (gerçek parola DEĞİL). */
+const GECICI_SIFRE = 'Gecici-Sifre-2026!';
+const YENI_SIFRE = 'Yeni-Sifre-2026!';
 
 function yanitla(govde, kod) {
   return {
@@ -195,7 +214,15 @@ function pencereKur(secenek) {
       return Promise.resolve(yanitla(durum.fonksiyonGovde || {
         tamam: true,
         uye: { rol: eklenecek.rol || 'yetkili', nitelik: eklenecek.nitelik || null, isyeri_sayisi: 1 },
-        davet: true
+        /* FAZ-4.1b: geçici şifre verildiyse sunucu e-posta GÖNDERMEZ (davet=false). */
+        davet: !(govde && govde.gecici_sifre)
+      }, 200));
+    }
+    /* FAZ-4.1b: ilk girişte şifre yazma (PUT /auth/v1/user). */
+    if (url.indexOf('/auth/v1/user') >= 0) {
+      return Promise.resolve(yanitla({
+        id: AUTH_UID, email: 'pilot@test.local',
+        user_metadata: {}
       }, 200));
     }
     if (url.indexOf('/auth/v1/token?grant_type=refresh_token') >= 0) {
@@ -465,6 +492,69 @@ async function mudurOturumu(kurulum) {
     !('password' in meta) && !('sifre' in meta),
     'S1g: kullanıcı meta verisi parola içermiyor', JSON.stringify(meta));
 
+  /* ---------- S1h) FAZ-4.1b: opsiyonel geçici şifre kuralları ---------- */
+  const sifreYok = dogrulama.geciciSifreDogrula(undefined);
+  const sifreBos = dogrulama.geciciSifreDogrula('   ');
+  const sifreKisa = dogrulama.geciciSifreDogrula('kisa-sifr');
+  const sifreUzun = dogrulama.geciciSifreDogrula('a'.repeat(73));
+  const sifreBosluk = dogrulama.geciciSifreDogrula('Gecici Sifre 2026!');
+  const sifreSayi = dogrulama.geciciSifreDogrula(123456789012);
+  const sifreGecerli = dogrulama.geciciSifreDogrula(GECICI_SIFRE);
+  ok(sifreYok.gecerli === true && sifreYok.sifre === null &&
+    sifreBos.gecerli === true && sifreBos.sifre === null,
+    'S1h: geçici şifre verilmemiş/boş → NULL (eski davet akışı korunur)');
+  ok(sifreKisa.gecerli === false && sifreKisa.sifre === null &&
+    sifreUzun.gecerli === false && sifreBosluk.gecerli === false &&
+    sifreSayi.gecerli === false,
+    'S1h: 9 karakter, 73 karakter, boşluklu veya dize olmayan şifre reddedildi (fail-closed)');
+  ok(sifreGecerli.gecerli === true && sifreGecerli.sifre === GECICI_SIFRE &&
+    dogrulama.GECICI_SIFRE_MIN === 10 && dogrulama.GECICI_SIFRE_MAKS === 72,
+    'S1h: geçerli geçici şifre kabul edildi (10–72 karakter)', String(sifreGecerli.sifre.length));
+
+  const sifreliGovde = {
+    eposta: 'sifreli@ornek.invalid', ad_soyad: 'Sifreli Uye',
+    rol: 'yonetici', nitelik: null, isyeri_ids: [ISYERI_UUID],
+    gecici_sifre: GECICI_SIFRE
+  };
+  const sifreliSonuc = dogrulama.uyeIstegiDogrula(sifreliGovde);
+  ok(sifreliSonuc.gecerli === true && sifreliSonuc.geciciSifre === GECICI_SIFRE &&
+    JSON.stringify(sifreliSonuc.istek).indexOf(GECICI_SIFRE) < 0,
+    'S1h: geçerli geçici şifre isteği kabul edildi; DEĞER `istek` nesnesine konmadı');
+  const sifresizSonuc = dogrulama.uyeIstegiDogrula({
+    eposta: 'davetli@ornek.invalid', ad_soyad: 'Davetli Uye',
+    rol: 'goruntuleyici', isyeri_ids: [ISYERI_UUID], gecici_sifre: ''
+  });
+  ok(sifresizSonuc.gecerli === true && sifresizSonuc.geciciSifre === null,
+    'S1h: boş `gecici_sifre` → davet akışı (geciciSifre null)');
+  ok(redKodu(Object.assign({}, sifreliGovde, { gecici_sifre: 'kisa' })) === 'gecersiz_sifre',
+    'S1h: kısa geçici şifre 400 (gecersiz_sifre)');
+  ok(redKodu(Object.assign({}, sifreliGovde, { gecici_sifre: 'Gecici Sifre 2026!' })) === 'gecersiz_sifre',
+    'S1h: boşluk içeren geçici şifre 400 (gecersiz_sifre)');
+  ok(redKodu(Object.assign({}, sifreliGovde, { gecici_sifre: GECICI_SIFRE + 'x'.repeat(60) })) === 'gecersiz_sifre',
+    'S1h: 72 karakterden uzun geçici şifre 400 (gecersiz_sifre)');
+  ok(redKodu(Object.assign({}, sifreliGovde, { gecici_sifre: 123456789012 })) === 'gecersiz_sifre',
+    'S1h: dize olmayan geçici şifre 400 (gecersiz_sifre)');
+
+  /* S1h) Meta veri + denetim izi: şifre DEĞERİ hiçbir yere yazılmaz. */
+  const metaSifreli = dogrulama.kullaniciMetaVerisi(sifreliSonuc.istek, true);
+  ok(metaSifreli.sifre_degistir === true &&
+    JSON.stringify(metaSifreli).indexOf(GECICI_SIFRE) < 0 &&
+    !('password' in metaSifreli) && !('sifre' in metaSifreli),
+    'S1h: geçici şifreli hesabın meta verisi `sifre_degistir=true` taşır, parola TAŞIMAZ',
+    JSON.stringify(metaSifreli));
+  const metaDavetli = dogrulama.kullaniciMetaVerisi(sifreliSonuc.istek, false);
+  ok(!('sifre_degistir' in metaDavetli),
+    'S1h: davet yolundaki meta veride `sifre_degistir` işareti YOK', JSON.stringify(metaDavetli));
+  const izSifreli = dogrulama.denetimKaydi(AUTH_UID, sifreliSonuc.istek, true);
+  ok(JSON.stringify(izSifreli).indexOf(GECICI_SIFRE) < 0 &&
+    /geçici şifre/.test(String(izSifreli.ozet)) &&
+    String(izSifreli.ozet).indexOf('sifreli@ornek.invalid') < 0,
+    'S1h: denetim izi yalnız "geçici şifre" etiketi taşır; parola/PII YOK',
+    String(izSifreli.ozet));
+  const izDavetli = dogrulama.denetimKaydi(AUTH_UID, sifresizSonuc.istek, false);
+  ok(!/geçici şifre/.test(String(izDavetli.ozet)),
+    'S1h: davet yolundaki denetim özeti değişmedi', String(izDavetli.ozet));
+
   /* ================= K1-K6: istemci (jsdom + sahte uçlar) ================= */
   const a = await pilotGiris(pencereKur());
   ok(a.ISG.bulut.pilot.modu() === true && a.ISG.bulut.pilot.oturumVar() === true,
@@ -569,9 +659,20 @@ async function mudurOturumu(kurulum) {
     uyeForm.elements.uzmanSinifi.disabled === true &&
     uyeForm.elements.belgeBitis.disabled === false,
     'K3: İşyeri Hekimi seçilince belge bitişi alanı açıldı, sınıf kapalı');
-  ok(uyeForm.querySelectorAll('input[type="password"]').length === 0 &&
-    !uyeForm.elements.sifre,
-    'K3: formda parola alanı YOK (parola sunucuda üretilmez/istenmez)');
+  /* FAZ-4.1b: formda TEK ve OPSİYONEL geçici şifre alanı vardır; parola
+     üretilmez, `required` değildir ve tarayıcı parola yöneticisiyle uyumlu
+     `autocomplete="new-password"` taşır. */
+  const sifreAlanlari = uyeForm.querySelectorAll('input[type="password"]');
+  const sifreAlani = uyeForm.elements.geciciSifre;
+  ok(sifreAlanlari.length === 1 && !!sifreAlani &&
+    sifreAlani.type === 'password' &&
+    sifreAlani.getAttribute('autocomplete') === 'new-password' &&
+    sifreAlani.required === false &&
+    sifreAlani.getAttribute('minlength') === '10' &&
+    (sifreAlani.getAttribute('aria-describedby') || '').indexOf('uyeEkleGeciciSifreIpucu') >= 0 &&
+    !!a.doc.getElementById('uyeEkleGeciciSifreIpucu'),
+    'K3: formda tek OPSİYONEL geçici şifre alanı var (type=password, autocomplete=new-password, minlength=10, ipucu bağlı)',
+    sifreAlanlari.length + ' alan');
 
   /* K4: geçersiz gönderim istek ATMAZ; geçerli gönderim Edge Function’a gider. */
   const fonksiyonOnce = a.durum.fonksiyonIstekleri.length;
@@ -677,6 +778,76 @@ async function mudurOturumu(kurulum) {
     'K6: gövdeye yazılan osgb_id YOK SAYILDI (oturumdaki OSGB kullanıldı); yabancı işyeri sunucuda reddedilecek',
     JSON.stringify(sonIstek6.govde));
 
+  /* K8: FAZ-4.1b — geçici şifreyle ekleme: kısa şifre istemcide reddedilir,
+     geçerli şifre gövdede gider, başarıda alan temizlenir ve şifre hiçbir
+     yere (bildirim/DOM/localStorage) yazılmaz. */
+  a.doc.querySelector('[data-islem="ekip-uye-ekle"]').click();
+  await bekle(140);
+  uyeForm.elements.eposta.value = 'gecici.uye@ornek.invalid';
+  uyeForm.elements.adSoyad.value = 'Gecici Sifreli Uye';
+  uyeForm.elements.rol.value = 'isyeriYetkilisi';
+  uyeForm.elements.rol.dispatchEvent(new a.pencere.Event('change', { bubbles: true }));
+  a.doc.querySelector('#uyeEkleIsyerleri .uye-ekle-isyeri').checked = true;
+  uyeForm.elements.geciciSifre.value = 'kisa-sifr';
+  const fonksiyonOnce8 = a.durum.fonksiyonIstekleri.length;
+  uyeForm.dispatchEvent(new a.pencere.Event('submit', { bubbles: true, cancelable: true }));
+  await bekle(80);
+  ok(a.durum.fonksiyonIstekleri.length === fonksiyonOnce8 &&
+    a.doc.getElementById('uyeEkleUyari').hidden === false &&
+    /Geçici şifre/.test(a.doc.getElementById('uyeEkleUyari').textContent) &&
+    uyeForm.elements.geciciSifre.getAttribute('aria-invalid') === 'true' &&
+    a.doc.getElementById('uyeEkleDiyalog').open === true,
+    'K8: 10 karakterden kısa geçici şifre istemcide reddedildi, istek ATILMADI',
+    a.doc.getElementById('uyeEkleUyari').textContent);
+
+  uyeForm.elements.geciciSifre.value = GECICI_SIFRE;
+  uyeForm.dispatchEvent(new a.pencere.Event('submit', { bubbles: true, cancelable: true }));
+  await bekle(320);
+  const istek8 = a.durum.fonksiyonIstekleri[a.durum.fonksiyonIstekleri.length - 1];
+  ok(a.durum.fonksiyonIstekleri.length === fonksiyonOnce8 + 1 &&
+    istek8.govde.gecici_sifre === GECICI_SIFRE &&
+    istek8.basliklar.Authorization === 'Bearer ' + TOKEN,
+    'K8: geçerli geçici şifre gövdede sunucuya iletildi (Bearer ile)',
+    istek8 && JSON.stringify({ eposta: istek8.govde.eposta, gecici: istek8.govde.gecici_sifre ? 'var' : 'yok' }));
+  ok(uyeForm.elements.geciciSifre.value === '' &&
+    a.doc.getElementById('uyeEkleDiyalog').open === false,
+    'K8: başarılı eklemeden sonra şifre alanı HEMEN temizlendi, diyalog kapandı');
+  const bildirimKutulari8 = Array.prototype.slice.call(a.doc.querySelectorAll('#bildirimler .bildirim'));
+  const sonBildirim8 = bildirimKutulari8.length
+    ? String(bildirimKutulari8[bildirimKutulari8.length - 1].textContent || '') : '';
+  ok(/Geçici şifre tanımlandı/.test(sonBildirim8) &&
+    sonBildirim8.indexOf(GECICI_SIFRE) < 0 &&
+    sonBildirim8.indexOf('e-posta ile gönderildi') < 0,
+    'K8: bildirim şifreyi DEĞİL yalnız "geçici şifre tanımlandı" durumunu yazıyor',
+    sonBildirim8.slice(0, 200));
+  ok(JSON.stringify(a.pencere.localStorage).indexOf(GECICI_SIFRE) < 0 &&
+    String(a.doc.body.innerHTML).indexOf(GECICI_SIFRE) < 0,
+    'K8: geçici şifre localStorage’a ve DOM’a yazılmadı');
+
+  /* K9: geçici şifre boş → eski davet akışı aynen korunur (gövdede null,
+     bildirim "e-posta ile gönderildi"). */
+  a.doc.querySelector('[data-islem="ekip-uye-ekle"]').click();
+  await bekle(140);
+  uyeForm.elements.eposta.value = 'davetli.uye@ornek.invalid';
+  uyeForm.elements.adSoyad.value = 'Davetli Uye';
+  uyeForm.elements.rol.value = 'goruntuleyici';
+  uyeForm.elements.rol.dispatchEvent(new a.pencere.Event('change', { bubbles: true }));
+  a.doc.querySelector('#uyeEkleIsyerleri .uye-ekle-isyeri').checked = true;
+  uyeForm.elements.geciciSifre.value = '   ';
+  const fonksiyonOnce9 = a.durum.fonksiyonIstekleri.length;
+  uyeForm.dispatchEvent(new a.pencere.Event('submit', { bubbles: true, cancelable: true }));
+  await bekle(320);
+  const istek9 = a.durum.fonksiyonIstekleri[a.durum.fonksiyonIstekleri.length - 1];
+  const bildirimKutulari9 = Array.prototype.slice.call(a.doc.querySelectorAll('#bildirimler .bildirim'));
+  const sonBildirim9 = bildirimKutulari9.length
+    ? String(bildirimKutulari9[bildirimKutulari9.length - 1].textContent || '') : '';
+  ok(a.durum.fonksiyonIstekleri.length === fonksiyonOnce9 + 1 &&
+    istek9.govde.gecici_sifre === null &&
+    /e-posta ile gönderildi/.test(sonBildirim9) &&
+    !/Geçici şifre tanımlandı/.test(sonBildirim9),
+    'K9: boş/boşluk geçici şifre → davet akışı korundu (gecici_sifre: null, e-posta bildirimi)',
+    istek9 && JSON.stringify({ gecici_sifre: istek9.govde.gecici_sifre }));
+
   /* K2b: pilot dışı (eski proje) modda dar kapı KAPALI kalır. */
   const b = pencereKur({ kimlik: ESKI_PROJE_KIMLIGI });
   b.ISG.depo.pilotKullaniciKaydet({
@@ -704,6 +875,69 @@ async function mudurOturumu(kurulum) {
     'K2b: pilot dışı modda ekipUyeEkle istek ATMAZ (pilot_yok)',
     eskiHata && eskiHata.tur);
 
+  /* K10: FAZ-4.1b — geçici şifreyle açılan hesabın İLK GİRİŞİ.
+     `user_metadata.sifre_degistir === true` ise oturum AÇILMADAN yeni şifre
+     ekranı gelir; şifre PUT /auth/v1/user ile yazılır ve işaret `false`
+     yapılır. Şifre DOM’a/localStorage’a yazılmaz. */
+  const c = pencereKur();
+  c.durum.tokenGovde.user.user_metadata = {
+    ad_soyad: 'Gecici Kullanici', gorev: 'İş güvenliği uzmanı', sifre_degistir: true
+  };
+  formuGonder(c.pencere, 'gecici@test.local', GECICI_SIFRE);
+  await bekle(260);
+  const ilkForm = c.doc.getElementById('ilkSifreForm');
+  ok(!!ilkForm && ilkForm.hidden === false &&
+    c.doc.getElementById('girisForm').hidden === true &&
+    c.doc.querySelector('.giris-sekmeler').hidden === true &&
+    c.ISG.giris.pilotIlkSifreAcik() === true &&
+    /İlk giriş: lütfen yeni şifrenizi belirleyin/.test(ilkForm.textContent),
+    'K10: geçici şifreli hesapta ilk giriş şifre belirleme ekranı açıldı (giriş formu ve sekmeler gizli)');
+  ok(!c.ISG.yetki.oturum() &&
+    uclari(c.gunluk, '/rest/v1/').filter((k) => k.url.indexOf('/rest/v1/isg_uyelik') < 0).length === 0,
+    'K10: şifre belirlenmeden uygulama oturumu AÇILMADI (üyelik okuması dışında veri isteği yok)');
+  const ilkSifreAlani = c.doc.getElementById('ilkSifre');
+  ok(!!ilkSifreAlani && ilkSifreAlani.type === 'password' &&
+    ilkSifreAlani.getAttribute('autocomplete') === 'new-password' &&
+    c.doc.getElementById('ilkSifreTekrar').getAttribute('autocomplete') === 'new-password',
+    'K10: yeni şifre alanları type=password + autocomplete=new-password');
+
+  /* Kısa şifre / uyuşmayan tekrar istemcide reddedilir (istek yok). */
+  ilkSifreAlani.value = 'kisa';
+  c.doc.getElementById('ilkSifreTekrar').value = 'kisa';
+  ilkForm.dispatchEvent(new c.pencere.Event('submit', { bubbles: true, cancelable: true }));
+  await bekle(60);
+  ok(uclari(c.gunluk, '/auth/v1/user').length === 0 &&
+    c.doc.getElementById('ilkSifreUyari').hidden === false &&
+    /en az/i.test(c.doc.getElementById('ilkSifreUyari').textContent),
+    'K10: kısa yeni şifre istemcide reddedildi, PUT atılmadı',
+    c.doc.getElementById('ilkSifreUyari').textContent);
+  ilkSifreAlani.value = YENI_SIFRE;
+  c.doc.getElementById('ilkSifreTekrar').value = 'Baska-Sifre-2026!';
+  ilkForm.dispatchEvent(new c.pencere.Event('submit', { bubbles: true, cancelable: true }));
+  await bekle(60);
+  ok(uclari(c.gunluk, '/auth/v1/user').length === 0 &&
+    /uyuşmuyor/i.test(c.doc.getElementById('ilkSifreUyari').textContent),
+    'K10: uyuşmayan şifre tekrarı istemcide reddedildi');
+
+  c.doc.getElementById('ilkSifreTekrar').value = YENI_SIFRE;
+  ilkForm.dispatchEvent(new c.pencere.Event('submit', { bubbles: true, cancelable: true }));
+  await bekle(260);
+  const putIstek = uclari(c.gunluk, '/auth/v1/user')[0];
+  ok(!!putIstek && putIstek.yontem === 'PUT' &&
+    putIstek.basliklar.Authorization === 'Bearer ' + TOKEN &&
+    putIstek.url === 'https://pilot-test.supabase.co/auth/v1/user' &&
+    putIstek.govde.password === YENI_SIFRE &&
+    !!putIstek.govde.data && putIstek.govde.data.sifre_degistir === false,
+    'K10: yeni şifre PUT /auth/v1/user ile yazıldı ve `sifre_degistir:false` işaretlendi',
+    putIstek && JSON.stringify({ yontem: putIstek.yontem, data: putIstek.govde.data, sifre: putIstek.govde.password ? 'var' : 'yok' }));
+  ok(ilkForm.hidden === true && c.ISG.giris.pilotIlkSifreAcik() === false &&
+    !!c.ISG.yetki.oturum() && c.doc.getElementById('girisForm').hidden === false,
+    'K10: şifre güncellendikten sonra adım kapandı ve oturum açıldı');
+  ok(ilkForm.textContent.indexOf(YENI_SIFRE) < 0 &&
+    JSON.stringify(c.pencere.localStorage).indexOf(YENI_SIFRE) < 0 &&
+    JSON.stringify(c.pencere.localStorage).indexOf(GECICI_SIFRE) < 0,
+    'K10: yeni şifre ve geçici şifre DOM’da/localStorage’da kalmadı');
+
   /* ================= K7: kaynak taraması ================================== */
   /* Yorumlar ayıklanır: tarama GERÇEK KOD üzerinde yapılır (yorumda
      "service_role yazılmaz" gibi uyarı metinleri yanlış pozitif üretmesin). */
@@ -728,9 +962,14 @@ async function mudurOturumu(kurulum) {
     'K7: Edge Function adresi yalnız bulut.js içindeki sabit yolda');
   const ekipBlok = (uygulamaKaynak.match(
     /FAZ-4\.1: OSGB ekip üyesi ekleme[\s\S]*?\/\* ---------- Bulut eşitleme arayüzü/) || [''])[0];
-  ok(ekipBlok.length > 0 && !/Math\.random|crypto\.|getRandomValues|sifre\s*:/.test(ekipBlok) &&
+  /* FAZ-4.1b: blok artık OPSİYONEL `gecici_sifre` alanını taşıyabilir; ancak
+     parola ÜRETMEZ (rastgele/crypto yok) ve `sifre:` adlı bir form alanı
+     oluşturmaz. `gecici_sifre:` (önekli) bu desenle eşleşmez. */
+  ok(ekipBlok.length > 0 && !/Math\.random|crypto\.|getRandomValues/.test(ekipBlok) &&
+    !/(^|[^_a-zA-Z0-9])sifre\s*:/.test(ekipBlok) &&
     !/service_role/i.test(ekipBlok),
-    'K7: yeni istemci bloğu parola/rastgele değer ÜRETMİYOR', String(ekipBlok.length));
+    'K7: yeni istemci bloğu parola/rastgele değer ÜRETMİYOR (gecici şifre yalnız taşınır)',
+    String(ekipBlok.length));
   ok(/function pilotEkipUyeEkle/.test(bulutKaynak) &&
     /var PILOT_EKIP_YOLU = '\/functions\/v1\/ekip-uye-ekle';/.test(bulutKaynak) &&
     /Authorization: 'Bearer ' \+ token/.test(bulutKaynak) &&
@@ -757,10 +996,27 @@ async function mudurOturumu(kurulum) {
     indexTs.indexOf('hedefOsgbBelirle(') > 0 &&
     indexTs.indexOf('isyeriKapsamiDogrula(') > 0,
     'K7: üyelik/işyeri/denetim izi yazımı ve kapsam kapıları index.ts’te bağlı');
+  /* FAZ-4.1b: `password:` artık TEK bir yerde (gecici şifre dalındaki
+     `createUser` çağrısı) geçer; parola üretilmez, yanıt/izi/log'a yazılmaz. */
+  const sifreliAdminKod = yorumsuz(indexTs);
+  const passwordGecisleri = (sifreliAdminKod.match(/password\s*:/g) || []).length;
   ok(indexTs.indexOf('createUser') > 0 && indexTs.indexOf('resetPasswordForEmail') > 0 &&
-    indexTs.indexOf('password:') < 0 && indexTs.indexOf('password :') < 0 &&
-    indexTs.indexOf('deleteUser') > 0,
-    'K7: kullanıcı PAROLASIZ oluşturulur + tek kullanımlık bağlantı; parola üretimi yok');
+    passwordGecisleri === 1 && indexTs.indexOf('deleteUser') > 0,
+    'K7: kullanıcı davet yolunda PAROLASIZ, geçici şifre yolunda verilen parolayla oluşturulur',
+    'password: ' + passwordGecisleri + ' kez');
+  ok(/if \(geciciSifre === null\)[\s\S]{0,400}resetPasswordForEmail/.test(sifreliAdminKod) &&
+    /geciciSifre !== null\s*\?\s*\{ email: istek\.eposta, password: geciciSifre/.test(sifreliAdminKod),
+    'K7: davet e-postası YALNIZ geçici şifre yokken çağrılır; parola yalnız createUser’a gider');
+  ok(/davet: geciciSifre === null/.test(sifreliAdminKod) &&
+    !/cevap\(\{[\s\S]{0,600}(password|geciciSifre)\s*:/.test(sifreliAdminKod),
+    'K7: 200 yanıtı parolayı/geçici şifreyi DÖNDÜRMEZ (yalnız davet bayrağı)');
+  ok(/kullaniciMetaVerisi\(istek, geciciSifre !== null\)/.test(sifreliAdminKod) &&
+    /denetimKaydi\(kullanici\.id, istek, geciciSifre !== null\)/.test(sifreliAdminKod) &&
+    /if \(!sifre\.gecerli\) \{ return red\('gecersiz_sifre', 'gecici_sifre'\); \}/.test(dogrulamaTs),
+    'K7: geçici şifre 400 (gecersiz_sifre) ile doğrulanır; meta veri ve iz yalnız ETİKET alır');
+  ok(!/console\.error\([^)]*(sifre|password)/i.test(sifreliAdminKod) &&
+    !/console\.error\([^)]*(sifre|password)/i.test(yorumsuz(dogrulamaTs)),
+    'K7: hiçbir log satırı şifre/parola değerini yazmaz');
   ok(!/console\.(log|info|warn)\(/.test(yorumsuz(indexTs)) &&
     !/console\.(log|info|warn)\(/.test(yorumsuz(dogrulamaTs)) &&
     yorumsuz(indexTs).indexOf('access_token') < 0 &&

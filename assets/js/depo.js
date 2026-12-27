@@ -2638,6 +2638,63 @@
     return { kurum: ad, osgbId: osgbId, degisti: degisti };
   };
 
+  /* ---------- FAZ-4.1c: pilot işyeri ataması eşitlemesi (bulut → yerel) -----
+
+     Pilot oturumda kullanıcının işyeri kapsamı `isg_uyelik_isyeri` tablosundan
+     gelir (K-4: `erisim_izni` + `aktif_gorevlendirme` + tarih aralığı).
+     `bulut.js` `pilotAtamaEsitle()` K-4 süzgecini uygulayıp geçerli satırların
+     YEREL işyeri kimliklerini verir; burada oturumdaki yerel kullanıcı kaydının
+     `isyerleri` alanı bu listeyle TAZELENİR (ekleme değil, eşitleme).
+
+       · `isyerleri` `yetki.js` `kapsamHesapla()` tarafından okunan TEK alandır;
+         alan adı birebir korunur.
+       · Boş liste fail-closed'dur: atama yoksa ya da okuma başarısızsa kapsam
+         BOŞ kalır; hiçbir işyeri kendiliğinden eklenmez.
+       · Var olmayan (silinmiş/uydurma) yerel işyeri kimliği kapsama GİRMEZ.
+       · `tumIsyerleri` bu yoldan AÇILMAZ (false'a çekilir). `kurumKapsami`
+         (OSGB Müdürü) ve `sistemYoneticisi` kapsamı role/kuruma bağlıdır;
+         `isyerleri` alanı bu rollerin erişimini değiştirmez (K-03=A ve rol
+         kilitleri aynen korunur).
+       · Yalnız `pilot: true` yansıma kayıtları güncellenir; yerel (eski mod)
+         hesaplara dokunulmaz.
+       · Idempotenttir: liste (sıra bağımsız) değişmediyse `depo.kaydet()`
+         HİÇ çağrılmaz.
+     Dönüş: { kullaniciId, atanan, degisti }. */
+  ISG.depo.pilotAtamaEsitle = function (kullaniciId, yerelIsyeriIds) {
+    var kimlik = String(kullaniciId || '').trim();
+    var sonuc = { kullaniciId: kimlik, atanan: 0, degisti: false };
+    if (!kimlik) { return sonuc; }
+    var veri = depo.al();
+    var kullanici = (veri.kullanicilar || []).filter(function (kayit) {
+      return kayit && String(kayit.id) === kimlik;
+    })[0] || null;
+    if (!kullanici || kullanici.pilot !== true) { return sonuc; }
+    var isyerleri = Array.isArray(veri.isyerleri) ? veri.isyerleri : [];
+    var mevcut = Array.isArray(kullanici.isyerleri) ? kullanici.isyerleri : [];
+    var istenen = [];
+    (Array.isArray(yerelIsyeriIds) ? yerelIsyeriIds : []).forEach(function (ham) {
+      var id = String(ham || '').trim();
+      if (!id) { return; }
+      var varMi = isyerleri.some(function (isyeri) {
+        return isyeri && String(isyeri.id) === id;
+      });
+      if (!varMi) { return; }
+      if (istenen.indexOf(id) < 0) { istenen.push(id); }
+    });
+    sonuc.atanan = istenen.length;
+    var ayni = mevcut.length === istenen.length && istenen.every(function (id) {
+      return mevcut.indexOf(id) >= 0;
+    });
+    if (ayni) { return sonuc; }
+    kullanici.isyerleri = istenen;
+    kullanici.tumIsyerleri = false;
+    if (!depo.kaydet()) {
+      throw new Error('İşyeri ataması bu cihazın kayıtlarına yazılamadı; depolama alanı dolmuş olabilir.');
+    }
+    sonuc.degisti = true;
+    return sonuc;
+  };
+
   ISG.depo.personelKaydet = function (kayit) {
     var veri = depo.al();
     kayit.sicil = String(kayit.sicil || '');
@@ -3064,6 +3121,33 @@
     return yillar.sort(function (a, b) { return b - a; });
   };
 
+  /* FAZ-4.3: hazır çalışma planının ÖN İZLEMESİ (yazmaz). Ekranda "kaç faaliyet
+     eklenecek, kaçı aynı yıl içinde zaten var" sorusunu yanıtlar. Girdi görünüm
+     verisidir (`hesap`); ekran ham depoyu okumaz. Katalogda şablon yoksa ya da
+     yıl geçersizse `gecerli: false` döner, kayıt üretilmez. */
+  ISG.planSablonOzet = function (hesap, isyeriId, yil, kod) {
+    var sablonKodu = String(kod || 'GENEL-02').trim();
+    var sablon = typeof ISG.listeSablonBul === 'function' ? ISG.listeSablonBul(sablonKodu) : null;
+    var hedefYil = Number(yil) || 0;
+    var sonuc = { kod: sablonKodu, yil: hedefYil, toplam: 0, yeni: 0, mevcut: 0, bolumler: [], gecerli: false };
+    if (!sablon || !isyeriId || hedefYil < 1990 || hedefYil > 2100) { return sonuc; }
+    var uretilen = planSablonKayitlari(sablon, isyeriId, hedefYil, (hesap && hesap.planlar) || []);
+    var sayilar = {};
+    var sira = [];
+    uretilen.yeni.forEach(function (kayit) {
+      var ad = kayit.anaBaslik || 'Diğer faaliyetler';
+      if (typeof sayilar[ad] === 'undefined') { sayilar[ad] = 0; sira.push(ad); }
+      sayilar[ad] += 1;
+    });
+    sonuc.kod = sablon.kod || sablonKodu;
+    sonuc.toplam = uretilen.yeni.length + uretilen.atlanan;
+    sonuc.yeni = uretilen.yeni.length;
+    sonuc.mevcut = uretilen.atlanan;
+    sonuc.bolumler = sira.map(function (ad) { return { ad: ad, adet: sayilar[ad] }; });
+    sonuc.gecerli = true;
+    return sonuc;
+  };
+
   /* Toplu plan yükleme: kayıtlar TEK işyerine ve tek kalıcı yazımda eklenir.
      Mevcut plan kayıtları güncellenmez ya da silinmez; mükerrer ayıklama
      ISG.planToplu.analizEt ile çağrıdan önce yapılır. `isyeriId` hem kayıt
@@ -3128,6 +3212,125 @@
     };
   };
 
+
+  /* ---------- FAZ-4.3: hazır çalışma planı (GENEL-02) -----------------------
+     Hazır plan şablonu (anonim set: `GENEL-02 — Yıllık Çalışma Planı (Genel)`,
+     29 madde) seçili işyeri ve yıl için standart plan faaliyetlerine dönüşür:
+       · bölüm adı        → `anaBaslik` (plan ekranındaki grup başlığı),
+       · madde metni      → `faaliyet`,
+       · yasal dayanak    → `aciklama` (kaynağın izlenebilirliği),
+       · dönem bilgisi    → varsayılan `aylar` işareti (her ay: 12 ay,
+                            üç/altı aylık: 3-6-9-12, yıllık: Ocak).
+     Eklenen kayıtlar normal plan faaliyetidir: düzenlenebilir, silinebilir,
+     yeni madde eklenebilir (ayrı ve kilitli bir "şablon kaydı" yoktur).
+     MÜKERRER YÜKLEME ENGELİ: aynı işyeri + aynı yıl içinde aynı faaliyet metni
+     zaten varsa kayıt eklenmez, `atlanan` sayılır; düğmeye ikinci kez basmak
+     planı çoğaltmaz.
+     Yazma yetkisi `yetki.js` sarmalayıcısındadır: `degistirebilir` kapalıysa
+     (OSGB Müdürü, Görüntüleyici) çağrı reddedilir; `yetkili`/`yonetici`/
+     `sistemYoneticisi` için kayıt yazma moduna göre doğrudan yazılır ya da
+     onay kuyruğuna gider. */
+
+  var PLAN_SABLON_AYLARI = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+
+  /* Faaliyet metninin tekilleştirme anahtarı: katalogdaki `ISG.listeAnahtar`
+     ile aynı normalizasyon (Türkçe harf katlama + küçük harf + alfanümerik
+     süzgeç). Katalog yüklü değilse aynı kuralın sade karşılığı kullanılır. */
+  function planFaaliyetAnahtar(metin) {
+    if (typeof ISG.listeAnahtar === 'function') { return ISG.listeAnahtar(metin); }
+    return String(metin === undefined || metin === null ? '' : metin)
+      .toLocaleLowerCase('tr')
+      .replace(/[^a-z0-9]/g, '');
+  }
+
+  /* Şablonun varsayılan plan ayları: maddenin dayanağında açık periyot yazıyorsa
+     o, yazmıyorsa bölüm başlığındaki dönem kullanılır. */
+  function planSablonAylari(bolumAdi, dayanak) {
+    var kaynak = String(dayanak || '').toLocaleLowerCase('tr');
+    if (/6 aylık|altı aylık/.test(kaynak)) { return [6, 12]; }
+    if (/3 aylık|üç aylık/.test(kaynak)) { return [3, 6, 9, 12]; }
+    var baslik = String(bolumAdi || '').toLocaleUpperCase('tr');
+    if (/HER AY/.test(baslik)) { return PLAN_SABLON_AYLARI.slice(); }
+    if (/ÜÇ AYLIK|ALTI AYLIK|PERİYODİK/.test(baslik)) { return [3, 6, 9, 12]; }
+    return [1];
+  }
+
+  /* Şablonun işyeri + yıl için üreteceği YENİ kayıtlar (YAZMAZ). Mevcut
+     kayıtların faaliyet anahtarları ve işyerinin en büyük sıra numarası hesaba
+     katılır: sıra numarası işyeri genelinde tekrarlanmaz. */
+  function planSablonKayitlari(sablon, isyeriId, hedefYil, mevcutPlanlar) {
+    var mevcut = Object.create(null);
+    var sonSira = 0;
+    (mevcutPlanlar || []).forEach(function (plan) {
+      if (!plan || plan.isyeriId !== isyeriId) { return; }
+      sonSira = Math.max(sonSira, Number(plan.sira) || 0);
+      if (ISG.planYil(plan) !== hedefYil) { return; }
+      var anahtar = planFaaliyetAnahtar(plan.faaliyet);
+      if (anahtar) { mevcut[anahtar] = true; }
+    });
+    var yeni = [];
+    var atlanan = 0;
+    ((sablon && sablon.bolumler) || []).forEach(function (bolum) {
+      ((bolum && bolum.maddeler) || []).forEach(function (madde) {
+        var faaliyet = String((madde && madde.madde) || '').trim().slice(0, 150);
+        var anahtar = planFaaliyetAnahtar(faaliyet);
+        if (!anahtar || mevcut[anahtar]) { atlanan += 1; return; }
+        mevcut[anahtar] = true;
+        sonSira += 1;
+        var aylar = planSablonAylari(bolum.ad, madde.dayanak);
+        var dayanak = String(madde.dayanak || '').trim();
+        yeni.push({
+          isyeriId: isyeriId,
+          sira: sonSira,
+          yil: hedefYil,
+          faaliyet: faaliyet,
+          anaBaslik: String(bolum.ad || '').trim().slice(0, 80),
+          sorumlu: '',
+          aylar: aylar,
+          ay: aylar[0] || 0,
+          gun: 0,
+          takipTarihi: '',
+          durum: 'yapilacak',
+          aciklama: dayanak ? ('Yasal dayanak: ' + dayanak).slice(0, 240) : '',
+          sablon: String((sablon && sablon.kod) || '')
+        });
+      });
+    });
+    return { yeni: yeni, atlanan: atlanan };
+  }
+
+  ISG.depo.planSablonUygula = function (isyeriId, yil, kod) {
+    var sablonKodu = String(kod || 'GENEL-02').trim();
+    if (typeof ISG.listeSablonBul !== 'function') {
+      throw new Error('Hazır çalışma planı şablonu bu kurulumda yüklü değil.');
+    }
+    var sablon = ISG.listeSablonBul(sablonKodu);
+    if (!sablon) { throw new Error('Hazır çalışma planı şablonu bulunamadı: ' + sablonKodu); }
+    if (!isyeriId) { throw new Error('Planın yükleneceği işyeri seçilmedi.'); }
+    var hedefYil = Number(yil) || 0;
+    if (hedefYil < 1990 || hedefYil > 2100) {
+      throw new Error('Plan yılı geçersiz: 1990-2100 arasında bir yıl girin.');
+    }
+    var veri = depo.al();
+    var isyeri = (veri.isyerleri || []).filter(function (kayit) { return kayit.id === isyeriId; })[0];
+    if (!isyeri) { throw new Error('Planın yükleneceği işyeri bulunamadı.'); }
+    if (!Array.isArray(veri.planlar)) { veri.planlar = []; }
+
+    var uretilen = planSablonKayitlari(sablon, isyeriId, hedefYil, veri.planlar);
+    var idler = uretilen.yeni.map(function (kayit) {
+      return kaydetListede(veri.planlar, kayit, 'pl').id;
+    });
+    if (idler.length) { depo.kaydet(); }
+    return {
+      isyeriId: isyeriId,
+      yil: hedefYil,
+      kod: sablon.kod || sablonKodu,
+      eklenen: idler.length,
+      atlanan: uretilen.atlanan,
+      toplam: idler.length + uretilen.atlanan,
+      idler: idler
+    };
+  };
 
   ISG.depo.tespitKaydet = function (kayit) {
     var veri = depo.al();
@@ -3581,9 +3784,11 @@
          (ör. `sifre`) kayda geçmez.
        · Rol beyaz listesi burada da uygulanır: tanınmayan rol hata verir
          (sessizce görüntüleyiciye düşürülmez; sunucu CHECK'i zaten daraltır).
-       · Kapsam (`isyerleri` / `tumIsyerleri`) bu fazda BOŞ'tur: işyeri erişimi
-         F2'de `isg_uyelik_isyeri` tablosundan beslenecektir. Boş kapsam
-         fail-closed'dur (kayıt görünmez), yetki genişlemesi üretmez. */
+       · Kapsam (`isyerleri` / `tumIsyerleri`) girişte BOŞ yazılır; işyeri
+         erişimi FAZ-4.1c'de `isg_uyelik_isyeri` atamalarından
+         `ISG.depo.pilotAtamaEsitle` ile beslenir (K-4 süzgeci `bulut.js`
+         `pilotAtamaEsitle` içindedir). Boş kapsam fail-closed'dur (kayıt
+         görünmez), yetki genişlemesi üretmez. */
   var PILOT_ROLLER = ['sistemYoneticisi', 'osgbMuduru', 'yonetici', 'yetkili', 'goruntuleyici'];
 
   ISG.depo.pilotKullaniciKaydet = function (kayit) {

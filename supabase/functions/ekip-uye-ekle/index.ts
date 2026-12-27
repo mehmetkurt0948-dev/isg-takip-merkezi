@@ -1,4 +1,4 @@
-/* İSG Takip Merkezi — FAZ-4.1 · OSGB bazlı ekip yönetimi
+/* İSG Takip Merkezi — FAZ-4.1 / FAZ-4.1b · OSGB bazlı ekip yönetimi
    Edge Function: `ekip-uye-ekle`
 
    NE YAPAR: OSGB Müdürü (veya Sistem Yöneticisi) KENDİ OSGB'si (kendi
@@ -25,18 +25,29 @@
      · `isyeri_ids` listesinin TAMAMI `isg_isyeri` tablosunda
        `osgb_id = hedef_osgb_id` ve `aktif = true` olarak doğrulanır; tek bir
        yabancı/bulunamayan işyeri tüm isteği 403 ile reddeder.
-     · PAROLA ÜRETİLMEZ, İSTENMEZ, YANITTA DÖNMEZ: kullanıcı parolasız
-       oluşturulur (hesap kilitli kalır) ve `resetPasswordForEmail` ile
-       TEK KULLANIMLIK şifre-belirleme bağlantısı gönderilir. Bağlantı
-       `#access_token=…&type=recovery` ile siteye döner; istemci bu hash'i
-       zaten işler (`assets/js/giris.js` → "Yeni şifre" formu). Karar ve
-       gerekçesi: FAZ-4.1 kapanış raporu §4.
+     · PAROLA ÜRETİLMEZ, YANITTA DÖNMEZ. İki yol vardır (FAZ-4.1b):
+         (a) VARSAYILAN — gövdede `gecici_sifre` yok/boş: kullanıcı
+             PAROLASIZ oluşturulur (hesap kilitli kalır) ve
+             `resetPasswordForEmail` ile TEK KULLANIMLIK şifre-belirleme
+             bağlantısı gönderilir. Bağlantı
+             `#access_token=…&type=recovery` ile siteye döner; istemci bu
+             hash'i zaten işler (`assets/js/giris.js` → "Yeni şifre" formu).
+             Karar ve gerekçesi: FAZ-4.1 kapanış raporu §4.
+         (b) OPSİYONEL — gövdede `gecici_sifre` (10–72 karakter, boşluksuz):
+             kullanıcı bu parolayla `email_confirm: true` olarak oluşturulur,
+             E-POSTA GÖNDERİLMEZ (Supabase ücretsiz SMTP saatlik sınırına
+             takılmamak için). `user_metadata.sifre_degistir = true` işareti
+             konur; istemci ilk girişte "yeni şifre belirleme" ekranını açar
+             ve parola güncellendiğinde işareti `false` yapar. Parolayı
+             YALNIZ çağıran yönetici bilir: yanıta, denetim izine, loga ve
+             hata mesajına ASLA yazılmaz.
      · CORS: joker `*` YOK; yalnız `https://isgtakipmerkezi.com.tr` ve
        `http://localhost[:port]` / `http://127.0.0.1[:port]` (geliştirme).
      · Atomiklik: auth kullanıcısı → `isg_uyelik` → `isg_uyelik_isyeri` →
-       şifre-belirleme e-postası → `isg_denetim_iz`. Herhangi bir adım
-       düşerse o ana kadar yazılanlar GERİ ALINIR (atamalar → üyelik →
-       auth kullanıcısı) ve çağırana sabit, sızıntısız Türkçe mesaj dönülür.
+       (yalnız davet yolunda) şifre-belirleme e-postası → `isg_denetim_iz`.
+       Herhangi bir adım düşerse o ana kadar yazılanlar GERİ ALINIR
+       (atamalar → üyelik → auth kullanıcısı) ve çağırana sabit, sızıntısız
+       Türkçe mesaj dönülür.
        (PostgREST çok adımlı transaction açamaz; geri alma telafi edici
        silmelerle yapılır. Yalnız BU istekte oluşturulan kullanıcı silinir;
        önceden var olan bir hesaba dokunulmaz.)
@@ -84,6 +95,7 @@ const MESAJLAR: Record<string, { durum: number; mesaj: string }> = {
   gecersiz_belge: { durum: 400, mesaj: 'Belge bitiş tarihi yalnız işyeri hekimi/DSP için ve YYYY-AA-GG biçiminde girilebilir.' },
   gecersiz_isyeri: { durum: 400, mesaj: 'En az bir işyeri seçilmeli (en çok 50).' },
   gecersiz_tarih: { durum: 400, mesaj: 'Görevlendirme tarihleri geçerli değil (bitiş, başlangıçtan önce olamaz).' },
+  gecersiz_sifre: { durum: 400, mesaj: 'Geçici şifre 10–72 karakter olmalı ve boşluk içermemelidir.' },
   uye_eklenemedi: { durum: 409, mesaj: 'Üye eklenemedi; e-posta adresi sistemde kayıtlı olabilir veya hesap oluşturulamadı.' },
   kayit_yapilamadi: { durum: 502, mesaj: 'Üye kaydı tamamlanamadı; değişiklikler geri alındı.' },
   yontem_yok: { durum: 405, mesaj: 'Yalnız POST desteklenir.' },
@@ -195,6 +207,9 @@ async function isle(req: Request): Promise<Response> {
   const dogrulama = uyeIstegiDogrula(govde);
   if (!dogrulama.gecerli || !dogrulama.istek) { return hataCevabi(dogrulama.kod, izinliOrigin); }
   const istek = dogrulama.istek;
+  /* FAZ-4.1b: yönetici geçici şifre verdiyse `istek`ten AYRI tutulur; yalnız
+     aşağıdaki `createUser` çağrısında kullanılır, hiçbir yere yazılmaz. */
+  const geciciSifre = dogrulama.geciciSifre;
 
   /* 8) İşyeri kapsamı: istenen işyerlerinin TAMAMI hedef OSGB'de ve aktif. */
   const isyeriSonucu = await admin
@@ -205,14 +220,20 @@ async function isle(req: Request): Promise<Response> {
   const kapsam = isyeriKapsamiDogrula(istek.isyeriIds, isyeriSonucu.data as unknown as IsyeriSatiri[], hedef.osgbId);
   if (!kapsam.tamam) { return hataCevabi(kapsam.kod, izinliOrigin); }
 
-  /* 9) Auth kullanıcısı: PAROLASIZ oluşturulur (parola üretilmez, istenmez,
-     yanıtta dönmez). E-posta zaten kayıtlıysa hata kodu AYRIŞTIRILMAZ;
-     çağırana tek sabit mesaj gider (hesap var/yok sızıntısı en aza iner). */
-  const olusturma = await admin.auth.admin.createUser({
-    email: istek.eposta,
-    email_confirm: true,
-    user_metadata: kullaniciMetaVerisi(istek)
-  }).catch(() => ({ data: null, error: true }));
+  /* 9) Auth kullanıcısı. İki yol (FAZ-4.1b):
+       (a) `gecici_sifre` YOK → kullanıcı PAROLASIZ oluşturulur (hesap kilitli
+           kalır), şifresini davet bağlantısıyla kendisi belirler.
+       (b) `gecici_sifre` VAR → kullanıcı bu parolayla, e-postası onaylı
+           olarak açılır; e-posta GÖNDERİLMEZ. `user_metadata` içine
+           `sifre_degistir: true` konur (ilk girişte değiştirme zorunluluğu).
+     Parola üretilmez; çağıranın verdiği değer yanıta/loga/izi yazılmaz.
+     E-posta zaten kayıtlıysa hata kodu AYRIŞTIRILMAZ; çağırana tek sabit
+     mesaj gider (hesap var/yok sızıntısı en aza iner). */
+  const kullaniciMetasi = kullaniciMetaVerisi(istek, geciciSifre !== null);
+  const olusturma = await admin.auth.admin.createUser(geciciSifre !== null
+    ? { email: istek.eposta, password: geciciSifre, email_confirm: true, user_metadata: kullaniciMetasi }
+    : { email: istek.eposta, email_confirm: true, user_metadata: kullaniciMetasi }
+  ).catch(() => ({ data: null, error: true }));
   const yeniKullanici = olusturma && olusturma.data ? olusturma.data.user : null;
   if ((olusturma && olusturma.error) || !yeniKullanici || !yeniKullanici.id) {
     return hataCevabi('uye_eklenemedi', izinliOrigin);
@@ -222,15 +243,26 @@ async function isle(req: Request): Promise<Response> {
   /* 10) Üyelik satırı (`isg_uyelik`). service_role oturumunda auth.uid()
       boştur: 02'deki `isg_uyelik_yetki_kilit` trigger'ı bu yolu muaf tutar
       (yetki kararı yukarıda 5–8 adımlarında verilmiştir). */
-  const uyelikEkleme = await admin.from('isg_uyelik').insert({
-    user_id: yeniId,
-    osgb_id: hedef.osgbId,
-    rol: istek.rol,
-    nitelik: istek.nitelik,
-    uzman_sinifi: istek.uzmanSinifi,
-    belge_bitis: istek.belgeBitis,
-    aktif: true
-  }).catch(() => ({ error: true }));
+  /* NOT: PostgREST builder'ı GERÇEK Promise değil thenable'dır; `.catch()`
+     metodu YOKTUR (çağrılırsa TypeError → 500). Bu yüzden tüm yazma
+     adımlarında hata yakalama standart `try { const sonuc = await ... }`
+     / `catch` ile yapılır. Hata nesnesi loglanmaz (message/details PII
+     taşıyabilir); yalnız sabit kod loglanır. */
+  let uyelikEkleme: { error?: unknown };
+  try {
+    uyelikEkleme = await admin.from('isg_uyelik').insert({
+      user_id: yeniId,
+      osgb_id: hedef.osgbId,
+      rol: istek.rol,
+      nitelik: istek.nitelik,
+      uzman_sinifi: istek.uzmanSinifi,
+      belge_bitis: istek.belgeBitis,
+      aktif: true
+    });
+  } catch (_hata) {
+    console.error('ekip-uye-ekle: uyelik yazimi basarisiz');
+    uyelikEkleme = { error: true };
+  }
   if (uyelikEkleme.error) {
     await geriAl(admin, yeniId);
     return hataCevabi('kayit_yapilamadi', izinliOrigin);
@@ -248,36 +280,54 @@ async function isle(req: Request): Promise<Response> {
     baslangic_tarihi: istek.baslangicTarihi,
     bitis_tarihi: istek.bitisTarihi
   }));
-  const atamaEkleme = await admin.from('isg_uyelik_isyeri').insert(atamalar)
-    .catch(() => ({ error: true }));
+  let atamaEkleme: { error?: unknown };
+  try {
+    atamaEkleme = await admin.from('isg_uyelik_isyeri').insert(atamalar);
+  } catch (_hata) {
+    console.error('ekip-uye-ekle: isyeri atamasi yazimi basarisiz');
+    atamaEkleme = { error: true };
+  }
   if (atamaEkleme.error) {
     await geriAl(admin, yeniId);
     return hataCevabi('kayit_yapilamadi', izinliOrigin);
   }
 
-  /* 12) Tek kullanımlık şifre-belirleme bağlantısı. Kullanıcı parolasız
-      oluşturulduğu için hesap, bağlantı kullanılmadan açılamaz. Bağlantı
-      `#access_token=…&type=recovery` ile siteye döner; istemci bu hash'i
-      işleyip "Yeni şifre" formunu açar (giris.js). Gönderim başarısızsa
-      kayıt geri alınır: parolasız, ulaşılamayan bir hesap bırakılmaz. */
-  const epostaGonderimi = await admin.auth.resetPasswordForEmail(istek.eposta, {
-    redirectTo: siteUrl
-  }).catch(() => ({ data: null, error: true }));
-  if (epostaGonderimi && epostaGonderimi.error) {
-    await geriAl(admin, yeniId);
-    return hataCevabi('kayit_yapilamadi', izinliOrigin);
+  /* 12) Davet e-postası: YALNIZ geçici şifre verilmediyse. Parolasız
+      oluşturulan hesap, tek kullanımlık şifre-belirleme bağlantısı
+      kullanılmadan açılamaz. Bağlantı `#access_token=…&type=recovery` ile
+      siteye döner; istemci bu hash'i işleyip "Yeni şifre" formunu açar
+      (giris.js). Gönderim başarısızsa kayıt geri alınır: parolasız,
+      ulaşılamayan bir hesap bırakılmaz.
+      FAZ-4.1b: geçici şifre verildiyse hesap zaten açılabilir durumdadır;
+      e-posta HİÇ gönderilmez (Supabase ücretsiz SMTP saatlik sınırı). */
+  if (geciciSifre === null) {
+    const epostaGonderimi = await admin.auth.resetPasswordForEmail(istek.eposta, {
+      redirectTo: siteUrl
+    }).catch(() => ({ data: null, error: true }));
+    if (epostaGonderimi && epostaGonderimi.error) {
+      await geriAl(admin, yeniId);
+      return hataCevabi('kayit_yapilamadi', izinliOrigin);
+    }
   }
 
   /* 13) Denetim izi (append-only): modul='ekip', tur='uye_ekle'. Özet ham
-      PII (e-posta/ad) ve token/parola taşımaz. */
-  const izEkleme = await admin.from('isg_denetim_iz').insert(denetimKaydi(kullanici.id, istek))
-    .catch(() => ({ error: true }));
+      PII (e-posta/ad) ve token/parola taşımaz; geçici şifre kullanıldıysa
+      yalnız "geçici şifre" etiketi eklenir. */
+  let izEkleme: { error?: unknown };
+  try {
+    izEkleme = await admin.from('isg_denetim_iz')
+      .insert(denetimKaydi(kullanici.id, istek, geciciSifre !== null));
+  } catch (_hata) {
+    console.error('ekip-uye-ekle: denetim izi yazimi basarisiz');
+    izEkleme = { error: true };
+  }
   if (izEkleme.error) {
     await geriAl(admin, yeniId);
     return hataCevabi('kayit_yapilamadi', izinliOrigin);
   }
 
-  /* 14) Yanıt: kimlik/token/e-posta DÖNMEZ; yalnız rol özeti. */
+  /* 14) Yanıt: kimlik/token/e-posta/parola DÖNMEZ; yalnız rol özeti ve
+      davet e-postasının gönderilip gönderilmediği bilgisi. */
   return cevap({
     tamam: true,
     uye: {
@@ -287,7 +337,7 @@ async function isle(req: Request): Promise<Response> {
       belge_bitis: istek.belgeBitis,
       isyeri_sayisi: istek.isyeriIds.length
     },
-    davet: true
+    davet: geciciSifre === null
   }, 200, izinliOrigin);
 }
 

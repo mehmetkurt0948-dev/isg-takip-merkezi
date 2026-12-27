@@ -1,4 +1,4 @@
-/* İSG Takip Merkezi — FAZ-4.1 · OSGB bazlı ekip yönetimi
+/* İSG Takip Merkezi — FAZ-4.1 / FAZ-4.1b · OSGB bazlı ekip yönetimi
    `ekip-uye-ekle` Edge Function'ının SAF doğrulama katmanı.
 
    Bu dosya BİLİNÇLİ olarak:
@@ -20,6 +20,15 @@
        kısıtlarıyla birebir; istemci hatası sunucuda da reddedilir.
      · Her `isyeri_ids` girdisi hedef OSGB'de ve `aktif = true` olmalı;
        tek bir yabancı/bulunamayan işyeri tüm isteği reddeder (403).
+     · FAZ-4.1b — opsiyonel `gecici_sifre`: verilirse 10–72 karakter,
+       boşluksuz ve kontrol karakteri içermeyen bir dizedir; kullanıcı
+       e-posta gönderilmeden bu parola ile açılır ve ilk girişte parolasını
+       değiştirmek zorunda kalır (`user_metadata.sifre_degistir = true`).
+       Boş/verilmemişse eski davet akışı (`resetPasswordForEmail`) korunur.
+       Parola DEĞERİ bu dosyanın döndürdüğü `istek` nesnesine KONULMAZ;
+       denetim izine, kullanıcı meta verisine ve yanıta hiçbir yoldan
+       yazılamaz (yalnız ayrı `geciciSifre` alanında, o da yalnız
+       index.ts'te `createUser` çağrısında kullanılır).
 */
 
 export const IZINLI_YONETIM_ROLLERI: string[] = ['osgbMuduru', 'sistemYoneticisi'];
@@ -44,6 +53,12 @@ export const KONTROL_KARAKTERI = /[\u0000-\u001f\u007f]/;
 
 export const EN_FAZLA_ISYERI = 50;
 export const EN_FAZLA_GOVDE_BAYT = 8192;
+
+/* FAZ-4.1b — geçici şifre sınırları. 72, Supabase Auth'un bcrypt parola
+   özeti sınırıdır; daha uzun parola sunucuda reddedilir. */
+export const GECICI_SIFRE_MIN = 10;
+export const GECICI_SIFRE_MAKS = 72;
+export const BOSLUK_DESENI = /\s/;
 
 export interface UyelikSatiri {
   user_id?: string | null;
@@ -87,6 +102,10 @@ export interface IstekSonucu {
   kod: string;
   hataAlani: string;
   istek: UyeIstegi | null;
+  /* FAZ-4.1b: yönetici tanımlı geçici şifre. `istek` nesnesinden AYRI
+     tutulur ki denetim izi / meta veri / yanıt üretimi bu değere hiç
+     dokunmasın. Verilmemişse null (davet akışı). */
+  geciciSifre: string | null;
 }
 
 export interface KapsamSonucu {
@@ -194,9 +213,29 @@ function bosMu(deger: unknown): boolean {
   return deger === null || deger === undefined || (typeof deger === 'string' && deger.trim() === '');
 }
 
+/* FAZ-4.1b — `gecici_sifre` doğrulaması (fail-closed):
+     · verilmemiş / boş / yalnız boşluk → GEÇERLİ, değer null (davet akışı),
+     · dize değilse → RED,
+     · 10–72 karakter dışıysa → RED,
+     · içinde boşluk veya kontrol karakteri varsa → RED.
+   Parola KIRPILMAZ (kırpma kullanıcının yazdığı parolayı değiştirirdi);
+   yalnız "tamamen boşluk" hâli "verilmemiş" sayılır. */
+export function geciciSifreDogrula(deger: unknown): { gecerli: boolean; sifre: string | null } {
+  if (deger === null || deger === undefined) { return { gecerli: true, sifre: null }; }
+  if (typeof deger !== 'string') { return { gecerli: false, sifre: null }; }
+  if (deger.trim() === '') { return { gecerli: true, sifre: null }; }
+  if (deger.length < GECICI_SIFRE_MIN || deger.length > GECICI_SIFRE_MAKS) {
+    return { gecerli: false, sifre: null };
+  }
+  if (BOSLUK_DESENI.test(deger) || KONTROL_KARAKTERI.test(deger)) {
+    return { gecerli: false, sifre: null };
+  }
+  return { gecerli: true, sifre: deger };
+}
+
 export function uyeIstegiDogrula(govde: unknown): IstekSonucu {
   const red = (kod: string, alan: string): IstekSonucu =>
-    ({ gecerli: false, kod: kod, hataAlani: alan, istek: null });
+    ({ gecerli: false, kod: kod, hataAlani: alan, istek: null, geciciSifre: null });
   if (!govde || typeof govde !== 'object' || Array.isArray(govde)) { return red('gecersiz_istek', ''); }
   const kaynak = govde as Record<string, unknown>;
 
@@ -275,8 +314,14 @@ export function uyeIstegiDogrula(govde: unknown): IstekSonucu {
     return red('gecersiz_tarih', 'bitis_tarihi');
   }
 
+  /* FAZ-4.1b: opsiyonel geçici şifre. Boş bırakılırsa davet akışı korunur;
+     verilmişse kurallara uymayan değer 400 (gecersiz_sifre) ile reddedilir. */
+  const sifre = geciciSifreDogrula(kaynak.gecici_sifre);
+  if (!sifre.gecerli) { return red('gecersiz_sifre', 'gecici_sifre'); }
+
   return {
     gecerli: true, kod: '', hataAlani: '',
+    geciciSifre: sifre.sifre,
     istek: {
       eposta: eposta,
       adSoyad: adSoyad,
@@ -324,12 +369,19 @@ export function isyeriKapsamiDogrula(
 /* ---------- Denetim izi + kullanıcı meta verisi ---------- */
 
 /* `isg_denetim_iz` satırı: modul='ekip', tur='uye_ekle'. ÖZET HAM PII
-   TAŞIMAZ: e-posta, ad soyad, uuid, parola ve token bu satıra girmez. */
-export function denetimKaydi(cagiranId: string, istek: UyeIstegi): Record<string, unknown> {
+   TAŞIMAZ: e-posta, ad soyad, uuid, parola ve token bu satıra girmez.
+   FAZ-4.1b: geçici şifreyle açılan hesap yalnız "geçici şifre" ETİKETİYLE
+   işaretlenir; parolanın kendisi özete de diğer alanlara da YAZILMAZ. */
+export function denetimKaydi(
+  cagiranId: string,
+  istek: UyeIstegi,
+  geciciSifreKullanildi?: boolean
+): Record<string, unknown> {
   const nitelik = istek.nitelik ? ' · ' + istek.nitelik : '';
   const sinif = istek.uzmanSinifi ? ' (' + istek.uzmanSinifi + ')' : '';
+  const yontem = geciciSifreKullanildi === true ? ' · geçici şifre' : '';
   const ozet = ('Ekip üyesi eklendi: rol=' + istek.rol + nitelik + sinif +
-    ' · işyeri=' + String(istek.isyeriIds.length)).slice(0, 500);
+    ' · işyeri=' + String(istek.isyeriIds.length) + yontem).slice(0, 500);
   return {
     kullanici_id: cagiranId,
     islem: DENETIM_ISLEM,
@@ -340,14 +392,22 @@ export function denetimKaydi(cagiranId: string, istek: UyeIstegi): Record<string
   };
 }
 
-/* Davet edilen kullanıcının auth meta verisi (yalnız ad + görev etiketi). */
-export function kullaniciMetaVerisi(istek: UyeIstegi): Record<string, string> {
+/* Kullanıcının auth meta verisi (ad + görev etiketi; parola ASLA).
+   FAZ-4.1b: geçici şifreyle açılan hesapta `sifre_degistir: true` işareti
+   eklenir; istemci ilk girişte yeni şifre belirleme ekranını bu işaretle
+   açar ve şifre güncellendiğinde `false` yazar. */
+export function kullaniciMetaVerisi(
+  istek: UyeIstegi,
+  geciciSifreKullanildi?: boolean
+): Record<string, unknown> {
   const gorev = istek.nitelik === 'isgUzmani' ? 'İş güvenliği uzmanı'
     : istek.nitelik === 'isyeriHekimi' ? 'İşyeri hekimi'
       : istek.nitelik === 'dsp' ? 'Diğer sağlık personeli'
         : istek.rol === 'yonetici' ? 'İşyeri yetkilisi'
           : 'Görüntüleyici';
-  return { ad_soyad: istek.adSoyad, gorev: gorev };
+  const meta: Record<string, unknown> = { ad_soyad: istek.adSoyad, gorev: gorev };
+  if (geciciSifreKullanildi === true) { meta.sifre_degistir = true; }
+  return meta;
 }
 
 
