@@ -1562,6 +1562,9 @@
   var PILOT_EKIP_SINIFLARI = ['A', 'B', 'C'];
   var PILOT_EKIP_EPOSTA = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
   var PILOT_EKIP_TARIH = /^\d{4}-\d{2}-\d{2}$/;
+  /* Ekip listesinde üye başına taşınacak işyeri ADI üst sınırı: liste şişmesin
+     (tam sayı `isyeriSayisi` alanındadır, ekran "… +N" olarak yazar). */
+  var PILOT_EKIP_ISYERI_AD_SINIRI = 4;
   /* FAZ-4.1b: geçici şifre sınırları sunucudaki kuralla aynıdır
      (dogrulama.ts GECICI_SIFRE_MIN / GECICI_SIFRE_MAKS). */
   var PILOT_EKIP_SIFRE_MIN = 10;
@@ -1671,11 +1674,37 @@
     });
   }
 
-  /* OSGB ekip listesi: `isg_uyelik` + `isg_uyelik_isyeri` (RLS zaten yalnız
-     çağıranın kapsamını gösterir; sorgu ayrıca kendi `osgb_id`'sine süzer).
-     GİZLİLİK: dönen satırlarda `user_id`, e-posta ve ad YOKTUR — her üye
-     yalnız rol/nitelik/sınıf/belge ve atandığı işyeri SAYISI ile temsil
-     edilir (PII minimizasyonu). Dönüş: Promise<{ uyeler: [...] }>. */
+  /* Pilot tablo okuması (STRICT): `pilotListele` dizi olmayan gövdeyi `[]`
+     yapar; ekip ekranında "boş ekip" ile "okunamadı" KARIŞTIRILMAMALIDIR.
+     Bu yüzden gövde dizi değilse okuma REDDEDİLİR (fail-closed) ve ekran
+     boş durum yerine hata durumunu gösterir. */
+  function pilotEkipTabloOku(tablo, sorgu) {
+    var yol = pilotTabloYolu(tablo, sorgu);
+    if (!yol) { return Promise.reject(pilotGecersizHata('Bilinmeyen pilot tablo.')); }
+    return pilotIstekYenilemeli(yol, { method: 'GET' }).then(function (yanit) {
+      if (!Array.isArray(yanit && yanit.govde)) {
+        throw pilotGecersizHata('Pilot yanıtı okunamadı.', 'govde');
+      }
+      return yanit.govde;
+    });
+  }
+
+  /* OSGB ekip listesi: `isg_uyelik` + `isg_uyelik_isyeri` + `isg_isyeri`
+     (RLS zaten yalnız çağıranın kapsamını gösterir; sorgular ayrıca kendi
+     `osgb_id`'sine süzer).
+     GİZLİLİK: dönen satırlarda `user_id`, e-posta ve ad YOKTUR — `user_id`
+     yalnız bu fonksiyonun İÇİNDE, atamayı üyeye bağlamak için kullanılır ve
+     dönüşte yer almaz. Her üye rol/nitelik/sınıf/belge, durum (`aktif`),
+     erişim verilen işyeri SAYISI, etkin görevlendirme SAYISI ve erişim
+     verilen işyerlerinin ADLARI ile temsil edilir.
+     · `aktif=eq.true` SÜZÜLMEZ: pasif üye listeden düşmez, "Pasif" rozetiyle
+       görünür (önceki sürüm pasif üyeyi gizliyordu).
+     · K-4 (`pilotAtamaGecerliMi`): erişim ve görevlendirme AYRI bayraklardır;
+       "etkin görevlendirme" yalnız iki bayrağı da `true` olan ve tarih
+       aralığı bugünü kapsayan satırları sayar.
+     · İşyeri ADI yalnız kendi OSGB'sinin `isg_isyeri` satırından gelir;
+       karşılığı olmayan `isyeri_id` ad üretmez (uuid de basılmaz).
+     Dönüş: Promise<{ uyeler: [...] }>; okuma başarısızsa REDDEDER. */
   function pilotEkipListele() {
     if (!pilotModu()) {
       return Promise.reject(pilotGecersizHata('Pilot mod kapalı.', 'pilot_yok'));
@@ -1684,32 +1713,60 @@
     if (!PILOT_UUID_DESENI.test(osgb)) {
       return Promise.reject(pilotGecersizHata('OSGB kimliği bulunamadı.', 'osgb_yok'));
     }
-    var uyeSorgu = '?select=user_id,rol,nitelik,uzman_sinifi,belge_bitis,aktif&osgb_id=eq.' +
-      encodeURIComponent(osgb) + '&aktif=eq.true&order=rol.asc';
-    var atamaSorgu = '?select=user_id,isyeri_id,erisim_izni';
+    var osgbSuzgeci = '&osgb_id=eq.' + encodeURIComponent(osgb);
+    var uyeSorgu = '?select=user_id,rol,nitelik,uzman_sinifi,belge_bitis,aktif' +
+      osgbSuzgeci + '&order=aktif.desc,rol.asc';
+    var atamaSorgu =
+      '?select=user_id,isyeri_id,erisim_izni,aktif_gorevlendirme,baslangic_tarihi,bitis_tarihi';
+    var isyeriSorgu = '?select=id,ad' + osgbSuzgeci + '&order=ad.asc';
     return Promise.all([
-      pilotListele('isg_uyelik', uyeSorgu),
-      pilotListele('isg_uyelik_isyeri', atamaSorgu)
+      pilotEkipTabloOku('isg_uyelik', uyeSorgu),
+      pilotEkipTabloOku('isg_uyelik_isyeri', atamaSorgu),
+      pilotEkipTabloOku('isg_isyeri', isyeriSorgu)
     ]).then(function (sonuc) {
-      var uyeler = Array.isArray(sonuc[0]) ? sonuc[0] : [];
-      var atamalar = Array.isArray(sonuc[1]) ? sonuc[1] : [];
+      var uyeler = sonuc[0];
+      var atamalar = sonuc[1];
+      var isyerleri = sonuc[2];
+      var bugun = pilotBugun();
+      var isyeriAd = {};
+      isyerleri.forEach(function (satir) {
+        if (!satir || typeof satir !== 'object') { return; }
+        var anahtar = String(satir.id || '').trim().toLowerCase();
+        var ad = String(satir.ad || '').trim();
+        if (anahtar && ad) { isyeriAd[anahtar] = ad; }
+      });
       var sayim = {};
+      var gorev = {};
+      var adlar = {};
       atamalar.forEach(function (satir) {
         if (!satir || typeof satir !== 'object') { return; }
-        if (satir.erisim_izni !== true) { return; }
         var anahtar = String(satir.user_id || '');
         if (!anahtar) { return; }
+        if (satir.erisim_izni !== true) { return; }
         sayim[anahtar] = (sayim[anahtar] || 0) + 1;
+        if (pilotAtamaGecerliMi(satir, bugun)) {
+          gorev[anahtar] = (gorev[anahtar] || 0) + 1;
+        }
+        var ad = isyeriAd[String(satir.isyeri_id || '').trim().toLowerCase()];
+        if (ad) {
+          adlar[anahtar] = adlar[anahtar] || [];
+          if (adlar[anahtar].indexOf(ad) < 0) { adlar[anahtar].push(ad); }
+        }
       });
       var liste = [];
       uyeler.forEach(function (uye) {
         if (!uye || typeof uye !== 'object') { return; }
+        var anahtar = String(uye.user_id || '');
         liste.push({
           rol: String(uye.rol || ''),
           nitelik: uye.nitelik ? String(uye.nitelik) : '',
           uzmanSinifi: uye.uzman_sinifi ? String(uye.uzman_sinifi) : '',
           belgeBitis: uye.belge_bitis ? String(uye.belge_bitis).slice(0, 10) : '',
-          isyeriSayisi: Number(sayim[String(uye.user_id || '')]) || 0
+          aktif: uye.aktif === true,
+          isyeriSayisi: Number(sayim[anahtar]) || 0,
+          gorevlendirmeSayisi: Number(gorev[anahtar]) || 0,
+          /* Ad listesi kısadır (en çok 4 ad); tam sayı `isyeriSayisi`ndadır. */
+          isyerleri: (adlar[anahtar] || []).slice(0, PILOT_EKIP_ISYERI_AD_SINIRI)
         });
       });
       return { uyeler: liste };

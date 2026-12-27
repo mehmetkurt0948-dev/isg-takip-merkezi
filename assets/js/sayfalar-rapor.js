@@ -751,11 +751,20 @@
     /* FAZ-4.1: pilot OSGB ekip bölümü. Yalnız PİLOT modda ve yalnız yetkili
        rolde (yönetici ya da dar ekip kapısı) çizilir. Üye listesi bulut
        kaydından gelir (`ISG.ui.pilotEkip`; `bulut.pilot.ekipListele`):
-       ad/e-posta/user_id TAŞIMAZ, yalnız rol + nitelik + işyeri sayısı. */
+       ad/e-posta/user_id TAŞIMAZ; rol, nitelik/sınıf/belge, DURUM (aktif),
+       erişim verilen işyeri sayısı, etkin görevlendirme sayısı ve işyeri
+       ADLARI taşır.
+       HATA DURUMU: okuma başarısız olduysa (`ISG.ui.pilotEkipHata`) liste BOŞ
+       GÖSTERİLMEZ — "Ekip üyesi yok" yanıltıcı olurdu; bunun yerine
+       `role="alert"` uyarı şeridi + `Yenile` düğmesi çizilir. Uyarı metni
+       güvenli `pilot.hataMetni` çıktısıdır, yine de kaçırılır. */
+    var ekipHata = (ISG.ui && typeof ISG.ui.pilotEkipHata === 'string')
+      ? ISG.ui.pilotEkipHata : '';
     var ekipListe = (ISG.ui && Array.isArray(ISG.ui.pilotEkip)) ? ISG.ui.pilotEkip : [];
     var ekipSatirlari = ekipListe.map(function (uye) {
       if (!uye || typeof uye !== 'object') { return ''; }
       var tanim = ISG.yetki.rolTanimi(uye.rol);
+      var aktif = uye.aktif === true;
       var nitelikAdi = uye.nitelik
         ? (typeof ISG.nitelikAdi === 'function' ? ISG.nitelikAdi(uye.nitelik) : String(uye.nitelik)) : '';
       var sinifAdi = uye.uzmanSinifi && typeof ISG.uzmanSinifiAdi === 'function'
@@ -765,14 +774,54 @@
         uye.belgeBitis ? 'Belge bitişi ' + B.tarih(String(uye.belgeBitis).slice(0, 10)) : ''
       ].filter(function (parca) { return parca; }).join(' · ');
       var sayi = Number(uye.isyeriSayisi) || 0;
-      return '<div class="rol-satir">' +
-        '<span>' + kacis(tanim.ad) +
-          (ekBilgi ? '<small class="muted"> · ' + kacis(ekBilgi) + '</small>' : '') + '</span>' +
-        '<b>' + B.rozet(B.sayi(sayi) + ' işyeri', sayi > 0 ? 'bilgi' : 'notr') + '</b>' +
-      '</div>';
+      var gorev = Number(uye.gorevlendirmeSayisi) || 0;
+      var adlar = Array.isArray(uye.isyerleri) ? uye.isyerleri.filter(function (ad) {
+        return typeof ad === 'string' && ad;
+      }) : [];
+      /* Ad listesi sunucudan sınırlı gelir; kalan işyerleri yalnız SAYI
+         olarak yazılır (uuid ya da ad uydurulmaz). */
+      var adMetni = adlar.length
+        ? kacis(adlar.join(' · ')) + (sayi > adlar.length
+            ? ' <span class="muted">+' + kacis(String(sayi - adlar.length)) + ' işyeri</span>' : '')
+        : '<span class="muted">—</span>';
+      return '<tr>' +
+        '<th scope="row"><span class="ihtiyac-ad">' + kacis(tanim.ad) + '</span>' +
+          (ekBilgi ? '<span class="hucre-alt">' + kacis(ekBilgi) + '</span>' : '') + '</th>' +
+        '<td>' + B.rozet(aktif ? 'Aktif' : 'Pasif', aktif ? 'iyi' : 'notr') + '</td>' +
+        '<td class="orta">' + B.rozet(B.sayi(sayi) + ' işyeri', sayi > 0 ? 'bilgi' : 'notr') + '</td>' +
+        '<td class="orta">' + B.rozet(B.sayi(gorev), gorev > 0 ? 'bilgi' : 'notr') + '</td>' +
+        '<td>' + adMetni + '</td>' +
+      '</tr>';
     }).join('');
+    var ekipTablosu = ekipSatirlari
+      ? '<div class="tablo-kap ekip-tablo-kap" tabindex="0" role="region" ' +
+          'aria-label="OSGB ekip listesi (yatay kaydırılabilir)">' +
+          '<table class="ekip-uye-tablo">' +
+            '<caption class="sr-only">OSGB ekibi: rol, hesap durumu, erişim verilen işyeri sayısı, ' +
+              'etkin görevlendirme sayısı ve erişim verilen işyerlerinin adları</caption>' +
+            '<thead><tr>' +
+              '<th scope="col">Üye</th>' +
+              '<th scope="col">Durum</th>' +
+              '<th scope="col" class="orta">İşyeri erişimi</th>' +
+              '<th scope="col" class="orta">Etkin görevlendirme</th>' +
+              '<th scope="col">Erişim verilen işyerleri</th>' +
+            '</tr></thead>' +
+            '<tbody>' + ekipSatirlari + '</tbody>' +
+          '</table>' +
+        '</div>'
+      : '';
+    var ekipGovde = ekipHata
+      ? '<div class="kart-ic">' +
+          '<div class="uyari-serit uyari" role="alert">' + B.ikon('i-alert') +
+            kacis(ekipHata) +
+          '</div>' +
+          '<p style="margin-top:10px"><button type="button" class="dugme ince" data-islem="ekip-yenile">' +
+            B.ikon('i-refresh') + 'Yenile</button></p>' +
+        '</div>'
+      : (ekipTablosu || ('<div class="kart-ic">' +
+          B.bosDurum('Ekip üyesi yok', 'Üye Ekle düğmesiyle ilk hesabı davet edin.', 'i-team') + '</div>'));
     var pilotEkipBolumu = (pilotModu && (yonetici || ekipKapisi))
-      ? '<section class="kart ekip-kart">' +
+      ? '<section class="kart ekip-kart' + (ekipTablosu ? ' ekip-kart-genis' : '') + '">' +
           '<div class="kart-baslik" style="flex-direction:column;align-items:flex-start">' +
             '<h2>OSGB ekibi</h2>' +
             '<p>Kendi OSGB\'nize gerçek giriş hesabı olan üye eklersiniz: İşyeri Yetkilisi, İSG Uzmanı, ' +
@@ -785,8 +834,7 @@
             '<p class="bolum-aciklama">Şifre belirleme bağlantısı e-posta ile gönderilir, şifreyi üye kendisi belirler. ' +
               'Ad ve e-posta bulut kimlik doğrulamasında tutulur; bu listede gösterilmez.</p>' +
           '</div>' +
-          (ekipSatirlari ? '<div class="kullanici-list">' + ekipSatirlari + '</div>' :
-            '<div class="kart-ic">' + B.bosDurum('Ekip üyesi yok', 'Üye Ekle düğmesiyle ilk hesabı davet edin.', 'i-team') + '</div>') +
+          ekipGovde +
         '</section>'
       : '';
 

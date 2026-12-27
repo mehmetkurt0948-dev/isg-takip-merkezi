@@ -56,6 +56,16 @@
          `createUser`) geçiyor, 200 yanıtı parola döndürmüyor, CORS'ta joker
          origin yok, `_headers` CSP `connect-src` Edge Function adresini
          (`https://*.supabase.co`) zaten kapsıyor.
+     K11) `#ekip` HATA DURUMU + durum tablosu: bulut okuması düşerse ekran
+         "Ekip üyesi yok" DEMEZ; `role="alert"` uyarısı (güvenli `hataMetni`
+         çıktısı; sunucunun `message`/`hint` alanı basılmaz) + `Yenile`
+         düğmesi çizilir. Hata varken yeniden çizim kendiliğinden GET atmaz;
+         `Yenile` ZORLA yeni GET atar ve tabloyu geri getirir. Başarılı
+         okumada liste anlamsal `<table>` (caption + 5 sütun + `th scope="row"`)
+         olarak çizilir: Aktif/Pasif rozeti, erişim verilen işyeri sayısı,
+         ETKİN görevlendirme sayısı (K-4: `erisim_izni` ve
+         `aktif_gorevlendirme` AYRI bayraklar) ve işyeri ADLARI; DOM'a
+         user_id / e-posta / uuid basılmaz.
 
    Çalıştırma: node test/p41_ekip_uye_ekle_test.js
    (Node ≥ 22.22: `.ts` dosyası tip soyma ile doğrudan import edilir; Node'un
@@ -170,7 +180,14 @@ function pencereKur(secenek) {
       user_id: AUTH_UID, rol: 'osgbMuduru', nitelik: null,
       uzman_sinifi: null, belge_bitis: null, aktif: true
     }],
-    ekipAtamalari: [{ user_id: AUTH_UID, isyeri_id: ISYERI_UUID, erisim_izni: true }],
+    /* K-4: erişim (`erisim_izni`) ve görevlendirme (`aktif_gorevlendirme`)
+       AYRI bayraklardır; "etkin görevlendirme" için ikisi de true olmalı. */
+    ekipAtamalari: [{
+      user_id: AUTH_UID, isyeri_id: ISYERI_UUID, erisim_izni: true,
+      aktif_gorevlendirme: true, baslangic_tarihi: '2025-01-01', bitis_tarihi: '2035-12-31'
+    }],
+    /* 0 = normal; >0 ayarlanırsa ekip listesi okuması o HTTP koduyla düşer. */
+    ekipHataKodu: 0,
     /* Edge Function yanıtı */
     fonksiyonDurum: 200,
     fonksiyonGovde: null,
@@ -209,7 +226,10 @@ function pencereKur(secenek) {
       }]);
       durum.ekipAtamalari = durum.ekipAtamalari.concat(
         ((govde && Array.isArray(govde.isyeri_ids)) ? govde.isyeri_ids : []).map(function (id) {
-          return { user_id: 'yeni-uye-1', isyeri_id: id, erisim_izni: true };
+          return {
+            user_id: 'yeni-uye-1', isyeri_id: id, erisim_izni: true,
+            aktif_gorevlendirme: true, baslangic_tarihi: '2025-01-01', bitis_tarihi: '2035-12-31'
+          };
         }));
       return Promise.resolve(yanitla(durum.fonksiyonGovde || {
         tamam: true,
@@ -241,7 +261,13 @@ function pencereKur(secenek) {
     if (url.indexOf('/rest/v1/isg_uyelik') >= 0) {
       /* Ekip listesi sorgusu kendi OSGB'sine süzer (`osgb_id=eq.`); giriş
          akışındaki üyelik okuması `user_id=eq.` taşır. */
-      if (url.indexOf('osgb_id=eq.') >= 0) { return Promise.resolve(yanitla(durum.ekipUyeleri, 200)); }
+      if (url.indexOf('osgb_id=eq.') >= 0) {
+        if (durum.ekipHataKodu) {
+          return Promise.resolve(yanitla(
+            { message: 'gizli sunucu mesaji', hint: 'gizli ipucu' }, durum.ekipHataKodu));
+        }
+        return Promise.resolve(yanitla(durum.ekipUyeleri, 200));
+      }
       return Promise.resolve(yanitla(durum.uyelikSatirlari, 200));
     }
     if (url.indexOf('/rest/v1/isg_osgb') >= 0) { return Promise.resolve(yanitla(durum.osgbSatirlari, 200)); }
@@ -596,14 +622,24 @@ async function mudurOturumu(kurulum) {
     ekipHtml.slice(0, 200));
   const ekipListeIstekleri = uclari(a.gunluk, '/rest/v1/isg_uyelik?select=user_id,rol,nitelik')
     .filter((k) => k.url.indexOf('osgb_id=eq.' + OSGB_UUID) >= 0);
+  const ekipListeUrl = ekipListeIstekleri[0] ? ekipListeIstekleri[0].url : '';
   ok(ekipListeIstekleri.length >= 1 &&
     ekipListeIstekleri[0].basliklar.Authorization === 'Bearer ' + TOKEN &&
-    ekipListeIstekleri[0].url.indexOf('aktif=eq.true') >= 0,
-    'K2: ekip listesi kendi OSGB’sine süzülüp Bearer token ile okundu',
-    ekipListeIstekleri[0] && ekipListeIstekleri[0].url);
+    /* Aktif süzgeci KALDIRILDI: pasif üye listeden düşmez, "Pasif" rozetiyle
+       görünür; sıralama aktifler önce olacak şekilde sunucudan istenir. */
+    ekipListeUrl.indexOf('aktif=eq.true') < 0 &&
+    ekipListeUrl.indexOf('order=aktif.desc,rol.asc') >= 0 &&
+    ekipListeUrl.indexOf('select=user_id,rol,nitelik,uzman_sinifi,belge_bitis,aktif') >= 0,
+    'K2: ekip listesi kendi OSGB’sine süzülüp Bearer token ile okundu (pasifler dahil)',
+    ekipListeUrl);
   ok(Array.isArray(a.ISG.ui.pilotEkip) && a.ISG.ui.pilotEkip.length === 1 &&
-    a.ISG.ui.pilotEkip[0].rol === 'osgbMuduru' && a.ISG.ui.pilotEkip[0].isyeriSayisi === 1,
-    'K2: ekip listesi PII’siz özet döndü (rol + işyeri sayısı)',
+    a.ISG.ui.pilotEkip[0].rol === 'osgbMuduru' && a.ISG.ui.pilotEkip[0].isyeriSayisi === 1 &&
+    a.ISG.ui.pilotEkip[0].aktif === true &&
+    a.ISG.ui.pilotEkip[0].gorevlendirmeSayisi === 1 &&
+    Array.isArray(a.ISG.ui.pilotEkip[0].isyerleri) &&
+    a.ISG.ui.pilotEkip[0].isyerleri.length === 1 &&
+    a.ISG.ui.pilotEkip[0].isyerleri[0] === 'Pilot İşyeri',
+    'K2: ekip listesi PII’siz özet döndü (rol + durum + işyeri/görevlendirme sayısı + işyeri adı)',
     JSON.stringify(a.ISG.ui.pilotEkip));
   ok(JSON.stringify(a.ISG.ui.pilotEkip).indexOf(AUTH_UID) < 0 &&
     JSON.stringify(a.ISG.ui.pilotEkip).indexOf('@') < 0,
@@ -1030,6 +1066,123 @@ async function mudurOturumu(kurulum) {
   ok(/connect-src 'self' https:\/\/\*\.supabase\.co wss:\/\/\*\.supabase\.co/.test(headers) &&
     headers.indexOf('https://*.supabase.co') > 0,
     'K7: _headers CSP connect-src Edge Function adresini (https://*.supabase.co) kapsıyor (değişiklik gerekmedi)');
+
+  /* ====== K11: #ekip hata durumu + anlamsal durum tablosu ================= */
+  /* Okuma BAŞARISIZ olduğunda ekran "Ekip üyesi yok" DEMEZ: `role="alert"`
+     uyarısı + `Yenile` düğmesi çizilir (sessiz boşluk yasağı). Okuma
+     başarılıysa üyeler anlamsal `<table>` ile listelenir: durum rozeti
+     (Aktif/Pasif), erişim verilen işyeri sayısı, ETKİN görevlendirme sayısı
+     ve işyeri ADLARI — user_id/e-posta/uuid DOM'a basılmaz. */
+  const h = pencereKur();
+  await pilotGiris(h);
+  await mudurOturumu(h);
+  const IKINCI_ISYERI = '44444444-4444-4444-8444-444444444444';
+  const PASIF_UYE = 'uye-pasif-k11';
+  h.durum.isyeriSatirlari = h.durum.isyeriSatirlari.concat([{
+    id: IKINCI_ISYERI, osgb_id: OSGB_UUID, ad: 'İkinci İşyeri',
+    tehlike_sinifi: 'azTehlikeli', aktif: true
+  }]);
+  h.durum.ekipUyeleri = [
+    { user_id: AUTH_UID, rol: 'osgbMuduru', nitelik: null, uzman_sinifi: null,
+      belge_bitis: null, aktif: true },
+    { user_id: PASIF_UYE, rol: 'yetkili', nitelik: 'isgUzmani', uzman_sinifi: 'B',
+      belge_bitis: '2030-06-30', aktif: false }
+  ];
+  /* K-4: erişim (erisim_izni) ve görevlendirme (aktif_gorevlendirme) AYRI
+     bayraklar; ikinci işyerinde yalnız erişim var → etkin görevlendirme 0. */
+  h.durum.ekipAtamalari = [
+    { user_id: AUTH_UID, isyeri_id: ISYERI_UUID, erisim_izni: true,
+      aktif_gorevlendirme: true, baslangic_tarihi: '2025-01-01', bitis_tarihi: '2035-12-31' },
+    { user_id: AUTH_UID, isyeri_id: IKINCI_ISYERI, erisim_izni: true,
+      aktif_gorevlendirme: false },
+    { user_id: PASIF_UYE, isyeri_id: ISYERI_UUID, erisim_izni: true,
+      aktif_gorevlendirme: true, baslangic_tarihi: '2025-01-01', bitis_tarihi: '2035-12-31' }
+  ];
+  h.pencere.location.hash = '#ekip';
+  h.ISG.uygulama.ciz();
+  await bekle(280);
+
+  const duzMetin = (dugum) => String((dugum && dugum.textContent) || '').replace(/\s+/g, ' ').trim();
+  const ekipTablo = h.doc.querySelector('table.ekip-uye-tablo');
+  const ekipSatir = ekipTablo ? ekipTablo.querySelectorAll('tbody tr') : [];
+  const ekipBaslik = ekipTablo ? ekipTablo.querySelectorAll('thead th[scope="col"]') : [];
+  const ekipSatirBaslik = ekipTablo ? ekipTablo.querySelectorAll('tbody th[scope="row"]') : [];
+  const kap = h.doc.querySelector('.tablo-kap.ekip-tablo-kap');
+  ok(!!ekipTablo && !!ekipTablo.querySelector('caption.sr-only') &&
+    ekipBaslik.length === 5 && ekipSatir.length === 2 && ekipSatirBaslik.length === 2 &&
+    !!kap && kap.getAttribute('tabindex') === '0' && kap.getAttribute('role') === 'region' &&
+    /ekip listesi/i.test(kap.getAttribute('aria-label') || ''),
+    'K11: ekip listesi anlamsal tablo (caption + 5 sütun + satır başlığı + kaydırılabilir bölge)',
+    ekipBaslik.length + ' başlık / ' + ekipSatir.length + ' satır');
+
+  const aktifTd = ekipSatir[0] ? Array.prototype.slice.call(ekipSatir[0].querySelectorAll('td')) : [];
+  const pasifTd = ekipSatir[1] ? Array.prototype.slice.call(ekipSatir[1].querySelectorAll('td')) : [];
+  ok(aktifTd.length === 4 && duzMetin(aktifTd[0]) === 'Aktif' && duzMetin(pasifTd[0]) === 'Pasif' &&
+    duzMetin(aktifTd[1]) === '2 işyeri' && duzMetin(aktifTd[2]) === '1' &&
+    duzMetin(pasifTd[1]) === '1 işyeri' && duzMetin(pasifTd[2]) === '1',
+    'K11: durum rozeti (Aktif/Pasif) + işyeri erişimi ve ETKİN görevlendirme AYRI sütunlarda',
+    [duzMetin(aktifTd[0]), duzMetin(aktifTd[1]), duzMetin(aktifTd[2]), '|',
+      duzMetin(pasifTd[0]), duzMetin(pasifTd[1]), duzMetin(pasifTd[2])].join(' '));
+  ok(duzMetin(aktifTd[3]).indexOf('Pilot İşyeri') >= 0 &&
+    duzMetin(aktifTd[3]).indexOf('İkinci İşyeri') >= 0 &&
+    duzMetin(pasifTd[3]) === 'Pilot İşyeri',
+    'K11: erişim verilen işyerlerinin ADLARI yazılıyor (uuid değil, yalnız erişimi olanlar)',
+    duzMetin(aktifTd[3]) + ' | ' + duzMetin(pasifTd[3]));
+
+  const ekipGorunum = String((h.doc.getElementById('gorunum') || {}).innerHTML || '');
+  ok(ekipGorunum.indexOf('Ekip üyesi yok') < 0 &&
+    ekipGorunum.indexOf(PASIF_UYE) < 0 && ekipGorunum.indexOf(AUTH_UID) < 0 &&
+    ekipGorunum.indexOf(ISYERI_UUID) < 0 && ekipGorunum.indexOf(IKINCI_ISYERI) < 0 &&
+    ekipGorunum.indexOf('@') < 0 && ekipGorunum.indexOf('mudur@test.local') < 0,
+    'K11: tablo DOM’unda user_id / e-posta / uuid YOK');
+
+  /* --- Hata durumu: bulut okuması 500 dönerse liste BOŞ SAYILMAZ --------- */
+  const ekipUcSayaci = () => uclari(h.gunluk, '/rest/v1/isg_uyelik?select=user_id,rol,nitelik')
+    .filter((k) => k.url.indexOf('osgb_id=eq.' + OSGB_UUID) >= 0).length;
+  const hataOncesiIstek = ekipUcSayaci();
+  h.durum.ekipHataKodu = 500;
+  h.ISG.ui.pilotEkipYuklendi = false;
+  h.ISG.uygulama.ciz();
+  await bekle(280);
+  const hataGorunum = String((h.doc.getElementById('gorunum') || {}).innerHTML || '');
+  const hataUyari = h.doc.querySelector('#gorunum [role="alert"]');
+  const yenileDugme = h.doc.querySelector('#gorunum [data-islem="ekip-yenile"]');
+  ok(!!hataUyari && !!yenileDugme && /Yenile/.test(duzMetin(yenileDugme)) &&
+    duzMetin(hataUyari).length > 10 &&
+    hataGorunum.indexOf('Ekip üyesi yok') < 0 &&
+    !h.doc.querySelector('table.ekip-uye-tablo') &&
+    h.ISG.ui.pilotEkipHata !== '' && h.ISG.ui.pilotEkipYuklendi === false &&
+    ekipUcSayaci() > hataOncesiIstek,
+    'K11: okuma hatası "Ekip üyesi yok" DEĞİL — role="alert" + Yenile düğmesi çizildi',
+    duzMetin(hataUyari).slice(0, 90));
+  ok(hataGorunum.indexOf('gizli sunucu') < 0 && hataGorunum.indexOf('gizli ipucu') < 0 &&
+    hataGorunum.indexOf('500') >= 0,
+    'K11: hata metni güvenli `hataMetni` çıktısı (sunucunun message/hint alanı ekrana TAŞINMADI)',
+    duzMetin(hataUyari).slice(0, 90));
+
+  /* Hata varken çizim başına kendiliğinden yeni istek ATILMAZ (döngü yok). */
+  const hataSonrasiIstek = ekipUcSayaci();
+  h.ISG.uygulama.ciz();
+  await bekle(200);
+  ok(ekipUcSayaci() === hataSonrasiIstek,
+    'K11: hata durumunda yeniden çizim otomatik GET üretmiyor (kullanıcı "Yenile"yi seçer)',
+    hataSonrasiIstek + ' istek');
+
+  /* --- `Yenile`: ZORLA yeni GET atar ve tabloyu geri getirir --------------- */
+  h.durum.ekipHataKodu = 0;
+  /* Yeniden çizim düğümü tazeledi: tıklanacak düğme DOM'dan yeniden alınır. */
+  const tazeYenile = h.doc.querySelector('#gorunum [data-islem="ekip-yenile"]');
+  ok(!!tazeYenile, 'K11: hata ekranında `Yenile` düğmesi DOM’da duruyor');
+  if (tazeYenile) { tazeYenile.click(); }
+  await bekle(300);
+  const yenileSonrasiIstek = ekipUcSayaci();
+  const tabloGeri = h.doc.querySelector('table.ekip-uye-tablo');
+  ok(yenileSonrasiIstek > hataSonrasiIstek && !!tabloGeri &&
+    (tabloGeri.querySelectorAll('tbody tr') || []).length === 2 &&
+    !h.doc.querySelector('#gorunum [role="alert"]') &&
+    h.ISG.ui.pilotEkipHata === '' && h.ISG.ui.pilotEkipYuklendi === true,
+    'K11: "Yenile" yeni GET attı, hata temizlendi ve tablo geri geldi',
+    hataSonrasiIstek + ' → ' + yenileSonrasiIstek + ' istek');
 
   hepsiniKapat();
   console.log('SONUC: ' + (process.exitCode ? 'FAIL' : 'PASS'));

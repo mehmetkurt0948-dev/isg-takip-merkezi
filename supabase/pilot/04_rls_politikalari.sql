@@ -559,7 +559,12 @@ create policy isg_osgb_select on public.isg_osgb
   using (
     exists (
       select 1 from public.isg_uyelik u
-       where u.user_id = auth.uid() and u.aktif = true and u.osgb_id = id
+       where u.user_id = auth.uid() and u.aktif = true
+         -- NİTELİK (kapsam) ŞARTI: `isg_uyelik`'te bugün `id` sütunu YOKTUR;
+         -- çıplak `id` dışarıya, `isg_osgb.id`'ye çözülür. İleride `isg_uyelik.id`
+         -- eklenirse aynı ifade sessizce `u.id = ...` karşılaştırmasına dönerdi;
+         -- bu yüzden sütun açıkça nitelendi (davranış bugün aynı kalır).
+         and u.osgb_id = isg_osgb.id
     )
     or public.isg_sistem_yoneticisi(auth.uid())
   );

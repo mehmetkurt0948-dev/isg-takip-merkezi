@@ -405,8 +405,12 @@
     rozetleriGuncelle();
 
     /* FAZ-4.1: pilot ekip listesi yalnız #ekip ekranı açıldığında ve dar
-       ekip kapısı açıkken bir kez okunur (giriş akışında ek istek yok). */
-    if (sayfa === 'ekip' && izinli && !UI.pilotEkipYuklendi) { pilotEkipListesiYenile(); }
+       ekip kapısı açıkken bir kez okunur (giriş akışında ek istek yok).
+       `pilotEkipHata` doluysa okuma başarısız olmuştur: ekran hata + Yenile
+       gösterir, her çizimde istemci kendiliğinden yeni istek ATMAZ. */
+    if (sayfa === 'ekip' && izinli && !UI.pilotEkipYuklendi && !UI.pilotEkipHata) {
+      pilotEkipListesiYenile();
+    }
 
     var katla = el('menuKatla');
     if (katla) {
@@ -3589,6 +3593,12 @@
       case 'risk-ekip':
         riskEkipAc(id);
         break;
+      /* `yenile` yalnız görünümü yeniden çizer; ekip listesi buluttan
+         okunduğu için ayrı işlem gerekir (hata sonrası elde tek `Yenile`
+         yolu; `zorla=true` süren isteği beklemeden yeni GET atar). */
+      case 'ekip-yenile':
+        pilotEkipListesiYenile(true);
+        break;
       case 'ekip-uye':
         ekipUyeAc(dugme.getAttribute('data-kaynak') || 'risk', isyeriId, dugme.getAttribute('data-rol') || '',
           dugme.getAttribute('data-uye') || '');
@@ -3982,6 +3992,11 @@
   var UYE_EKLE_BOSLUK = /\s/;
   var UYE_EKLE_KONTROL = /[\u0000-\u001f\u007f]/;
   var pilotEkipIstegi = null;
+  /* Ekip listesinin başlangıç durumu açıkça tanımlanır (`undefined`a güvenilmez):
+     okuma denenmedi, hata yok, liste boş. */
+  UI.pilotEkip = [];
+  UI.pilotEkipHata = '';
+  UI.pilotEkipYuklendi = false;
 
   /* Ekip üye ekleme kapısı: pilot mod + açık pilot oturum + dar ekip kapısı
      (`yetki.js ekipKapisi()`). Üçünden biri yoksa form açılmaz, istek de
@@ -4192,20 +4207,36 @@
   /* Pilot ekip listesini buluttan okur (`ISG.ui.pilotEkip`). Yalnız dar
      ekip kapısı açıkken ve pilot oturumda çalışır; aynı anda tek istek
      vardır (çift çizim ikinci GET üretmez). Liste değiştiyse ve #ekip
-     ekranı açıksa bir kez yeniden çizilir. */
+     ekranı açıksa bir kez yeniden çizilir.
+
+     HATA DURUMU (sessiz boşluk yasağı): okuma başarısız olursa liste BOŞ
+     SAYILMAZ. `UI.pilotEkipHata` güvenli hata metnini taşır, `pilotEkipYuklendi`
+     false kalır ve #ekip ekranı "Ekip üyesi yok" yerine hata + `Yenile`
+     düğmesi gösterir. Metin `pilot.hataMetni`den gelir; sunucu gövdesi ya da
+     ham `message` basılmaz. Hata varken çizim başına yeni istek ATILMAZ
+     (otomatik yeniden deneme döngüsü yok); kullanıcı `Yenile` ile zorlar. */
   function pilotEkipListesiYenile(zorla) {
     if (!pilotEkipKullanilabilir()) { return Promise.resolve(null); }
     if (pilotEkipIstegi && !zorla) { return pilotEkipIstegi; }
     pilotEkipIstegi = ISG.bulut.pilot.ekipListele().then(function (sonuc) {
       pilotEkipIstegi = null;
       var yeni = (sonuc && Array.isArray(sonuc.uyeler)) ? sonuc.uyeler : [];
-      var degisti = JSON.stringify(UI.pilotEkip || []) !== JSON.stringify(yeni);
+      var degisti = JSON.stringify(UI.pilotEkip || []) !== JSON.stringify(yeni) ||
+        UI.pilotEkipHata !== '';
       UI.pilotEkip = yeni;
+      UI.pilotEkipHata = '';
       UI.pilotEkipYuklendi = true;
       if (degisti && aktifSayfa() === 'ekip') { ciz(); }
       return sonuc;
-    }, function () {
+    }, function (hata) {
       pilotEkipIstegi = null;
+      var metin = (typeof ISG.bulut.pilot.hataMetni === 'function')
+        ? ISG.bulut.pilot.hataMetni(hata)
+        : 'Ekip listesi okunamadı; lütfen yeniden deneyin.';
+      var degisti = UI.pilotEkipHata !== metin || UI.pilotEkipYuklendi !== false;
+      UI.pilotEkipHata = metin;
+      UI.pilotEkipYuklendi = false;
+      if (degisti && aktifSayfa() === 'ekip') { ciz(); }
       return null;
     });
     return pilotEkipIstegi;

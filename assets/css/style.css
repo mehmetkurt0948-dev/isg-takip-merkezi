@@ -480,6 +480,9 @@ button.kpi:focus-visible { outline: 2px solid rgba(20, 121, 108, .5); outline-of
   white-space: nowrap;
 }
 .tablo-kap td { padding: 11px 14px; border-bottom: 1px solid var(--line); font-size: 13px; vertical-align: middle; }
+/* Yatay kaydırmalı sarmalayıcı klavyeyle odaklanabilir (`tabindex="0"` +
+   `role="region"` + `aria-label`): odak halkası görünür olmalı (WCAG 2.4.7). */
+.tablo-kap:focus-visible { outline: 2px solid rgba(20, 121, 108, .55); outline-offset: 2px; }
 .tablo-kap tbody tr:hover { background: #fbfcfe; }
 .tablo-kap tbody tr:last-child td { border-bottom: 0; }
 .tablo-kap .sag { text-align: right; }
@@ -837,6 +840,26 @@ button.kpi:focus-visible { outline: 2px solid rgba(20, 121, 108, .5); outline-of
 .ekip-tablo td.orta { text-align: center; white-space: nowrap; }
 .ekip-tablo td.orta b { font-size: 13.5px; font-variant-numeric: tabular-nums; }
 
+/* OSGB ekip listesi (pilot) tablosu: satır başlığı üyenin ROLÜdür
+   (`<th scope="row">`), bu yüzden başlık hücresi stili `.ekip-tablo th`dan
+   AYRI tanımlanır — sütun başlıkları küçük büyük harf kalır, satır başlığı
+   normal okunur metin olur. */
+.ekip-uye-tablo { font-size: 12.5px; }
+.ekip-uye-tablo thead th {
+  padding: 7px 10px; font-size: 10.5px; letter-spacing: .04em;
+  text-transform: uppercase; white-space: nowrap;
+}
+.ekip-uye-tablo tbody th {
+  padding: 8px 10px; font-size: 12.5px; font-weight: 600; text-align: left;
+  text-transform: none; letter-spacing: 0; white-space: normal;
+  background: #fff; color: var(--ink);
+}
+.ekip-uye-tablo tbody tr:last-child th { border-bottom: 0; }
+.ekip-uye-tablo td { padding: 8px 10px; font-size: 12.5px; vertical-align: top; }
+.ekip-uye-tablo td.orta { text-align: center; white-space: nowrap; }
+.ekip-uye-tablo .ihtiyac-ad { display: block; }
+.ekip-uye-tablo .ihtiyac-not { display: block; margin-top: 3px; }
+
 /* Plan diyaloğu üst bilgisi: işyeri, tehlike sınıfı ve esas çalışan sayısı. */
 .ekip-bilgi {
   margin-bottom: 10px; padding: 9px 11px; border: 1px solid var(--line);
@@ -859,6 +882,9 @@ button.kpi:focus-visible { outline: 2px solid rgba(20, 121, 108, .5); outline-of
 
 /* ---------- Ekip / mevzuat ---------- */
 .ekip-kart { max-width: 880px; }
+/* Ekip listesi tablo olarak çizildiğinde 5 sütun 880px'e sığmaz; sarmalayıcı
+   yatay kaydırmayı yine üstlenir (`.tablo-kap`), kart yalnız genişler. */
+.ekip-kart.ekip-kart-genis { max-width: 1180px; }
 .kullanici-list { display: grid; }
 .kullanici-satir { display: flex; align-items: center; gap: 12px; padding: 13px 22px; border-top: 1px solid var(--line); font-size: 12.5px; flex-wrap: wrap; }
 .kullanici-satir strong { font-weight: 600; }
