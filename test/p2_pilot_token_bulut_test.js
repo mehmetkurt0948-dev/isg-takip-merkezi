@@ -150,6 +150,24 @@ function pencereKur(secenek) {
       if (yontem === 'POST') { return Promise.resolve(yanitla(govde, 201)); }
       return Promise.resolve(yanitla([], 200));
     }
+    /* FAZ-4.4: dört yeni modül tablosu (isg_saglik KAPSAM DIŞI). */
+    const modulTablolari = ['isg_personel', 'isg_dosya_kontrol', 'isg_calisma_plani', 'isg_sablon'];
+    for (let i = 0; i < modulTablolari.length; i += 1) {
+      const tablo = modulTablolari[i];
+      if (url.indexOf('/rest/v1/' + tablo) < 0) { continue; }
+      if (yontem === 'GET') {
+        return Promise.resolve(yanitla((durum.modulSatirlari && durum.modulSatirlari[tablo]) || [], 200));
+      }
+      if (yontem === 'POST') {
+        const satir = (Array.isArray(govde) && govde[0]) ? govde[0] : {};
+        return Promise.resolve(yanitla([Object.assign({
+          id: '00000000-0000-4000-8000-000000000001', satir_surum: 1
+        }, satir)], 201));
+      }
+      if (yontem === 'PATCH' || yontem === 'DELETE') {
+        return Promise.resolve(yanitla([], 200));
+      }
+    }
     if (url.indexOf('/rest/v1/isg_veri') >= 0) { return Promise.resolve(yanitla([], 200)); }
     return Promise.resolve(yanitla({ message: 'beklenmeyen uc' }, 404));
   };
@@ -215,11 +233,12 @@ function uclari(gunluk, parca) {
   ok(a.ISG.bulut.pilot.oturumVar() === false, 'P1: açılışta pilot oturumu (token) yok');
   ok(a.ISG.bulut.hazirMi() === false,
     'P1: pilot modda eski isg_veri eşitlemesi KAPALI (hazirMi=false)');
-  ok(a.ISG.bulut.pilot.tablolar.length === 7 &&
+  ok(a.ISG.bulut.pilot.tablolar.length === 11 &&
     ['isg_osgb', 'isg_isyeri', 'isg_uyelik', 'isg_uyelik_isyeri',
-      'isg_saglik', 'isg_saglik_erisim_talep', 'isg_denetim_iz']
+      'isg_saglik', 'isg_saglik_erisim_talep', 'isg_denetim_iz',
+      'isg_personel', 'isg_dosya_kontrol', 'isg_calisma_plani', 'isg_sablon']
       .every((t) => a.ISG.bulut.pilot.tablolar.indexOf(t) >= 0),
-    'P1: 7 pilot tablo beyaz listede');
+    'P1: 11 pilot tablo beyaz listede');
 
   formuGonder(a.pencere, 'pilot@test.local', 'dogru-sifre');
   await bekle(220);

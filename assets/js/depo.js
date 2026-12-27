@@ -2486,7 +2486,10 @@
       if (dogrudan) { return dogrudan; }
       var anahtarlar = Object.keys(defter);
       for (var i = 0; i < anahtarlar.length; i += 1) {
-        if (pilotKayitKucuk(defter[anahtarlar[i]]) !== uuid) { continue; }
+        /* K-21: defter değeri düz uuid string ya da `{ u, s }` olabilir. */
+        var deger = defter[anahtarlar[i]];
+        var defterUuid = (deger && typeof deger === 'object') ? deger.u : deger;
+        if (pilotKayitKucuk(defterUuid) !== uuid) { continue; }
         var anahtar = anahtarlar[i];
         var defterden = veri.isyerleri.filter(function (isyeri) {
           return isyeri && String(isyeri.id) === anahtar;
@@ -2576,6 +2579,250 @@
          temel anlık görüntüyü yeniler ve dinleyicilere haber verir. */
       depo.kaydet();
     }
+    sonuc.degisen = sonuc.eklenen + sonuc.guncellenen;
+    return sonuc;
+  };
+
+  /* ---------- FAZ-4.4: pilot modül eşitlemesi (bulut → yerel) --------------
+     `isg_personel` / `isg_dosya_kontrol` / `isg_calisma_plani` satırları
+     (`bulut.js` dönüştürücülerinden geçmiş yerel alanlar) yerel listeyle
+     BİRLEŞTİRİLİR. Eşleşme sırası:
+
+       1. kayıttaki `bulutUuid` (kalıcı bağ),
+       2. `isgtakip.pilot.esleme` defteri: `"<önek>|<yerelId>": { u, s }`
+          (K-21; eski düz string değer de okunur),
+       3. aynı yerel kimlik (`yerelId`) — bağ taşımayan eski kayıt.
+
+     Sunucunun sahip olduğu alanlar güncellenir; yerel-only alanlar (`tc`,
+     `durumGoc`, `belgeler`...) ve yerel `guncelleme` damgası EZİLMEZ. Sunucu
+     meta verileri ayrı alanlarda tutulur: `bulutUuid`, `satirSurum`,
+     `bulutGuncelleme`. Silinmiş (mezar taşı olan) bir kayıt, sunucudan
+     geldi diye geri diriltilmez; istisna `geriYaz` (K-20: 0 satır sonrası
+     sunucu kopyasının yerele geri yazımı) mezar taşını kaldırır.
+
+     Yazma YETKİ KAPISINDAN GEÇMEZ (bulut eşitlemesi kullanıcı işlemi
+     değildir) ve ağa çıkmaz. İdempotenttir: ikinci çalıştırmada `degisen`
+     0 olur ve `depo.kaydet()` HİÇ çağrılmaz.
+     Dönüş: { eklenen, guncellenen, degisen, atlanan }. */
+  var PILOT_MODUL_TANIMLARI = {
+    isg_personel: {
+      liste: 'personel', onek: 'personel', kimlikOneki: 'p',
+      varsayilan: {
+        adSoyad: '', sicil: '', meslek: '', gorev: '', departman: '', grupKodu: '',
+        sube: '', iseBaslama: '', kidemTarihi: '', telefon: '', cinsiyet: '',
+        durum: 'aktif', tc: ''
+      },
+      alanlar: ['adSoyad', 'sicil', 'meslek', 'gorev', 'departman', 'grupKodu',
+        'sube', 'iseBaslama', 'kidemTarihi', 'telefon', 'cinsiyet', 'durum'],
+      sayisal: []
+    },
+    isg_dosya_kontrol: {
+      liste: 'dosyalar', onek: 'dosya', kimlikOneki: 'd',
+      varsayilan: {
+        no: 0, bolum: '', madde: '', durum: 'incelenmedi', sorumlu: '',
+        yenileme: '', kontrolTarihi: '', aciklama: '', sablon: ''
+      },
+      alanlar: ['no', 'bolum', 'madde', 'durum', 'sorumlu', 'yenileme',
+        'kontrolTarihi', 'aciklama', 'sablon'],
+      sayisal: ['no']
+    },
+    isg_calisma_plani: {
+      liste: 'planlar', onek: 'plan', kimlikOneki: 'pl',
+      varsayilan: {
+        yil: 0, sira: 1, anaBaslik: '', faaliyet: '', aylar: [], ay: 0, gun: 0,
+        durum: 'yapilacak', sorumlu: '', takipTarihi: '', tamamlanmaTarihi: '',
+        aciklama: '', sablon: '', durumGoc: true
+      },
+      alanlar: ['yil', 'sira', 'anaBaslik', 'faaliyet', 'aylar', 'ay', 'gun',
+        'durum', 'sorumlu', 'takipTarihi', 'tamamlanmaTarihi', 'aciklama', 'sablon'],
+      sayisal: ['yil', 'sira', 'ay', 'gun']
+    }
+  };
+
+  function pilotModulDegeriEsit(mevcut, gelen, sayisalMi) {
+    if (Array.isArray(gelen)) {
+      if (!Array.isArray(mevcut)) { return false; }
+      return JSON.stringify(mevcut) === JSON.stringify(gelen);
+    }
+    if (sayisalMi) {
+      if (mevcut === undefined || mevcut === null || mevcut === '') { return false; }
+      return Number(mevcut) === Number(gelen);
+    }
+    return String(mevcut === undefined || mevcut === null ? '' : mevcut) ===
+      String(gelen === undefined || gelen === null ? '' : gelen);
+  }
+
+  ISG.depo.pilotModulBirlestir = function (tablo, satirlar, secenekler) {
+    var tabloAdi = String(tablo || '');
+    var tanim = PILOT_MODUL_TANIMLARI[tabloAdi] || null;
+    var girdi = Array.isArray(satirlar) ? satirlar : [];
+    var sonuc = { eklenen: 0, guncellenen: 0, degisen: 0, atlanan: 0 };
+    if (!tanim) { sonuc.atlanan = girdi.length; return sonuc; }
+    var secenek = (secenekler && typeof secenekler === 'object') ? secenekler : {};
+    var defter = (secenek.esleme && typeof secenek.esleme === 'object') ? secenek.esleme : {};
+    var deftereYaz = typeof secenek.eslemeKaydet === 'function' ? secenek.eslemeKaydet : null;
+    var geriYaz = secenek.geriYaz === true;
+    var veri = depo.al();
+    veri[tanim.liste] = Array.isArray(veri[tanim.liste]) ? veri[tanim.liste] : [];
+    veri.senkron = (veri.senkron && typeof veri.senkron === 'object') ? veri.senkron : {};
+    veri.senkron.silinen = (veri.senkron.silinen && typeof veri.senkron.silinen === 'object')
+      ? veri.senkron.silinen : {};
+    var liste = veri[tanim.liste];
+    var degisti = false;
+
+    function defterUuid(deger) {
+      return pilotKayitKucuk((deger && typeof deger === 'object') ? deger.u : deger);
+    }
+
+    function defterSurum(deger) {
+      if (!deger || typeof deger !== 'object') { return null; }
+      var s = Number(deger.s);
+      return (Number.isInteger(s) && s >= 1) ? s : null;
+    }
+
+    function mezarKaldi(kayitId, yerelId) {
+      var anahtarlar = [tanim.liste + '|' + String(kayitId || '')];
+      if (yerelId && String(yerelId) !== String(kayitId)) {
+        anahtarlar.push(tanim.liste + '|' + String(yerelId));
+      }
+      var kaldi = false;
+      anahtarlar.forEach(function (anahtar) {
+        if (Object.prototype.hasOwnProperty.call(veri.senkron.silinen, anahtar)) {
+          delete veri.senkron.silinen[anahtar];
+          kaldi = true;
+        }
+      });
+      if (kaldi) { degisti = true; }
+      return kaldi;
+    }
+
+    function eslesenKayit(alan) {
+      var uuid = pilotKayitKucuk(alan.bulutUuid);
+      var dogrudan = liste.filter(function (kayit) {
+        return kayit && pilotKayitKucuk(kayit.bulutUuid) === uuid;
+      })[0];
+      if (dogrudan) { return dogrudan; }
+      var yerelId = String(alan.yerelId || '').trim();
+      if (!yerelId) { return null; }
+      var esleme = defter[tanim.onek + '|' + yerelId];
+      if (defterUuid(esleme) === uuid) {
+        var defterden = liste.filter(function (kayit) {
+          return kayit && String(kayit.id) === yerelId;
+        })[0];
+        if (defterden) { return defterden; }
+      }
+      return liste.filter(function (kayit) {
+        if (!kayit || String(kayit.id) !== yerelId) { return false; }
+        return !kayit.bulutUuid || pilotKayitKucuk(kayit.bulutUuid) === uuid;
+      })[0] || null;
+    }
+
+    function yerelIsyeriKimligi(alan) {
+      var uuid = pilotKayitKucuk(alan.isyeriBulutUuid);
+      if (!uuid) { return ''; }
+      var isyerleri = Array.isArray(veri.isyerleri) ? veri.isyerleri : [];
+      var dogrudan = isyerleri.filter(function (isyeri) {
+        return isyeri && pilotKayitKucuk(isyeri.bulutUuid) === uuid;
+      })[0];
+      if (dogrudan) { return String(dogrudan.id || ''); }
+      var anahtarlar = Object.keys(defter);
+      for (var i = 0; i < anahtarlar.length; i += 1) {
+        if (anahtarlar[i].indexOf('|') >= 0) { continue; }
+        if (defterUuid(defter[anahtarlar[i]]) !== uuid) { continue; }
+        var varMi = isyerleri.some(function (isyeri) {
+          return isyeri && String(isyeri.id) === anahtarlar[i];
+        });
+        if (varMi) { return anahtarlar[i]; }
+      }
+      return '';
+    }
+
+    function yeniKayit(alan) {
+      var istenen = String(alan.yerelId || '').trim();
+      var kullaniliyor = istenen && liste.some(function (kayit) {
+        return kayit && String(kayit.id) === istenen;
+      });
+      var kayit = { id: (istenen && !kullaniliyor) ? istenen : ISG.yeniId(tanim.kimlikOneki) };
+      kayit.isyeriId = yerelIsyeriKimligi(alan);
+      Object.keys(tanim.varsayilan).forEach(function (adi) {
+        var varsayilan = tanim.varsayilan[adi];
+        kayit[adi] = Array.isArray(varsayilan) ? [] : varsayilan;
+      });
+      return kayit;
+    }
+
+    function alanlariUygula(kayit, alan) {
+      var degisim = false;
+      tanim.alanlar.forEach(function (adi) {
+        if (alan[adi] === undefined) { return; }
+        var gelen = alan[adi];
+        var sayisalMi = tanim.sayisal.indexOf(adi) >= 0;
+        if (pilotModulDegeriEsit(kayit[adi], gelen, sayisalMi)) { return; }
+        kayit[adi] = Array.isArray(gelen) ? gelen.slice() : gelen;
+        degisim = true;
+      });
+      var uuid = String(alan.bulutUuid || '').trim();
+      if (pilotKayitKucuk(kayit.bulutUuid) !== pilotKayitKucuk(uuid)) {
+        kayit.bulutUuid = uuid; degisim = true;
+      }
+      var surum = (alan.satirSurum === undefined || alan.satirSurum === null)
+        ? null : Number(alan.satirSurum);
+      if (!(Number.isInteger(surum) && surum >= 1)) { surum = null; }
+      var mevcutSurum = (kayit.satirSurum === undefined || kayit.satirSurum === null)
+        ? null : Number(kayit.satirSurum);
+      if (mevcutSurum !== surum) { kayit.satirSurum = surum; degisim = true; }
+      var guncelleme = String(alan.bulutGuncelleme || '');
+      if (String(kayit.bulutGuncelleme || '') !== guncelleme) {
+        kayit.bulutGuncelleme = guncelleme; degisim = true;
+      }
+      return degisim;
+    }
+
+    function eslemeGuncelle(kayit, alan) {
+      if (!deftereYaz) { return; }
+      var anahtar = tanim.onek + '|' + String(kayit.id);
+      var mevcut = defter[anahtar];
+      var uuid = String(alan.bulutUuid || '').trim();
+      var surum = (alan.satirSurum === undefined || alan.satirSurum === null)
+        ? null : Number(alan.satirSurum);
+      if (!(Number.isInteger(surum) && surum >= 1)) { surum = null; }
+      if (defterUuid(mevcut) === pilotKayitKucuk(uuid) && defterSurum(mevcut) === surum) {
+        return;
+      }
+      deftereYaz(tabloAdi, kayit.id, uuid, surum);
+    }
+
+    girdi.forEach(function (ham) {
+      var alan = (ham && typeof ham === 'object') ? ham : null;
+      if (!alan || !String(alan.bulutUuid || '').trim()) { sonuc.atlanan += 1; return; }
+      var kayit = eslesenKayit(alan);
+      if (kayit) {
+        if (alanlariUygula(kayit, alan)) {
+          sonuc.guncellenen += 1;
+          degisti = true;
+        }
+        if (geriYaz) { mezarKaldi(kayit.id, alan.yerelId); }
+        eslemeGuncelle(kayit, alan);
+        return;
+      }
+      var yerelId = String(alan.yerelId || '').trim();
+      var mezarVar = !!yerelId &&
+        Object.prototype.hasOwnProperty.call(veri.senkron.silinen, tanim.liste + '|' + yerelId);
+      if (mezarVar && !geriYaz) {
+        /* Yerelde silinmiş kayıt, silme yüklenmeden buluttan geri gelmez. */
+        sonuc.atlanan += 1;
+        return;
+      }
+      var yeni = yeniKayit(alan);
+      alanlariUygula(yeni, alan);
+      liste.push(yeni);
+      sonuc.eklenen += 1;
+      degisti = true;
+      if (geriYaz || mezarVar) { mezarKaldi(yeni.id, yerelId); }
+      eslemeGuncelle(yeni, alan);
+    });
+
+    if (degisti) { depo.kaydet(); }
     sonuc.degisen = sonuc.eklenen + sonuc.guncellenen;
     return sonuc;
   };

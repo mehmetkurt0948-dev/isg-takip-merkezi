@@ -2184,6 +2184,8 @@
     var analiz = ISG.personelToplu.analizEt(satirlar, secenekler);
     if (analiz.hata) { B.bildir(analiz.hata, 'hata'); return 0; }
     var sonuc = ISG.personelToplu.uygula(analiz, secenekler);
+    pilotModulKayitlariniTetikle(ISG.bulut && ISG.bulut.pilot, 'personelKaydet',
+      sonuc.idler, 'personel', 'Personel kaydı');
     B.bildir(personelTopluSonucMetni(sonuc), sonuc.eklenen || sonuc.bekleyen ? 'basari' : 'uyari');
     ciz();
     return sonuc.eklenen;
@@ -2358,6 +2360,8 @@
     }
     var hedef = durum.isyeriId;
     var sonuc = ISG.personelToplu.uygula(durum.analiz, personelTopluSecenekler(hedef));
+    pilotModulKayitlariniTetikle(ISG.bulut && ISG.bulut.pilot, 'personelKaydet',
+      sonuc.idler, 'personel', 'Personel kaydı');
     uyariGoster('personelTopluUyari', '');
     UI.personelToplu = null;
     diyalogKapat(el('personelTopluDiyalog'));
@@ -2614,6 +2618,8 @@
       uyariGoster('planTopluUyari', hata.message || 'Plan kayıtları yazılamadı.');
       return;
     }
+    pilotModulKayitlariniTetikle(ISG.bulut && ISG.bulut.pilot, 'planKaydet',
+      sonuc.idler, 'planlar', 'Plan faaliyeti');
     uyariGoster('planTopluUyari', '');
     UI.planToplu = null;
     diyalogKapat(el('planTopluDiyalog'));
@@ -2685,7 +2691,12 @@
       try {
         var sonuc = ISG.depo.planTopluSil({ isyeriId: isyeriId, idler: gruplar[isyeriId] });
         if (sonuc && sonuc.bekliyor) { bekleyen = true; }
-        else { silinen += (sonuc && sonuc.silinen) || 0; }
+        else {
+          silinen += (sonuc && sonuc.silinen) || 0;
+          (sonuc && sonuc.idler || []).forEach(function (silinenId) {
+            pilotPlanSilTetikle(silinenId);
+          });
+        }
       } catch (e) { hata = e.message; }
     });
     if (bekleyen) { return 'Silme talebi onay kuyruğuna gönderildi.'; }
@@ -2856,6 +2867,11 @@
         mesaj = planKayitSil(hedefler);
       } else {
         var sonuc = ISG.depo.planTopluSil({ isyeriId: durum.isyeriId, yil: Number(durum.yil) || 0 });
+        if (sonuc && !sonuc.bekliyor) {
+          (sonuc.idler || []).forEach(function (silinenId) {
+            pilotPlanSilTetikle(silinenId);
+          });
+        }
         mesaj = sonuc && sonuc.bekliyor
           ? 'Silme talebi onay kuyruğuna gönderildi.'
           : B.sayi((sonuc && sonuc.silinen) || 0) + ' plan faaliyeti silindi · Kalan: ' +
@@ -2900,6 +2916,7 @@
     var saglikNot = saglikSayi ? ' Bu kişiye ait ' + saglikSayi + ' sağlık (muayene) kaydı silinmez, "silinmiş personel" olarak saklanır.' : '';
     onayIste('Personel silinsin mi?', kisi.adSoyad + ' ve bu kişiye bağlı eğitim kayıtları silinecek.' + saglikNot, function () {
       D.personelSil(id);
+      pilotPersonelSilTetikle(id);
       B.bildir('Personel kaydı silindi.' + (saglikSayi ? ' ' + saglikSayi + ' sağlık kaydı korundu.' : ''), 'basari');
       ciz();
     });
@@ -2910,6 +2927,7 @@
     if (!dosya) { return; }
     onayIste('Kontrol maddesi silinsin mi?', dosya.madde + ' kaydı silinecek.', function () {
       D.dosyaSil(id);
+      pilotDosyaSilTetikle(id);
       B.bildir('Kontrol maddesi silindi.', 'basari');
       ciz();
     });
@@ -3318,7 +3336,11 @@
           (iy ? iy.ad : 'Seçili işyeri') + ' için tüm personel ve bağlı eğitim kayıtları silinecek.' +
           (saglikKorunan ? ' ' + saglikKorunan + ' sağlık (muayene) kaydı silinmez, "silinmiş personel" olarak saklanır.' : ''),
           function () {
+            var silinenPersonelIdler = (veri().personel || []).filter(function (p) {
+              return p && p.isyeriId === id;
+            }).map(function (p) { return p.id; });
             var sayi = D.personelTemizle(id);
+            silinenPersonelIdler.forEach(function (pid) { pilotPersonelSilTetikle(pid); });
             B.bildir(sayi + ' personel kaydı silindi.' + (saglikKorunan ? ' ' + saglikKorunan + ' sağlık kaydı korundu.' : ''), 'basari');
             ciz();
           }, 'Listeyi temizle');
@@ -3471,17 +3493,20 @@
       case 'plan-sil':
         onayIste('Plan faaliyeti silinsin mi?', 'Seçili plan kalemi silinecek.', function () {
           D.planSil(id);
+          pilotPlanSilTetikle(id);
           B.bildir('Plan faaliyeti silindi.', 'basari');
           ciz();
         });
         break;
       case 'plan-tamamla':
         D.planDurumDegistir(id, 'tamamlandi');
+        pilotPlanDurumTetikle(id);
         B.bildir('Faaliyet tamamlandı olarak işaretlendi.', 'basari');
         ciz();
         break;
       case 'plan-tamamlanmadi':
         D.planDurumDegistir(id, 'tamamlanmadi');
+        pilotPlanDurumTetikle(id);
         B.bildir('Faaliyet tamamlanmadı olarak işaretlendi.', 'uyari');
         ciz();
         break;
@@ -3491,6 +3516,7 @@
         var durumTanim = ISG.PLAN_DURUMLARI[yeniDurum];
         if (!durumTanim || !durumTanim.secilebilir) { break; }
         D.planDurumDegistir(id, yeniDurum);
+        pilotPlanDurumTetikle(id);
         B.bildir('Durum güncellendi: ' + durumTanim.ad,
           durumTanim.sinif === 'iyi' ? 'basari' : (durumTanim.sinif === 'tehlike' ? 'uyari' : 'basari'));
         ciz();
@@ -3498,6 +3524,7 @@
       }
       case 'plan-geri-al':
         D.planDurumDegistir(id, 'yapilacak');
+        pilotPlanDurumTetikle(id);
         B.bildir('Faaliyet yeniden takvime alındı (Yapılacak).', 'basari');
         ciz();
         break;
@@ -4594,6 +4621,163 @@
     });
   }
 
+  /* FAZ-4.4: modül senkronizasyonu (`isg_personel`, `isg_dosya_kontrol`,
+     `isg_calisma_plani`). Yerel kayıt/silme her zaman ÖNCE ve anında yapılır;
+     bulut isteği arka planda tetiklenir, kullanıcıyı bloklamaz. Hata gelirse
+     yerel veri korunur; kullanıcıya yalnız `hataMetni` (sabit, sunucu gövdesi
+     taşımayan metin) gösterilir. Pilot mod kapalı ya da oturum yoksa hiç istek
+     atılmaz. Denetim izi hatası (K-17) bulut katmanında yutulur. */
+  function pilotModulHazirMi(pilot) {
+    if (!pilot) { return false; }
+    if (typeof pilot.modu !== 'function' || !pilot.modu()) { return false; }
+    if (typeof pilot.oturumVar !== 'function' || !pilot.oturumVar()) { return false; }
+    return true;
+  }
+
+  function pilotModulHataMetni(pilot, hata) {
+    try {
+      if (pilot && typeof pilot.hataMetni === 'function') {
+        var metin = pilot.hataMetni(hata);
+        if (typeof metin === 'string' && metin) { return metin; }
+      }
+    } catch (yok) { /* sabit yedeğe düş */ }
+    return 'Ortak kayda erişilemedi; kayıt bu cihazda tutuluyor.';
+  }
+
+  function pilotModulKaydetTetikle(pilot, metod, kayit, tur, etiket) {
+    if (!pilotModulHazirMi(pilot) || typeof pilot[metod] !== 'function') { return; }
+    if (!kayit || !kayit.id) { return; }
+    var istek;
+    try {
+      istek = (tur === 'duzenle' || tur === 'ekle')
+        ? pilot[metod](kayit, tur)
+        : pilot[metod](kayit);
+    } catch (hata) {
+      B.bildir(etiket + ' bu cihaza kaydedildi; ortak kayda yazılamadı. ' +
+        pilotModulHataMetni(pilot, hata), 'uyari');
+      return;
+    }
+    Promise.resolve(istek).then(function () {}, function (hata) {
+      B.bildir(etiket + ' bu cihaza kaydedildi; ortak kayda yazılamadı. ' +
+        pilotModulHataMetni(pilot, hata), 'uyari');
+    });
+  }
+
+  function pilotModulSilTetikle(pilot, metod, id, etiket) {
+    if (!pilotModulHazirMi(pilot) || typeof pilot[metod] !== 'function') { return; }
+    if (id === undefined || id === null || String(id) === '') { return; }
+    var istek;
+    try {
+      istek = pilot[metod](String(id));
+    } catch (hata) {
+      B.bildir(etiket + ' bu cihazda silindi; ortak kayıttan silinemedi. ' +
+        pilotModulHataMetni(pilot, hata), 'uyari');
+      return;
+    }
+    Promise.resolve(istek).then(function (sonuc) {
+      /* K-20: 0 satır → satır başka cihazda güncellenmişse yerel depoya geri
+         yazılmıştır. Arayüz sessizce tazelenir; kullanıcıya sabit bilgi
+         mesajı gösterilir, yerel kayıt silinmiş gibi davranılmaz. */
+      if (sonuc && sonuc.geriYazildi) {
+        ciz();
+        B.bildir('Bu kayıt başka cihazda güncellendiği için silinmedi.', 'bilgi');
+      }
+    }, function (hata) {
+      B.bildir(etiket + ' bu cihazda silindi; ortak kayıttan silinemedi. ' +
+        pilotModulHataMetni(pilot, hata), 'uyari');
+    });
+  }
+
+  function pilotPersonelYazTetikle(kaydedilen, tur) {
+    var b = ISG.bulut;
+    pilotModulKaydetTetikle(b && b.pilot, 'personelKaydet', kaydedilen, tur, 'Personel kaydı');
+  }
+  function pilotDosyaYazTetikle(kaydedilen, tur) {
+    var b = ISG.bulut;
+    pilotModulKaydetTetikle(b && b.pilot, 'dosyaKaydet', kaydedilen, tur, 'Kontrol maddesi');
+  }
+  function pilotPlanYazTetikle(kaydedilen, tur) {
+    var b = ISG.bulut;
+    pilotModulKaydetTetikle(b && b.pilot, 'planKaydet', kaydedilen, tur, 'Plan faaliyeti');
+  }
+
+  function pilotPersonelSilTetikle(id) {
+    var b = ISG.bulut;
+    pilotModulSilTetikle(b && b.pilot, 'personelSil', id, 'Personel kaydı');
+  }
+  function pilotDosyaSilTetikle(id) {
+    var b = ISG.bulut;
+    pilotModulSilTetikle(b && b.pilot, 'dosyaSil', id, 'Kontrol maddesi');
+  }
+  function pilotPlanSilTetikle(id) {
+    var b = ISG.bulut;
+    pilotModulSilTetikle(b && b.pilot, 'planSil', id, 'Plan faaliyeti');
+  }
+
+  /* Toplu ekle/sil sonrası oluşan kayıt kimliklerini tek tek senkronlar. */
+  function pilotModulKayitlariniTetikle(pilot, metod, idler, liste, etiket) {
+    if (!pilotModulHazirMi(pilot)) { return; }
+    var hesap = veri();
+    (idler || []).forEach(function (id) {
+      var kayit = (hesap[liste] || []).filter(function (k) {
+        return k && String(k.id) === String(id);
+      })[0];
+      if (kayit) { pilotModulKaydetTetikle(pilot, metod, kayit, 'ekle', etiket); }
+    });
+  }
+
+  function pilotPlanDurumTetikle(id) {
+    var plan = (veri().planlar || []).filter(function (p) { return p.id === id; })[0];
+    if (plan) { pilotPlanYazTetikle(plan, 'duzenle'); }
+  }
+
+  /* FAZ-4.4: kapsam okuması (osgb/işyeri/atama) tamamlandıktan sonra modül
+     tabloları sırayla okunur ve yerele eşitlenir. K-16: `isg_sablon` yalnız
+     OKUNUR (yazma/silme yoluna hiç girilmez); diğer üç tablo `modulEsitle`
+     ile birleştirilir. Hata sessiz geçilir (durum satırı zaten bilgi verir). */
+  function pilotModulEsitligiTetikle(pilot) {
+    if (!pilotModulHazirMi(pilot)) { return; }
+    var tablolar = ['isg_sablon', 'isg_personel', 'isg_dosya_kontrol', 'isg_calisma_plani'];
+    var degisen = 0;
+
+    function oku(tablo) {
+      if (tablo === 'isg_sablon') {
+        if (typeof pilot.modulEsitle === 'function') {
+          return Promise.resolve(pilot.modulEsitle(tablo)).then(function (sonuc) {
+            return sonuc;
+          }, function () {
+            /* Gerçek bulut katmanı şablonu henüz modül eşitlemesine almıyorsa
+               yalnız okuma yolu (`listele`) kullanılır; yazma asla yapılmaz. */
+            if (typeof pilot.listele === 'function') {
+              return pilot.listele(tablo, '?select=*');
+            }
+            return null;
+          });
+        }
+        if (typeof pilot.listele === 'function') {
+          return pilot.listele(tablo, '?select=*');
+        }
+        return null;
+      }
+      if (typeof pilot.modulEsitle !== 'function') { return null; }
+      return pilot.modulEsitle(tablo);
+    }
+
+    function adim(i) {
+      if (i >= tablolar.length) {
+        if (degisen > 0) { ciz(); }
+        return;
+      }
+      var istek;
+      try { istek = oku(tablolar[i]); } catch (hata) { istek = null; }
+      Promise.resolve(istek).then(function (sonuc) {
+        if (sonuc && Number(sonuc.degisen) > 0) { degisen += Number(sonuc.degisen); }
+      }, function () { /* sessiz */ }).then(function () { adim(i + 1); });
+    }
+
+    adim(0);
+  }
+
   function formlariBagla() {
     formuBagla('kullaniciForm', kullaniciKaydetIsle);
 
@@ -4702,7 +4886,10 @@
         uyariGoster('personelUyari', 'TC kimlik no 11 haneli olmalı.');
         return;
       }
-      D.personelKaydet({
+      var oncekiPersonel = veriForm.id ? (veri().personel || []).filter(function (p) {
+        return p.id === veriForm.id;
+      })[0] : null;
+      var kaydedilenPersonel = D.personelKaydet({
         id: veriForm.id || '',
         isyeriId: veriForm.isyeriId,
         sicil: veriForm.sicil || '',
@@ -4718,6 +4905,8 @@
         cinsiyet: veriForm.cinsiyet || '',
         durum: veriForm.durum || 'aktif'
       });
+      /* FAZ-4.4: yerel kayıt yukarıda tamamlandı; bulut senkronu arka planda. */
+      pilotPersonelYazTetikle(kaydedilenPersonel, oncekiPersonel ? 'duzenle' : 'ekle');
       diyalogKapat(el('personelDiyalog'));
       B.bildir('Personel kaydı kaydedildi.', 'basari');
       ciz();
@@ -4744,6 +4933,9 @@
       var veriForm = formVerisi(form);
       if (!veriForm.madde) { uyariGoster('dosyaUyari', 'Kontrol maddesi zorunlu.'); return; }
       if (!veriForm.isyeriId) { uyariGoster('dosyaUyari', 'İşyeri seçilmeli.'); return; }
+      var oncekiDosya = veriForm.id ? (veri().dosyalar || []).filter(function (d) {
+        return d.id === veriForm.id;
+      })[0] : null;
       var kaydedilen = D.dosyaKaydet({
         id: veriForm.id || '',
         isyeriId: veriForm.isyeriId,
@@ -4755,6 +4947,8 @@
         kontrolTarihi: veriForm.kontrolTarihi || '',
         aciklama: veriForm.aciklama || ''
       });
+      /* FAZ-4.4: bulut senkronu arka planda; yerel kayıt ve belgeler korunur. */
+      pilotDosyaYazTetikle(kaydedilen, oncekiDosya ? 'duzenle' : 'ekle');
       bekleyenBelgeler.forEach(function (belge) {
         belge.dosyaId = kaydedilen.id;
         belge.isyeriId = kaydedilen.isyeriId;
@@ -4769,6 +4963,10 @@
     formuBagla('listeGeriAlForm', function (form) {
       var veriForm = formVerisi(form);
       if (!veriForm.isyeriId || !veriForm.kod) { uyariGoster('listeGeriAlUyari', 'İşyeri ve liste seçilmeli.'); return; }
+      var geriAlinacakIdler = (veri().dosyalar || []).filter(function (d) {
+        return d && d.isyeriId === veriForm.isyeriId && d.sablon === veriForm.kod &&
+          (!veriForm.bolum || d.bolum === veriForm.bolum);
+      }).map(function (d) { return d.id; });
       var sonuc = D.listeGeriAl(veriForm.isyeriId, veriForm.kod, veriForm.bolum || '');
       diyalogKapat(el('listeGeriAlDiyalog'));
       if (sonuc && sonuc.bekliyor) {
@@ -4777,6 +4975,7 @@
         return;
       }
       if (!sonuc.silinen) { B.bildir('Seçimde silinecek hazır liste maddesi yok.', 'uyari'); return; }
+      geriAlinacakIdler.forEach(function (did) { pilotDosyaSilTetikle(did); });
       if (UI.dosyaSablon === veriForm.kod) { UI.dosyaSablon = ''; }
       UI.dosyaSayfa = 1;
       B.bildir(sonuc.silinen + ' kontrol maddesi silindi.' +
@@ -4795,6 +4994,8 @@
       var veriForm = formVerisi(form);
       if (!veriForm.isyeriId) { uyariGoster('listeUyari', 'İşyeri seçilmeli.'); return; }
       if (!veriForm.kod) { uyariGoster('listeUyari', 'Kontrol listesi seçilmeli.'); return; }
+      var oncekiDosyaIdler = {};
+      (veri().dosyalar || []).forEach(function (d) { if (d && d.id) { oncekiDosyaIdler[String(d.id)] = true; } });
       var sonuc = D.listeUygula(veriForm.isyeriId, veriForm.kod);
       diyalogKapat(el('listeDiyalog'));
       if (sonuc && sonuc.bekliyor) {
@@ -4802,6 +5003,12 @@
         ciz();
         return;
       }
+      (veri().dosyalar || []).forEach(function (d) {
+        if (!d || oncekiDosyaIdler[String(d.id)]) { return; }
+        if (d.isyeriId === veriForm.isyeriId && d.sablon === (sonuc.kod || veriForm.kod)) {
+          pilotDosyaYazTetikle(d, 'ekle');
+        }
+      });
       UI.dosyaSekme = 'tumu';
       /* Eklenen maddeler listenin sonuna yazılır; kaynak filtresi ve kapsam
          olmasa kullanıcı 142 maddeyi ilk sayfada göremez. */
@@ -4875,7 +5082,7 @@
       }
       if (!aylar.length && ay) { aylar.push(ay); }
       var mevcut = veriForm.id ? veri().planlar.filter(function (p) { return p.id === veriForm.id; })[0] : null;
-      D.planKaydet({
+      var kaydedilenPlan = D.planKaydet({
         id: veriForm.id || '',
         isyeriId: veriForm.isyeriId,
         sira: mevcut ? mevcut.sira : (ISG.kapsamda(veri(), veriForm.isyeriId, 'planlar').length + 1),
@@ -4890,6 +5097,8 @@
         durum: ISG.planDurumNormal(veriForm.durum),
         aciklama: veriForm.aciklama || ''
       });
+      /* FAZ-4.4: bulut senkronu arka planda tetiklenir. */
+      pilotPlanYazTetikle(kaydedilenPlan, mevcut ? 'duzenle' : 'ekle');
       diyalogKapat(el('planDiyalog'));
       B.bildir('Plan faaliyeti kaydedildi.', 'basari');
       ciz();
@@ -4910,6 +5119,8 @@
         return;
       }
       var sonuc = D.planSablonUygula(veriForm.isyeriId, yil, veriForm.kod);
+      pilotModulKayitlariniTetikle(ISG.bulut && ISG.bulut.pilot, 'planKaydet',
+        sonuc.idler, 'planlar', 'Plan faaliyeti');
       diyalogKapat(el('planHazirDiyalog'));
       if (sonuc && sonuc.bekliyor) {
         B.bildir('Hazır çalışma planı talebi onay kuyruğuna gönderildi.' +
@@ -5514,14 +5725,23 @@
          kapsam (`kullanicilar[].isyerleri`) tazelenir; ikisinden biri
          değiştiyse ekran bir kez yeniden çizilir. Atama okuması başarısızsa
          `kapsam.atama` null gelir ve kapsam DEĞİŞTİRİLMEZ (fail-closed). */
+      var modulleriEsitle = function () {
+        pilotModulEsitligiTetikle(pilot);
+      };
       var atamalariEsitle = function (isyeriDegisti) {
         if (typeof pilot.atamaEsitle !== 'function') {
-          yenile(isyeriDegisti); return;
+          yenile(isyeriDegisti);
+          modulleriEsitle();
+          return;
         }
         var atamalar = (kapsam && Array.isArray(kapsam.atama)) ? kapsam.atama : null;
         pilot.atamaEsitle(atamalar).then(function (atamaSonucu) {
           yenile(isyeriDegisti || !!(atamaSonucu && atamaSonucu.degisti));
-        }, function () { yenile(isyeriDegisti); });
+          modulleriEsitle();
+        }, function () {
+          yenile(isyeriDegisti);
+          modulleriEsitle();
+        });
       };
       if (typeof pilot.isyeriEsitle !== 'function') { atamalariEsitle(false); return; }
       var satirlar = (kapsam && Array.isArray(kapsam.isyeri)) ? kapsam.isyeri : null;

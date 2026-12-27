@@ -684,3 +684,71 @@ rollback;
 
 
 
+
+-- =============================================================================
+-- EK — `10_uygulama_modulleri_taslak.sql` SONRASI EK DOĞRULAMA (opsiyonel)
+-- =============================================================================
+-- YUKARIDAKİ 01→04 PAKETİNİN 7 TABLOLUK SABİTİ DEĞİŞTİRİLMEDİ (bölüm 1: 7 tablo,
+-- 9 satırlık özet aynen korunur). `10` uygulandıysa aşağıdaki sorgular ayrı bir
+-- salt okunur transaction içinde çalıştırılır; alternatif olarak `10` §7 kapanış
+-- kapısı ve `10` §8.6 kontrol notları kullanılır (bkz. 10 §8.1).
+--
+-- Kapsam: isg_personel, isg_dosya_kontrol, isg_calisma_plani, isg_sablon.
+-- Beklenen: 4 tablo RLS açık + zorunlu; 16 politika; anon yetkisi 0;
+--           isg_modul_gorebilir (K-14) OSGB eşleşmeli; isg_sablon_yazabilir
+--           (K-15) aktif üyelik kapılı; isg_sablon.satir_surum (K-16) YOK.
+begin transaction read only;
+
+with yeni_tablolar(ad) as (
+  values ('isg_personel'), ('isg_dosya_kontrol'),
+         ('isg_calisma_plani'), ('isg_sablon')
+)
+select 'ek-1' as kod, t.ad as tablo, c.relrowsecurity as rls_acik,
+       c.relforcerowsecurity as rls_zorunlu
+  from yeni_tablolar t
+  join pg_class c on c.relname = t.ad and c.relkind = 'r'
+  join pg_namespace n on n.oid = c.relnamespace and n.nspname = 'public'
+ order by t.ad;
+
+select 'ek-2' as kod, tablename, policyname, cmd
+  from pg_policies
+ where schemaname = 'public'
+   and tablename in ('isg_personel','isg_dosya_kontrol',
+                     'isg_calisma_plani','isg_sablon')
+ order by tablename, policyname;
+-- Beklenen: 16 satır (4 tablo × 4 komut, `for all` yok).
+
+select 'ek-3' as kod, p.proname,
+       p.prosrc like '%iy.osgb_id = u.osgb_id%' as osgb_eslesme_var,
+       p.prosrc like '%isg_isyeri_yoneticisi%' as eski_yardimci_cagrisi,
+       p.prosrc like '%isg_uyelik_aktif%'       as aktif_uyelik_kapisi
+  from pg_proc p
+ where p.pronamespace = 'public'::regnamespace
+   and p.proname in ('isg_modul_gorebilir','isg_modul_yazabilir','isg_sablon_yazabilir')
+ order by p.proname;
+-- Beklenen (K-14/K-15): isg_modul_gorebilir → osgb_eslesme_var=true,
+--   eski_yardimci_cagrisi=false; isg_modul_yazabilir → osgb_eslesme_var=true;
+--   isg_sablon_yazabilir → aktif_uyelik_kapisi=true.
+
+select 'ek-4' as kod, count(*) as satir_surum_sutunu
+  from information_schema.columns
+ where table_schema = 'public'
+   and table_name = 'isg_sablon'
+   and column_name = 'satir_surum';
+-- Beklenen (K-16): 0.
+
+rollback;
+
+-- K-14 / K-15 / K-20 GERÇEK DB TEST SENARYOLARI (test projesi; bu ortamda
+-- PostgreSQL/Supabase CLI olmadığı için ÇALIŞTIRILMADI):
+--   K-14: osgb-A'nin sistemYoneticisi osgb-B'nin işyerindeki isg_personel /
+--         isg_dosya_kontrol / isg_calisma_plani satırlarını SELECT → 0 satır.
+--   K-14: aynı kullanıcı kendi OSGB'sindeki işyerinin satırlarını görür;
+--         osgbMuduru kendi OSGB'sini görür; yazma başka OSGB'de RED.
+--   K-15: aktif üyeliği olmayan authenticated hesap isg_sablon INSERT/UPDATE/
+--         DELETE → 42501 / 0 satır; genel şablonu SELECT → 0 satır.
+--   K-15: aktif üyeliği olan sistemYoneticisi genel şablon yazar/okur.
+--   K-20: DELETE ?id=eq.<uuid>&satir_surum=eq.<eski> → 0 satır (silinmez);
+--         doğru sürümle → 1 satır; istemci 0 satırda sunucu satırını okuyup
+--         yerel depoya geri yazar. `guncelleme=lt.<T>` kullanılmaz.
+-- =============================================================================

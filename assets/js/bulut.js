@@ -673,10 +673,13 @@
   var PILOT_PUBLISHABLE_ONEK = 'sb_publishable_';
   var PILOT_OTURUM_MESAJI =
     'Ortak kayda erişmek için oturum açın; veriler yalnızca bu cihazda tutuluyor.';
-  /* Pilot şemasındaki 7 tablo (02 + 03). Tablo adı YALNIZ bu listeden gelir. */
+  /* Pilot şemasındaki 11 tablo (02 + 03 + FAZ-4.4 modül tabloları). Tablo
+     adı YALNIZ bu listeden gelir. `isg_saglik` bu turda YENİDEN eklenmedi;
+     mevcut K-03 kapılı okuma/yazma yolu aynen korunur. */
   var PILOT_TABLOLARI = [
     'isg_osgb', 'isg_isyeri', 'isg_uyelik', 'isg_uyelik_isyeri',
-    'isg_saglik', 'isg_saglik_erisim_talep', 'isg_denetim_iz'
+    'isg_saglik', 'isg_saglik_erisim_talep', 'isg_denetim_iz',
+    'isg_personel', 'isg_dosya_kontrol', 'isg_calisma_plani', 'isg_sablon'
   ];
 
   /* JWT gövdesindeki `role` alanı; çözülemezse null (çağıran RET sayar).
@@ -945,6 +948,9 @@
      Koşulsuz upsert (`resolution=merge-duplicates`) KULLANILMAZ: çakışma 409
      olur ve mevcut kayıt ezilmez (bulut.js'in çakışma kuralıyla aynı). */
   function pilotEkle(tablo, kayit, sorgu) {
+    if (PILOT_SALT_OKUNUR_TABLOLAR.indexOf(String(tablo)) >= 0) {
+      return Promise.reject(pilotGecersizHata('Pilot tablo salt okunur: ' + String(tablo)));
+    }
     var yol = pilotTabloYolu(tablo, sorgu);
     if (!yol) { return Promise.reject(pilotGecersizHata('Bilinmeyen pilot tablo.')); }
     var govde = Array.isArray(kayit) ? kayit : [kayit];
@@ -966,6 +972,9 @@
      Filtresiz toplu güncelleme YASAK: sorgu `id=eq.<değer>` süzgeci taşımak
      zorundadır (yanlışlıkla bütün tabloyu ezen bir PATCH oluşamaz). */
   function pilotGuncelle(tablo, kayit, sorgu) {
+    if (PILOT_SALT_OKUNUR_TABLOLAR.indexOf(String(tablo)) >= 0) {
+      return Promise.reject(pilotGecersizHata('Pilot tablo salt okunur: ' + String(tablo)));
+    }
     var ek = String(sorgu || '');
     if (!/(^|[?&])id=eq\.[^&]+/.test(ek)) {
       return Promise.reject(pilotGecersizHata(
@@ -978,6 +987,28 @@
     }
     return pilotIstekYenilemeli(yol, {
       method: 'PATCH', body: kayit, prefer: 'return=representation'
+    }).then(function (yanit) {
+      return Array.isArray(yanit.govde) ? yanit.govde : [];
+    });
+  }
+
+  /* K-20: koşullu silme. Filtresiz DELETE YASAK: sorgu `id=eq.<uuid>`
+     süzgeci taşımak zorundadır. `Prefer: return=representation` sayesinde
+     0 satır (`[]`) ile silinen satır ayırt edilir; CAS koşulu çağıranın
+     sorgusundadır (`&satir_surum=eq.<n>`). */
+  function pilotSil(tablo, sorgu) {
+    if (PILOT_SALT_OKUNUR_TABLOLAR.indexOf(String(tablo)) >= 0) {
+      return Promise.reject(pilotGecersizHata('Pilot tablo salt okunur: ' + String(tablo)));
+    }
+    var ek = String(sorgu || '');
+    if (!/(^|[?&])id=eq\.[^&]+/.test(ek)) {
+      return Promise.reject(pilotGecersizHata(
+        'Pilot silme kimlik süzgeci ister (id=eq.).'));
+    }
+    var yol = pilotTabloYolu(tablo, ek);
+    if (!yol) { return Promise.reject(pilotGecersizHata('Bilinmeyen pilot tablo.')); }
+    return pilotIstekYenilemeli(yol, {
+      method: PILOT_SILME_METHOD, prefer: 'return=representation'
     }).then(function (yanit) {
       return Array.isArray(yanit.govde) ? yanit.govde : [];
     });
@@ -1111,26 +1142,105 @@
     return String(kayit.osgbId || '');
   }
 
-  function pilotEslemeOku() {
+  /* K-21 (27.12.2026): modül defteri `tablo|yerelId` anahtarı ve
+     `{ u: <uuid>, s: <satir_surum> }` nesnesi tutar. Eski düz `string`
+     kayıtlar okurken `{ u: <uuid>, s: null }` olarak kabul edilir. */
+  var PILOT_MODUL_ONEKLERI = {
+    isg_personel: 'personel',
+    isg_dosya_kontrol: 'dosya',
+    isg_calisma_plani: 'plan'
+  };
+  /* K-16: bu fazda şablon tablosu istemcide yalnız okunur. */
+  var PILOT_SALT_OKUNUR_TABLOLAR = ['isg_sablon'];
+  var PILOT_SILME_METHOD = 'DELETE';
+
+  function pilotEslemeUuid(deger) {
+    if (typeof deger === 'string') {
+      return PILOT_UUID_DESENI.test(deger) ? deger : '';
+    }
+    if (deger && typeof deger === 'object') {
+      var u = String(deger.u || '');
+      return PILOT_UUID_DESENI.test(u) ? u : '';
+    }
+    return '';
+  }
+
+  function pilotEslemeSurum(deger) {
+    if (!deger || typeof deger !== 'object') { return null; }
+    var s = Number(deger.s);
+    return (Number.isInteger(s) && s >= 1) ? s : null;
+  }
+
+  function pilotEslemeHamOku() {
     var ham = oku(PILOT_ESLEME_ANAHTAR);
+    return (ham && typeof ham === 'object' && !Array.isArray(ham)) ? ham : {};
+  }
+
+  function pilotEslemeOku() {
+    var ham = pilotEslemeHamOku();
     var esleme = {};
-    if (!ham || typeof ham !== 'object' || Array.isArray(ham)) { return esleme; }
     Object.keys(ham).forEach(function (anahtar) {
       var deger = ham[anahtar];
-      if (typeof deger === 'string' && PILOT_UUID_DESENI.test(deger)) {
-        esleme[anahtar] = deger;
-      }
+      var uuid = pilotEslemeUuid(deger);
+      if (!uuid) { return; }
+      esleme[anahtar] = { u: uuid, s: pilotEslemeSurum(deger) };
     });
     return esleme;
   }
 
-  function pilotEslemeKaydet(yerelId, uuid) {
+  /* FAZ-3.6 uyumluluğu: isg_isyeri defteri düz uuid dizgesi olarak yazılır;
+     okuma her iki biçimi kabul eder. */
+  function pilotEslemeKaydet(yerelId, uuid, surum) {
     var anahtar = String(yerelId || '').trim();
     var kimlik = String(uuid || '');
     if (!anahtar || !PILOT_UUID_DESENI.test(kimlik)) { return; }
+    var ham = pilotEslemeHamOku();
+    var n = Number(surum);
+    if (surum === undefined || !(Number.isInteger(n) && n >= 1)) {
+      ham[anahtar] = kimlik;
+    } else {
+      ham[anahtar] = { u: kimlik, s: n };
+    }
+    yaz(PILOT_ESLEME_ANAHTAR, ham);
+  }
+
+  function pilotModulAnahtari(tablo, yerelId) {
+    var onek = PILOT_MODUL_ONEKLERI[String(tablo || '')] || '';
+    var kimlik = String(yerelId || '').trim();
+    if (!onek || !kimlik) { return ''; }
+    return onek + '|' + kimlik;
+  }
+
+  function pilotModulEslemeKaydet(tablo, yerelId, uuid, surum) {
+    var anahtar = pilotModulAnahtari(tablo, yerelId);
+    var kimlik = String(uuid || '');
+    if (!anahtar || !PILOT_UUID_DESENI.test(kimlik)) { return; }
+    var ham = pilotEslemeHamOku();
+    var n = Number(surum);
+    ham[anahtar] = (Number.isInteger(n) && n >= 1)
+      ? { u: kimlik, s: n }
+      : { u: kimlik };
+    yaz(PILOT_ESLEME_ANAHTAR, ham);
+  }
+
+  function pilotModulEslemeTemizle(tablo, yerelId) {
+    var anahtar = pilotModulAnahtari(tablo, yerelId);
+    if (!anahtar) { return; }
+    var ham = pilotEslemeHamOku();
+    if (!Object.prototype.hasOwnProperty.call(ham, anahtar)) { return; }
+    delete ham[anahtar];
+    yaz(PILOT_ESLEME_ANAHTAR, ham);
+  }
+
+  function pilotModulEsleme(tablo, yerelId) {
+    var anahtar = pilotModulAnahtari(tablo, yerelId);
     var esleme = pilotEslemeOku();
-    esleme[anahtar] = kimlik;
-    yaz(PILOT_ESLEME_ANAHTAR, esleme);
+    var kayit = anahtar ? esleme[anahtar] : null;
+    return {
+      anahtar: anahtar,
+      uuid: pilotEslemeUuid(kayit),
+      surum: pilotEslemeSurum(kayit)
+    };
   }
 
   /* Yerel işyeri kaydından `isg_isyeri` satırı. Tabloda OLMAYAN yerel
@@ -1322,7 +1432,7 @@
       if (!yerelId) {
         Object.keys(defter).forEach(function (anahtar) {
           if (yerelId) { return; }
-          if (String(defter[anahtar] || '').toLowerCase() !== uuid) { return; }
+          if (pilotEslemeUuid(defter[anahtar]).toLowerCase() !== uuid) { return; }
           var varMi = isyerleri.some(function (isyeri) {
             return isyeri && String(isyeri.id) === anahtar;
           });
@@ -1470,7 +1580,8 @@
     var anahtar = String(yerelId || '').trim();
     if (anahtar) {
       var esleme = pilotEslemeOku();
-      if (esleme[anahtar]) { return Promise.resolve(esleme[anahtar]); }
+      var kayitli = pilotEslemeUuid(esleme[anahtar]);
+      if (kayitli) { return Promise.resolve(kayitli); }
     }
     var sorgu = '?select=id&osgb_id=eq.' + encodeURIComponent(satir.osgb_id) +
       '&ad=eq.' + encodeURIComponent(satir.ad) + '&limit=1';
@@ -1536,6 +1647,711 @@
           };
         });
       });
+    });
+  }
+
+  /* ---------- FAZ-4.4: modül tabloları dönüştürücüleri + yazıcılar --------
+     K-14 / K-15: gövdeye `osgb_id` HİÇ girmez; `isyeri_id` yalnız yerel
+     işyeri kaydındaki `bulutUuid` ya da eşleme defterindeki uuid'den
+     çözülür (çağıranın verdiği değer kullanılmaz).
+     K-16: `isg_sablon` istemcide YALNIZ OKUMA; yazma/silme kapıları kapalı.
+     K-17: başarılı ekle/düzenle/sil sonrası denetim izi ikincil ve sessizdir.
+     K-20: silme `satir_surum=eq.<n>` CAS'ı iledir; güncelleme-damgası
+     karşılaştırmalı silme (lt. operatörü) YOK.
+     K-21: defter kaydı `"<önek>|<yerelId>": { u, s }` biçimindedir. */
+
+  var PILOT_MODUL_YASAK_ALANLAR = [
+    'id', 'osgb_id', 'olusturan_user_id', 'guncelleyen_user_id',
+    'olusturma', 'guncelleme', 'satir_surum'
+  ];
+  var PILOT_CINSIYETLER = ['', 'Kadın', 'Erkek'];
+  var PILOT_DOSYA_DURUMLARI = ['incelenmedi', 'var', 'eksik', 'yok'];
+  var PILOT_PLAN_DURUMLARI = [
+    'yapilacak', 'devam', 'belgeBekliyor', 'ertelendi', 'tamamlanmadi',
+    'planlanmadi', 'tamamlandi', 'iptal', 'kapsamDisi'
+  ];
+  var PILOT_PLAN_KONTROL = /[\u0000-\u001F\u007F]/;
+
+  function pilotMetinSinirla(deger, maks) {
+    var metin = (deger === undefined || deger === null) ? '' : String(deger);
+    return metin.length > maks ? metin.slice(0, maks) : metin;
+  }
+
+  function pilotMetinKirp(deger, maks) {
+    return pilotMetinSinirla(String((deger === undefined || deger === null) ? '' : deger).trim(), maks);
+  }
+
+  function pilotTarihAlani(deger) {
+    var metin = String(deger || '').trim();
+    if (!metin) { return null; }
+    return PILOT_TARIH_DESENI.test(metin) ? metin : null;
+  }
+
+  function pilotSablonKodu(deger) {
+    var metin = String(deger || '').trim();
+    if (!metin) { return ''; }
+    if (metin.length < 2 || metin.length > 40) { return ''; }
+    if (PILOT_PLAN_KONTROL.test(metin)) { return ''; }
+    return metin;
+  }
+
+  function pilotTamSayi(deger, enAz, enCok) {
+    var sayi = Number(deger);
+    if (!Number.isFinite(sayi)) { return null; }
+    sayi = Math.trunc(sayi);
+    if (enAz !== undefined && sayi < enAz) { return null; }
+    if (enCok !== undefined && sayi > enCok) { return null; }
+    return sayi;
+  }
+
+  function pilotSatirSurumu(deger) {
+    var n = Number(deger);
+    return (Number.isInteger(n) && n >= 1) ? n : null;
+  }
+
+  function pilotPlanDurumu(deger) {
+    var ham = String(deger || '').trim();
+    if (typeof ISG !== 'undefined' && ISG && typeof ISG.planDurumNormal === 'function') {
+      try {
+        var normal = ISG.planDurumNormal(ham);
+        if (PILOT_PLAN_DURUMLARI.indexOf(normal) >= 0) { return normal; }
+      } catch (hata) { /* asagidaki listeye dus */ }
+    }
+    return PILOT_PLAN_DURUMLARI.indexOf(ham) >= 0 ? ham : 'yapilacak';
+  }
+
+  function pilotPersonelSatiri(kayit, isyeriUuid) {
+    var k = (kayit && typeof kayit === 'object') ? kayit : {};
+    var yerelId = pilotMetinKirp(k.id, 64);
+    var isyeri = String(isyeriUuid || '');
+    var adSoyad = String(k.adSoyad === undefined || k.adSoyad === null ? '' : k.adSoyad).trim();
+    if (!yerelId || !PILOT_UUID_DESENI.test(isyeri)) { return null; }
+    if (adSoyad.length < 1 || adSoyad.length > 120) { return null; }
+    var iseBaslama = pilotTarihAlani(k.iseBaslama);
+    var kidemTarihi = pilotTarihAlani(k.kidemTarihi);
+    if (iseBaslama && kidemTarihi && kidemTarihi < iseBaslama) { return null; }
+    var cinsiyet = String(k.cinsiyet || '').trim();
+    if (PILOT_CINSIYETLER.indexOf(cinsiyet) < 0) { cinsiyet = ''; }
+    var durum = String(k.durum || '').trim() === 'pasif' ? 'pasif' : 'aktif';
+    return {
+      yerel_id: yerelId,
+      isyeri_id: isyeri,
+      ad_soyad: adSoyad,
+      sicil: pilotMetinSinirla(k.sicil, 20),
+      meslek: pilotMetinSinirla(k.meslek, 80),
+      gorev: pilotMetinSinirla(k.gorev, 80),
+      departman: pilotMetinSinirla(k.departman, 60),
+      grup_kodu: pilotMetinSinirla(k.grupKodu, 40),
+      sube: pilotMetinSinirla(k.sube, 60),
+      ise_baslama: iseBaslama,
+      kidem_tarihi: kidemTarihi,
+      telefon: pilotMetinSinirla(k.telefon, 20),
+      cinsiyet: cinsiyet,
+      durum: durum
+    };
+  }
+
+  function pilotPersonelYerel(satir) {
+    var s = (satir && typeof satir === 'object') ? satir : {};
+    var uuid = String(s.id || '').trim();
+    var adSoyad = String(s.ad_soyad === undefined || s.ad_soyad === null ? '' : s.ad_soyad).trim();
+    if (!PILOT_UUID_DESENI.test(uuid)) { return null; }
+    if (adSoyad.length < 1 || adSoyad.length > 120) { return null; }
+    var cinsiyet = String(s.cinsiyet || '').trim();
+    if (PILOT_CINSIYETLER.indexOf(cinsiyet) < 0) { cinsiyet = ''; }
+    var durum = String(s.durum || '').trim() === 'pasif' ? 'pasif' : 'aktif';
+    return {
+      yerelId: pilotMetinKirp(s.yerel_id, 64),
+      adSoyad: adSoyad,
+      sicil: pilotMetinSinirla(s.sicil, 20),
+      meslek: pilotMetinSinirla(s.meslek, 80),
+      gorev: pilotMetinSinirla(s.gorev, 80),
+      departman: pilotMetinSinirla(s.departman, 60),
+      grupKodu: pilotMetinSinirla(s.grup_kodu, 40),
+      sube: pilotMetinSinirla(s.sube, 60),
+      iseBaslama: pilotTarihAlani(s.ise_baslama) || '',
+      kidemTarihi: pilotTarihAlani(s.kidem_tarihi) || '',
+      telefon: pilotMetinSinirla(s.telefon, 20),
+      cinsiyet: cinsiyet,
+      durum: durum,
+      isyeriBulutUuid: PILOT_UUID_DESENI.test(String(s.isyeri_id || '').trim())
+        ? String(s.isyeri_id).trim() : '',
+      bulutUuid: uuid,
+      satirSurum: pilotSatirSurumu(s.satir_surum),
+      bulutGuncelleme: String(s.guncelleme || '')
+    };
+  }
+
+  function pilotDosyaSatiri(kayit, isyeriUuid) {
+    var k = (kayit && typeof kayit === 'object') ? kayit : {};
+    var yerelId = pilotMetinKirp(k.id, 64);
+    var isyeri = String(isyeriUuid || '');
+    var madde = String(k.madde === undefined || k.madde === null ? '' : k.madde).trim();
+    if (!yerelId || !PILOT_UUID_DESENI.test(isyeri)) { return null; }
+    if (madde.length < 1 || madde.length > 240) { return null; }
+    var no = pilotTamSayi(k.no, 0);
+    if (no === null) { no = 0; }
+    var durum = String(k.durum || '').trim();
+    if (PILOT_DOSYA_DURUMLARI.indexOf(durum) < 0) { durum = 'incelenmedi'; }
+    return {
+      yerel_id: yerelId,
+      isyeri_id: isyeri,
+      no: no,
+      bolum: pilotMetinSinirla(k.bolum, 80),
+      madde: madde,
+      durum: durum,
+      sorumlu: pilotMetinSinirla(k.sorumlu, 80),
+      yenileme: pilotTarihAlani(k.yenileme),
+      kontrol_tarihi: pilotTarihAlani(k.kontrolTarihi),
+      aciklama: pilotMetinSinirla(k.aciklama, 240),
+      sablon_kodu: pilotSablonKodu(k.sablon)
+    };
+  }
+
+  function pilotDosyaYerel(satir) {
+    var s = (satir && typeof satir === 'object') ? satir : {};
+    var uuid = String(s.id || '').trim();
+    var madde = String(s.madde === undefined || s.madde === null ? '' : s.madde).trim();
+    if (!PILOT_UUID_DESENI.test(uuid)) { return null; }
+    if (madde.length < 1 || madde.length > 240) { return null; }
+    var no = pilotTamSayi(s.no, 0);
+    if (no === null) { no = 0; }
+    var durum = String(s.durum || '').trim();
+    if (PILOT_DOSYA_DURUMLARI.indexOf(durum) < 0) { durum = 'incelenmedi'; }
+    return {
+      yerelId: pilotMetinKirp(s.yerel_id, 64),
+      no: no,
+      bolum: pilotMetinSinirla(s.bolum, 80),
+      madde: madde,
+      durum: durum,
+      sorumlu: pilotMetinSinirla(s.sorumlu, 80),
+      yenileme: pilotTarihAlani(s.yenileme) || '',
+      kontrolTarihi: pilotTarihAlani(s.kontrol_tarihi) || '',
+      aciklama: pilotMetinSinirla(s.aciklama, 240),
+      sablon: pilotSablonKodu(s.sablon_kodu),
+      isyeriBulutUuid: PILOT_UUID_DESENI.test(String(s.isyeri_id || '').trim())
+        ? String(s.isyeri_id).trim() : '',
+      bulutUuid: uuid,
+      satirSurum: pilotSatirSurumu(s.satir_surum),
+      bulutGuncelleme: String(s.guncelleme || '')
+    };
+  }
+
+  function pilotPlanAylari(kayit) {
+    var k = (kayit && typeof kayit === 'object') ? kayit : {};
+    var ham = [];
+    if (Array.isArray(k.aylar)) {
+      ham = k.aylar;
+    } else if (typeof ISG !== 'undefined' && ISG && typeof ISG.planAylari === 'function') {
+      try { ham = ISG.planAylari(k) || []; } catch (hata) { ham = []; }
+    } else if (Number(k.ay) >= 1 && Number(k.ay) <= 12) {
+      ham = [k.ay];
+    }
+    var temiz = [];
+    ham.forEach(function (ay) {
+      var n = pilotTamSayi(ay, 1, 12);
+      if (n !== null && temiz.indexOf(n) < 0) { temiz.push(n); }
+    });
+    return temiz.sort(function (a, b) { return a - b; });
+  }
+
+  function pilotPlanSatiri(kayit, isyeriUuid) {
+    var k = (kayit && typeof kayit === 'object') ? kayit : {};
+    var yerelId = pilotMetinKirp(k.id, 64);
+    var isyeri = String(isyeriUuid || '');
+    var faaliyet = String(k.faaliyet === undefined || k.faaliyet === null ? '' : k.faaliyet).trim();
+    if (!yerelId || !PILOT_UUID_DESENI.test(isyeri)) { return null; }
+    if (faaliyet.length < 1 || faaliyet.length > 200) { return null; }
+    var yil = pilotTamSayi(k.yil, 1990, 2100);
+    if (yil === null && typeof ISG !== 'undefined' && ISG && typeof ISG.planYil === 'function') {
+      try { yil = pilotTamSayi(ISG.planYil(k), 1990, 2100); } catch (hata) { yil = null; }
+    }
+    if (yil === null) { return null; }
+    var sira = pilotTamSayi(k.sira, 0);
+    if (sira === null) { sira = 1; }
+    var ay = pilotTamSayi(k.ay, 0, 12);
+    if (ay === null) { ay = 0; }
+    var gun = pilotTamSayi(k.gun, 0, 31);
+    if (gun === null) { gun = 0; }
+    return {
+      yerel_id: yerelId,
+      isyeri_id: isyeri,
+      yil: yil,
+      sira: sira,
+      ana_baslik: pilotMetinSinirla(String(k.anaBaslik || '').trim(), 80),
+      faaliyet: faaliyet,
+      aylar: pilotPlanAylari(k),
+      ay: ay,
+      gun: gun,
+      durum: pilotPlanDurumu(k.durum),
+      sorumlu: pilotMetinSinirla(k.sorumlu, 80),
+      termin: pilotTarihAlani(k.takipTarihi),
+      tamamlanma_tarihi: pilotTarihAlani(k.tamamlanmaTarihi),
+      aciklama: pilotMetinSinirla(k.aciklama, 240),
+      sablon_kodu: pilotSablonKodu(k.sablon)
+    };
+  }
+
+  function pilotPlanYerel(satir) {
+    var s = (satir && typeof satir === 'object') ? satir : {};
+    var uuid = String(s.id || '').trim();
+    var faaliyet = String(s.faaliyet === undefined || s.faaliyet === null ? '' : s.faaliyet).trim();
+    if (!PILOT_UUID_DESENI.test(uuid)) { return null; }
+    if (faaliyet.length < 1 || faaliyet.length > 200) { return null; }
+    var yil = pilotTamSayi(s.yil, 1990, 2100);
+    if (yil === null) { return null; }
+    var sira = pilotTamSayi(s.sira, 0);
+    if (sira === null) { sira = 1; }
+    var ay = pilotTamSayi(s.ay, 0, 12);
+    if (ay === null) { ay = 0; }
+    var gun = pilotTamSayi(s.gun, 0, 31);
+    if (gun === null) { gun = 0; }
+    var aylar = [];
+    (Array.isArray(s.aylar) ? s.aylar : []).forEach(function (deger) {
+      var n = pilotTamSayi(deger, 1, 12);
+      if (n !== null && aylar.indexOf(n) < 0) { aylar.push(n); }
+    });
+    aylar.sort(function (a, b) { return a - b; });
+    return {
+      yerelId: pilotMetinKirp(s.yerel_id, 64),
+      yil: yil,
+      sira: sira,
+      anaBaslik: pilotMetinSinirla(String(s.ana_baslik || '').trim(), 80),
+      faaliyet: faaliyet,
+      aylar: aylar,
+      ay: ay,
+      gun: gun,
+      durum: pilotPlanDurumu(s.durum),
+      sorumlu: pilotMetinSinirla(s.sorumlu, 80),
+      takipTarihi: pilotTarihAlani(s.termin) || '',
+      tamamlanmaTarihi: pilotTarihAlani(s.tamamlanma_tarihi) || '',
+      aciklama: pilotMetinSinirla(s.aciklama, 240),
+      sablon: pilotSablonKodu(s.sablon_kodu),
+      isyeriBulutUuid: PILOT_UUID_DESENI.test(String(s.isyeri_id || '').trim())
+        ? String(s.isyeri_id).trim() : '',
+      bulutUuid: uuid,
+      satirSurum: pilotSatirSurumu(s.satir_surum),
+      bulutGuncelleme: String(s.guncelleme || '')
+    };
+  }
+
+  /* K-16: şablon yalnız OKUNUR; aşağıdaki dönüştürücü yalnız okuma yönüdür. */
+  function pilotSablonYerel(satir) {
+    var s = (satir && typeof satir === 'object') ? satir : {};
+    var uuid = String(s.id || '').trim();
+    var tur = String(s.tur || '').trim();
+    var kod = String(s.kod || '').trim();
+    var ad = String(s.ad === undefined || s.ad === null ? '' : s.ad).trim();
+    if (!PILOT_UUID_DESENI.test(uuid)) { return null; }
+    if (tur !== 'dosya_kontrol' && tur !== 'calisma_plani') { return null; }
+    if (kod.length < 2 || kod.length > 40 || PILOT_PLAN_KONTROL.test(kod)) { return null; }
+    if (ad.length < 2 || ad.length > 200) { return null; }
+    var surum = pilotTamSayi(s.surum, 1, 10000);
+    var icerik = (s.icerik && typeof s.icerik === 'object' && !Array.isArray(s.icerik))
+      ? s.icerik : null;
+    if (!icerik) { return null; }
+    var osgb = String(s.osgb_id || '').trim();
+    return {
+      bulutUuid: uuid,
+      tur: tur,
+      kod: kod,
+      ad: ad,
+      surum: surum === null ? 1 : surum,
+      icerik: icerik,
+      aktif: s.aktif !== false,
+      osgbId: PILOT_UUID_DESENI.test(osgb) ? osgb : '',
+      bulutGuncelleme: String(s.guncelleme || '')
+    };
+  }
+
+  /* Sunucudan gelen hata sınıfları sabit metne çevrilir; pilot_gecersiz /
+     pilot_yok gibi yerel doğrulama hataları olduğu gibi kalır. */
+  function pilotModulHatasi(hata) {
+    if (!hata || typeof hata !== 'object') {
+      return pilotGecersizHata('Bulut işlemi tamamlanamadı.');
+    }
+    var tur = String(hata.tur || '');
+    if (tur === 'pilot_gecersiz' || tur === 'pilot_yok') { return hata; }
+    var guvenli = new Error(guvenliHataMesaji(hata));
+    if (hata.tur) { guvenli.tur = hata.tur; }
+    if (hata.durum !== undefined) { guvenli.durum = hata.durum; }
+    if (hata.kod !== undefined) { guvenli.kod = hata.kod; }
+    return guvenli;
+  }
+
+  function pilotModulYerelKimlik(deger) {
+    if (deger && typeof deger === 'object') { deger = deger.id; }
+    return String(deger || '').trim();
+  }
+
+  /* K-15: `isyeri_id` yalnız yerel işyeri kaydındaki kalıcı bağdan
+     (`bulutUuid`) ya da eşleme defterinden gelir. Çağıranın verdiği bir
+     uuid asla kullanılmaz. */
+  function pilotModulIsyeriUuid(yerelIsyeriId) {
+    var kimlik = String(yerelIsyeriId || '').trim();
+    if (!kimlik) { return ''; }
+    try {
+      var veri = (typeof ISG !== 'undefined' && ISG && ISG.depo &&
+        typeof ISG.depo.al === 'function') ? ISG.depo.al() : null;
+      var isyerleri = (veri && Array.isArray(veri.isyerleri)) ? veri.isyerleri : [];
+      for (var i = 0; i < isyerleri.length; i += 1) {
+        var isyeri = isyerleri[i];
+        if (!isyeri || String(isyeri.id) !== kimlik) { continue; }
+        var bag = String(isyeri.bulutUuid || '').trim();
+        if (PILOT_UUID_DESENI.test(bag)) { return bag; }
+      }
+    } catch (hata) { /* deftere dus */ }
+    var esleme = pilotEslemeOku();
+    var uuid = pilotEslemeUuid(esleme[kimlik]);
+    return PILOT_UUID_DESENI.test(uuid) ? uuid : '';
+  }
+
+  function pilotModulYazGovdesi(govde, yeniMi) {
+    var temiz = {};
+    Object.keys(govde || {}).forEach(function (alan) {
+      if (PILOT_MODUL_YASAK_ALANLAR.indexOf(alan) >= 0) { return; }
+      if (!yeniMi && (alan === 'yerel_id' || alan === 'isyeri_id')) { return; }
+      temiz[alan] = govde[alan];
+    });
+    return temiz;
+  }
+
+  function pilotModulSurumOku(tablo, uuid) {
+    var sorgu = '?id=eq.' + encodeURIComponent(uuid) + '&select=id,satir_surum';
+    return pilotListele(tablo, sorgu).then(function (satirlar) {
+      var satir = (Array.isArray(satirlar) && satirlar[0]) ? satirlar[0] : null;
+      if (!satir) { return null; }
+      var kimlik = String(satir.id || '').trim();
+      var surum = pilotSatirSurumu(satir.satir_surum);
+      if (!PILOT_UUID_DESENI.test(kimlik) || surum === null) { return null; }
+      return { uuid: kimlik, surum: surum };
+    });
+  }
+
+  function pilotDenetimSessiz(girdi) {
+    try {
+      return pilotDenetimIzYaz(girdi).then(function () { return true; }, function () { return false; });
+    } catch (hata) {
+      return Promise.resolve(false);
+    }
+  }
+
+  function pilotModulPatch(tablo, yerelId, mevcut, govde, deneme) {
+    var patchGovde = pilotModulYazGovdesi(govde, false);
+    var sorgu = '?id=eq.' + encodeURIComponent(mevcut.uuid) +
+      '&satir_surum=eq.' + encodeURIComponent(String(mevcut.surum));
+    return pilotGuncelle(tablo, patchGovde, sorgu).then(function (satirlar) {
+      if (Array.isArray(satirlar) && satirlar.length > 0) {
+        var donen = satirlar[0] || {};
+        var uuid = PILOT_UUID_DESENI.test(String(donen.id || '')) ? String(donen.id) : mevcut.uuid;
+        var surum = pilotSatirSurumu(donen.satir_surum);
+        if (surum === null) { surum = mevcut.surum + 1; }
+        pilotModulEslemeKaydet(tablo, yerelId, uuid, surum);
+        return {
+          tur: 'duzenle', uuid: uuid, satirSurum: surum,
+          satir: donen, bekliyor: false
+        };
+      }
+      /* 0 satir: sürüm uyuşmazlığı → satırı yeniden oku, EN FAZLA 1 kez dene. */
+      var okuma = '?id=eq.' + encodeURIComponent(mevcut.uuid) + '&select=id,satir_surum,guncelleme';
+      return pilotListele(tablo, okuma).then(function (yeniler) {
+        var yeni = (Array.isArray(yeniler) && yeniler[0]) ? yeniler[0] : null;
+        var yeniUuid = yeni && PILOT_UUID_DESENI.test(String(yeni.id || '')) ? String(yeni.id) : '';
+        var yeniSurum = yeni ? pilotSatirSurumu(yeni.satir_surum) : null;
+        if (!yeniUuid || yeniSurum === null) {
+          return {
+            tur: 'duzenle', uuid: mevcut.uuid, satirSurum: mevcut.surum,
+            satir: null, bekliyor: true
+          };
+        }
+        pilotModulEslemeKaydet(tablo, yerelId, yeniUuid, yeniSurum);
+        if (deneme >= 1) {
+          return {
+            tur: 'duzenle', uuid: yeniUuid, satirSurum: yeniSurum,
+            satir: yeni, bekliyor: true
+          };
+        }
+        return pilotModulPatch(tablo, yerelId, { uuid: yeniUuid, surum: yeniSurum },
+          govde, deneme + 1);
+      });
+    });
+  }
+
+  function pilotModulKaydet(tablo, kayit, cevirici) {
+    var modul = PILOT_MODUL_ONEKLERI[String(tablo || '')] || '';
+    if (!modul) {
+      return Promise.reject(pilotGecersizHata('Bilinmeyen pilot modül tablosu.'));
+    }
+    if (PILOT_SALT_OKUNUR_TABLOLAR.indexOf(String(tablo)) >= 0) {
+      return Promise.reject(pilotGecersizHata('Pilot tablo salt okunur: ' + String(tablo)));
+    }
+    if (!pilotModu()) {
+      return Promise.reject(pilotGecersizHata('Pilot mod kapalı.', 'pilot_yok'));
+    }
+    if (!pilotToken()) { return Promise.reject(pilotOturumHatasi()); }
+    if (!kayit || typeof kayit !== 'object' || Array.isArray(kayit)) {
+      return Promise.reject(pilotGecersizHata('Modül kaydı geçersiz.'));
+    }
+    var yerelId = pilotModulYerelKimlik(kayit.id);
+    if (!yerelId || yerelId.length > 64) {
+      return Promise.reject(pilotGecersizHata('Modül kaydı yerel kimliği geçersiz.'));
+    }
+    var isyeriUuid = pilotModulIsyeriUuid(kayit.isyeriId);
+    if (!isyeriUuid) {
+      return Promise.reject(pilotGecersizHata(
+        'İşyeri bulut kimliği bulunamadı; kayıt ortak kayda gönderilmedi.'));
+    }
+    var govde = cevirici(kayit, isyeriUuid);
+    if (!govde) {
+      return Promise.reject(pilotGecersizHata('Modül kaydı pilot tabloya uygun değil.'));
+    }
+    var postGovde = pilotModulYazGovdesi(govde, true);
+    var eski = pilotModulEsleme(tablo, yerelId);
+    var hazirlik;
+    if (eski.uuid && eski.surum !== null) {
+      hazirlik = Promise.resolve({ uuid: eski.uuid, surum: eski.surum });
+    } else if (eski.uuid) {
+      hazirlik = pilotModulSurumOku(tablo, eski.uuid);
+    } else {
+      hazirlik = Promise.resolve(null);
+    }
+
+    return hazirlik.then(function (mevcut) {
+      if (eski.uuid && !mevcut) {
+        /* Eski düz string defter kaydı silinmiş satırı gösteriyor: defteri
+           temizle ve yeni kayıt olarak POST et. */
+        pilotModulEslemeTemizle(tablo, yerelId);
+      }
+      if (mevcut && mevcut.uuid && mevcut.surum) {
+        return pilotModulPatch(tablo, yerelId, mevcut, govde, 0);
+      }
+      return pilotEkle(tablo, postGovde).then(function (satirlar) {
+        var donen = (Array.isArray(satirlar) && satirlar[0]) ? satirlar[0] : null;
+        var uuid = donen && PILOT_UUID_DESENI.test(String(donen.id || ''))
+          ? String(donen.id) : '';
+        if (!uuid) {
+          throw pilotGecersizHata('Sunucu kaydı kimliği döndürmedi.');
+        }
+        var surum = pilotSatirSurumu(donen.satir_surum);
+        if (surum === null) { surum = 1; }
+        pilotModulEslemeKaydet(tablo, yerelId, uuid, surum);
+        return {
+          tur: 'ekle', uuid: uuid, satirSurum: surum,
+          satir: donen, bekliyor: false
+        };
+      }, function (hata) {
+        if (!(hata && hata.tur === 'http' && Number(hata.durum || hata.kod) === 409)) {
+          throw hata;
+        }
+        /* 409: (isyeri_id, yerel_id) zaten var → satırı bul, CAS ile PATCH et. */
+        var sorgu = '?isyeri_id=eq.' + encodeURIComponent(isyeriUuid) +
+          '&yerel_id=eq.' + encodeURIComponent(yerelId) +
+          '&select=id,satir_surum,guncelleme';
+        return pilotListele(tablo, sorgu).then(function (satirlar) {
+          var satir = (Array.isArray(satirlar) && satirlar[0]) ? satirlar[0] : null;
+          var uuid = satir && PILOT_UUID_DESENI.test(String(satir.id || ''))
+            ? String(satir.id) : '';
+          var surum = satir ? pilotSatirSurumu(satir.satir_surum) : null;
+          if (!uuid || surum === null) {
+            return {
+              tur: 'duzenle', uuid: uuid, satirSurum: null,
+              satir: satir || null, bekliyor: true
+            };
+          }
+          pilotModulEslemeKaydet(tablo, yerelId, uuid, surum);
+          return pilotModulPatch(tablo, yerelId, { uuid: uuid, surum: surum }, govde, 0);
+        });
+      });
+    }).then(function (sonuc) {
+      if (sonuc && sonuc.bekliyor) { return sonuc; }
+      var tur = sonuc && sonuc.tur === 'duzenle' ? 'duzenle' : 'ekle';
+      var denetim = {
+        islem: modul + '.' + tur,
+        ozet: modul + ' kaydı ' + (tur === 'duzenle' ? 'güncellendi' : 'eklendi'),
+        modul: modul,
+        tur: tur,
+        isyeri_id: isyeriUuid
+      };
+      return pilotDenetimSessiz(denetim).then(function () { return sonuc; });
+    }, function (hata) {
+      throw pilotModulHatasi(hata);
+    });
+  }
+
+  function pilotPersonelKaydet(kayit) {
+    return pilotModulKaydet('isg_personel', kayit, pilotPersonelSatiri);
+  }
+  function pilotDosyaKaydet(kayit) {
+    return pilotModulKaydet('isg_dosya_kontrol', kayit, pilotDosyaSatiri);
+  }
+  function pilotPlanKaydet(kayit) {
+    return pilotModulKaydet('isg_calisma_plani', kayit, pilotPlanSatiri);
+  }
+
+  function pilotModulSil(tablo, yerelIdHam, cevirici) {
+    var modul = PILOT_MODUL_ONEKLERI[String(tablo || '')] || '';
+    if (!modul) {
+      return Promise.reject(pilotGecersizHata('Bilinmeyen pilot modül tablosu.'));
+    }
+    if (PILOT_SALT_OKUNUR_TABLOLAR.indexOf(String(tablo)) >= 0) {
+      return Promise.reject(pilotGecersizHata('Pilot tablo salt okunur: ' + String(tablo)));
+    }
+    if (!pilotModu()) {
+      return Promise.reject(pilotGecersizHata('Pilot mod kapalı.', 'pilot_yok'));
+    }
+    if (!pilotToken()) { return Promise.reject(pilotOturumHatasi()); }
+    var yerelId = pilotModulYerelKimlik(yerelIdHam);
+    if (!yerelId || yerelId.length > 64) {
+      return Promise.reject(pilotGecersizHata('Modül kaydı yerel kimliği geçersiz.'));
+    }
+    var eski = pilotModulEsleme(tablo, yerelId);
+    if (!eski.uuid) {
+      /* Hiç yayınlanmamış kayıt: DELETE ATILMAZ; mezar taşı budanmayı bekler. */
+      return Promise.resolve({
+        tur: 'sil', uuid: '', silindi: false, atlandi: true,
+        geriYazildi: false, defterTemizlendi: false
+      });
+    }
+    var uuid = eski.uuid;
+    var hazirlik = (eski.surum !== null)
+      ? Promise.resolve(eski.surum)
+      : pilotModulSurumOku(tablo, uuid).then(function (satir) {
+          return satir ? satir.surum : null;
+        });
+    var isyeriUuid = '';
+    try {
+      var veri = (typeof ISG !== 'undefined' && ISG && ISG.depo &&
+        typeof ISG.depo.al === 'function') ? ISG.depo.al() : null;
+      var listeler = {
+        isg_personel: 'personel', isg_dosya_kontrol: 'dosyalar', isg_calisma_plani: 'planlar'
+      };
+      var kayit = ((veri && veri[listeler[tablo]]) || []).filter(function (k) {
+        return k && String(k.id) === yerelId;
+      })[0];
+      if (kayit) { isyeriUuid = pilotModulIsyeriUuid(kayit.isyeriId); }
+    } catch (hata) { isyeriUuid = ''; }
+
+    return hazirlik.then(function (surum) {
+      if (surum === null) {
+        /* Eski defter kaydı ama satır sunucuda yok: DELETE atılmaz. */
+        pilotModulEslemeTemizle(tablo, yerelId);
+        return {
+          tur: 'sil', uuid: uuid, silindi: false, atlandi: true,
+          geriYazildi: false, defterTemizlendi: true
+        };
+      }
+      var sorgu = '?id=eq.' + encodeURIComponent(uuid) +
+        '&satir_surum=eq.' + encodeURIComponent(String(surum));
+      return pilotSil(tablo, sorgu).then(function (silinenler) {
+        if (Array.isArray(silinenler) && silinenler.length > 0) {
+          pilotModulEslemeTemizle(tablo, yerelId);
+          var sonuc = {
+            tur: 'sil', uuid: uuid, silindi: true, satir: silinenler[0],
+            geriYazildi: false, defterTemizlendi: true
+          };
+          return pilotDenetimSessiz({
+            islem: modul + '.sil', ozet: modul + ' kaydı silindi',
+            modul: modul, tur: 'sil', isyeri_id: isyeriUuid
+          }).then(function () { return sonuc; });
+        }
+        /* K-20: 0 satır → satırı sunucudan oku. Varsa yerele GERİ YAZ,
+           yoksa defter kaydını temizle. */
+        var okuma = '?id=eq.' + encodeURIComponent(uuid) + '&select=*';
+        return pilotListele(tablo, okuma).then(function (satirlar) {
+          var satir = (Array.isArray(satirlar) && satirlar[0]) ? satirlar[0] : null;
+          if (!satir) {
+            pilotModulEslemeTemizle(tablo, yerelId);
+            var yokSonuc = {
+              tur: 'sil', uuid: uuid, silindi: true, satir: null,
+              geriYazildi: false, defterTemizlendi: true
+            };
+            return pilotDenetimSessiz({
+              islem: modul + '.sil', ozet: modul + ' kaydı silindi',
+              modul: modul, tur: 'sil', isyeri_id: isyeriUuid
+            }).then(function () { return yokSonuc; });
+          }
+          var yerelAlanlar = cevirici(satir);
+          if (!yerelAlanlar) {
+            throw pilotGecersizHata('Sunucudaki çakışan kayıt okunamadı.');
+          }
+          var yeniSurum = pilotSatirSurumu(satir.satir_surum);
+          if (yeniSurum !== null) {
+            pilotModulEslemeKaydet(tablo, yerelId, uuid, yeniSurum);
+          }
+          var depo = (typeof ISG !== 'undefined' && ISG && ISG.depo) ? ISG.depo : null;
+          var birlestirme = null;
+          if (depo && typeof depo.pilotModulBirlestir === 'function') {
+            birlestirme = depo.pilotModulBirlestir(tablo, [yerelAlanlar], {
+              esleme: pilotEslemeOku(),
+              eslemeKaydet: pilotModulEslemeKaydet,
+              geriYaz: true
+            });
+          }
+          return {
+            tur: 'sil', uuid: uuid, silindi: false, satir: satir,
+            geriYazildi: true, defterTemizlendi: false,
+            birlestirme: birlestirme || null
+          };
+        });
+      });
+    }).then(null, function (hata) {
+      throw pilotModulHatasi(hata);
+    });
+  }
+
+  function pilotPersonelSil(yerelId) {
+    return pilotModulSil('isg_personel', yerelId, pilotPersonelYerel);
+  }
+  function pilotDosyaSil(yerelId) {
+    return pilotModulSil('isg_dosya_kontrol', yerelId, pilotDosyaYerel);
+  }
+  function pilotPlanSil(yerelId) {
+    return pilotModulSil('isg_calisma_plani', yerelId, pilotPlanYerel);
+  }
+
+  /* Modül tablosu → yerel depo eşitlemesi (okuma yönü). `satirlar` verilirse
+     ikinci bir okuma isteği atılmaz. Pilot mod kapalı / oturum yoksa `null`. */
+  function pilotModulEsitle(tablo, satirlar) {
+    if (!pilotModu() || !pilotToken()) { return Promise.resolve(null); }
+    var tabloAdi = String(tablo || '');
+    var cevirici = {
+      isg_personel: pilotPersonelYerel,
+      isg_dosya_kontrol: pilotDosyaYerel,
+      isg_calisma_plani: pilotPlanYerel
+    }[tabloAdi];
+    if (!cevirici) {
+      return Promise.reject(pilotGecersizHata('Bu tablo için modül eşitlemesi yok.'));
+    }
+    var yerel = (typeof ISG !== 'undefined' && ISG && ISG.depo) ? ISG.depo : null;
+    if (!yerel || typeof yerel.pilotModulBirlestir !== 'function') {
+      return Promise.resolve(null);
+    }
+    var hazirlik = Array.isArray(satirlar)
+      ? Promise.resolve(satirlar)
+      : pilotListele(tabloAdi, '?select=*');
+    return hazirlik.then(function (gelen) {
+      var alanlar = [];
+      var atlanan = 0;
+      (Array.isArray(gelen) ? gelen : []).forEach(function (satir) {
+        var cevrilen = cevirici(satir);
+        if (cevrilen) { alanlar.push(cevrilen); } else { atlanan += 1; }
+      });
+      var sonuc = yerel.pilotModulBirlestir(tabloAdi, alanlar, {
+        esleme: pilotEslemeOku(),
+        eslemeKaydet: pilotModulEslemeKaydet,
+        geriYaz: false
+      }) || {};
+      var eklenen = Number(sonuc.eklenen) || 0;
+      var guncellenen = Number(sonuc.guncellenen) || 0;
+      return {
+        eklenen: eklenen,
+        guncellenen: guncellenen,
+        degisen: eklenen + guncellenen,
+        atlanan: atlanan + (Number(sonuc.atlanan) || 0),
+        toplam: alanlar.length
+      };
+    }).then(null, function (hata) {
+      throw pilotModulHatasi(hata);
     });
   }
 
@@ -3428,7 +4244,29 @@
       hataMetni: guvenliHataMesaji,
       denetimIzListele: function (sorgu) { return pilotListele('isg_denetim_iz', sorgu); },
       denetimIzKaydi: pilotDenetimIzKaydi,
-      denetimIzYaz: pilotDenetimIzYaz
+      denetimIzYaz: pilotDenetimIzYaz,
+      /* FAZ-4.4 (K-20): koşullu silme kapısı. Sorgu `id=eq.` zorundadır. */
+      sil: pilotSil,
+      /* FAZ-4.4 (K-14/K-15/K-17/K-20/K-21): modül eşleme defteri + dönüştürücüler. */
+      eslemeOku: pilotEslemeOku,
+      personelSatiri: pilotPersonelSatiri,
+      personelYerel: pilotPersonelYerel,
+      dosyaSatiri: pilotDosyaSatiri,
+      dosyaYerel: pilotDosyaYerel,
+      planSatiri: pilotPlanSatiri,
+      planYerel: pilotPlanYerel,
+      /* K-16: şablon yalnız okunur; yalnız okuma yönü dışa açılır. */
+      sablonYerel: pilotSablonYerel,
+      /* Modül yazıcıları: POST → 409/GET → CAS PATCH → tek retry; K-17
+         denetim izi ikincil ve sessizdir. */
+      personelKaydet: pilotPersonelKaydet,
+      personelSil: pilotPersonelSil,
+      dosyaKaydet: pilotDosyaKaydet,
+      dosyaSil: pilotDosyaSil,
+      planKaydet: pilotPlanKaydet,
+      planSil: pilotPlanSil,
+      /* Okuma yönü eşitleme: tablo → yerel depo (pilotModulBirlestir). */
+      modulEsitle: pilotModulEsitle
     },
     tablo: TABLO
   };
