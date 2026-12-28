@@ -250,10 +250,12 @@ body.menu-kapali .kullanici { justify-content: center; }
 }
 .osgb-baglam select:focus-visible,
 .osgb-baglam .dugme:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+/* Bilgi notu (arıza/uyarı değil): sakin, nötr bilgi rengi. `--ink-soft`
+   `--brand-soft` zemin üzerinde AA kontrastını (≈4.7:1) karşılar. */
 .osgb-baglam-not {
-  color: var(--amber);
+  color: var(--ink-soft);
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
 }
 .osgb-baglam-not[hidden] { display: none; }
 

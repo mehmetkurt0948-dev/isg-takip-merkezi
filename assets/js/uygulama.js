@@ -368,9 +368,11 @@
     if (metin) {
       metin.textContent = baglam ? (baglam.ad + ' görüntüleniyor') : 'Tüm OSGB\'ler görüntüleniyor';
     }
-    /* K-14 notu: pilot modda seçili OSGB oturumdaki OSGB'den farklıysa mesleki
-       kayıtlar (personel/dosya/plan/sağlık) sunucuda okunamaz/yazılamaz. Not
-       yalnız bilgilendirir; hiçbir isteği engellemez veya açmaz. */
+    /* Bilgi notu (K-14): pilot modda seçili OSGB oturumdaki OSGB'den farklıysa
+       mesleki kayıtlar (personel/dosya/plan/sağlık) sunucuda okunamaz/yazılamaz.
+       Kullanıcıya teknik kural kodu gösterilmez; sakin bilgi cümlesi yazılır
+       ("Bulut modül kayıtları bu OSGB için salt bilgi modunda."). Not yalnız
+       bilgilendirir; hiçbir isteği engellemez veya açmaz. */
     var not = el('osgbBaglamNot');
     if (not) {
       var pilot = ISG.bulut && ISG.bulut.pilot;

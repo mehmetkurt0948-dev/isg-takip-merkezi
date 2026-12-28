@@ -28,9 +28,16 @@
      H) Silinmiş/mevcut olmayan OSGB bağlamı okuma sırasında otomatik temizlenir.
      I) `osgbMuduru` hiçbir yoldan bağlam açamaz (`osgbKapsamSec` reddi) ve
         kendi işyeri ekranı normal çalışır (regresyon).
-     J) K-14 notu: pilot modda seçili OSGB oturum OSGB'sinden farklıysa şeritte
-        "Mesleki kayıtlar bu OSGB için kullanılamıyor (K-14)." görünür; bağlam
-        seçimi ağ isteği ÜRETMEZ.
+     J) Bilgi notu (K-14): pilot modda seçili OSGB oturum OSGB'sinden farklıysa
+        şeritte "Bulut modül kayıtları bu OSGB için salt bilgi modunda." görünür
+        (teknik K-14 kodu kullanıcıya gösterilmez); bağlam seçimi ağ isteği
+        ÜRETMEZ.
+     K) Görünüm: seçili OSGB bağlamında eyebrow ve kurum şeridi seçili OSGB
+        adını gösterir; katlanabilir "Çalışılan kurum" çubuğu ve "Kurum adını
+        düzenle" düğmesi gizlenir (tek kurum kontrolü üstteki OSGB bağlam
+        şerididir); "Tüm verileri sil" düğmesi disabled + aria-disabled +
+        title ile pasif görünür. Bağlam kapanınca eskisi gibi döner ve
+        `ayarlar.kurum` arka planda DEĞİŞMEZ.
 
    Çalıştırma: node test/f42b_osgb_baglam_test.js */
 const fs = require('fs');
@@ -375,7 +382,77 @@ ok(ISG.yetki.osgbKapsamTemizle() === null && ISG.yetki.osgbKapsam() === null && 
 ok(/Isyeri Bir/.test(gorunumHtml()) && !/Isyeri Iki/.test(gorunumHtml()),
   'I3 osgbMuduru: #isyerleri yalnız kendi kurumunun işyerini görür (regresyon)');
 
-/* ---------- J) K-14 notu (pilot) ---------- */
+/* ---------- K) Görünüm: seçili OSGB adı, tek kurum kontrolü, silme kilidi ---------- */
+function eyebrowMetni() {
+  const kutu = belge.querySelector('#gorunum .sayfa-baslik .kurum');
+  return kutu ? kutu.textContent.trim() : '';
+}
+function kurumSeritMetni() {
+  const kutu = belge.querySelector('#gorunum .kurum-serit strong');
+  return kutu ? kutu.textContent.trim() : '';
+}
+function kurumSilDugmeleri() {
+  return Array.prototype.slice.call(
+    belge.querySelectorAll('#gorunum [data-islem="kurum-sil"]'));
+}
+function kurumDuzenleDugmeleri() {
+  return Array.prototype.slice.call(
+    belge.querySelectorAll('#gorunum [data-islem="kurum-duzenle"]'));
+}
+function kurumKatlanabilirleri() {
+  return Array.prototype.slice.call(
+    belge.querySelectorAll('#gorunum details.kurum-katlanabilir'));
+}
+
+veriyiYukle();
+oturumAc(sistemYoneticisi, '#isyerleri');
+ok(eyebrowMetni() === 'Test OSGB' && kurumSeritMetni() === 'Test OSGB',
+  'K1 bağlam yokken eyebrow ve kurum şeridi ayarlar.kurum gösterir',
+  eyebrowMetni() + ' | ' + kurumSeritMetni());
+ok(kurumKatlanabilirleri().length === 1 && kurumDuzenleDugmeleri().length === 2,
+  'K2 bağlam yokken katlanabilir kurum çubuğu ve 2 "Kurum adını düzenle" düğmesi var',
+  'details=' + kurumKatlanabilirleri().length + ' duzenle=' + kurumDuzenleDugmeleri().length);
+const acikSilmeDugmeleri = kurumSilDugmeleri();
+ok(acikSilmeDugmeleri.length === 2 && acikSilmeDugmeleri.every((d) => d.disabled === false &&
+  !d.hasAttribute('aria-disabled') && !d.hasAttribute('title')),
+  'K3 bağlam yokken "Tüm verileri sil" düğmeleri etkin (disabled/aria-disabled/title yok)',
+  'adet=' + acikSilmeDugmeleri.length);
+
+baglamSec('kr-1');
+ok(eyebrowMetni() === 'Birinci OSGB' && !/Test OSGB/.test(eyebrowMetni()),
+  'K4 kr-1: eyebrow seçili OSGB adını gösterir', eyebrowMetni());
+ok(kurumSeritMetni() === 'Birinci OSGB',
+  'K5 kr-1: kurum şeridi seçili OSGB adını gösterir', kurumSeritMetni());
+ok(kurumKatlanabilirleri().length === 0 && kurumDuzenleDugmeleri().length === 0,
+  'K6 kr-1: katlanabilir kurum çubuğu ve "Kurum adını düzenle" gizli (tek kontrol üst şerit)',
+  'details=' + kurumKatlanabilirleri().length + ' duzenle=' + kurumDuzenleDugmeleri().length);
+const kilitliSilmeDugmeleri = kurumSilDugmeleri();
+ok(kilitliSilmeDugmeleri.length === 1 && kilitliSilmeDugmeleri.every((d) => d.disabled === true &&
+  d.getAttribute('aria-disabled') === 'true' &&
+  d.getAttribute('title') === "Önce 'Tüm OSGB'ler' bağlamına dönün."),
+  'K7 kr-1: "Tüm verileri sil" pasif (disabled + aria-disabled + title)',
+  kilitliSilmeDugmeleri.map((d) => d.outerHTML).join(' | '));
+const kGorunumVerisi = ISG.depo.al();
+ok(kGorunumVerisi.ayarlar.kurum === 'Test OSGB' &&
+  (kGorunumVerisi.kurumlar || []).filter((k) => k.id === 'kr-1')[0].ad === 'Birinci OSGB',
+  'K8 görünüm kararı arka planı değiştirmedi (ayarlar.kurum = Test OSGB)',
+  kGorunumVerisi.ayarlar.kurum);
+
+baglamSec('');
+ok(eyebrowMetni() === 'Test OSGB' && kurumSeritMetni() === 'Test OSGB' &&
+  kurumKatlanabilirleri().length === 1 && kurumDuzenleDugmeleri().length === 2 &&
+  kurumSilDugmeleri().every((d) => d.disabled === false && !d.hasAttribute('aria-disabled')),
+  'K9 "Tüm OSGB\'ler"e dönünce kurum çubuğu ve düğmeler eski hâline döndü',
+  eyebrowMetni() + ' | ' + kurumSeritMetni());
+
+/* K10) Başka ekranlarda da eyebrow seçili OSGB adını gösterir. */
+oturumAc(sistemYoneticisi, '#panel');
+baglamSec('kr-2');
+ok(eyebrowMetni() === 'Ikinci OSGB', 'K10 #panel eyebrow seçili OSGB adını gösterir',
+  eyebrowMetni());
+baglamSec('');
+
+/* ---------- J) Bilgi notu K-14 (pilot) ---------- */
 const pilotVeri = baslangicVerisi();
 pilotVeri.kullanicilar = pilotVeri.kullanicilar.map((kisi) => (kisi.id === 'u-sis'
   ? Object.assign({}, kisi, { pilot: true, osgbId: 'kr-2' }) : kisi));
@@ -390,8 +467,10 @@ ok(ISG.bulut && ISG.bulut.pilot && ISG.bulut.pilot.modu() === true, 'J1 pilot mo
 const agOnce = AG_ISTEKLERI.length;
 baglamSec('kr-1');
 ok(notKutusu().hidden === false &&
-  /Mesleki kayıtlar bu OSGB için kullanılamıyor \(K-14\)\./.test(notKutusu().textContent),
-  'J2 pilot + farklı OSGB: K-14 notu görünür', notKutusu().textContent);
+  notKutusu().textContent.trim() === 'Bulut modül kayıtları bu OSGB için salt bilgi modunda.' &&
+  !/K-14/.test(notKutusu().textContent),
+  'J2 pilot + farklı OSGB: bilgi notu görünür (teknik K-14 kodu yok)',
+  notKutusu().textContent);
 baglamSec('kr-2');
 ok(notKutusu().hidden === true,
   'J3 pilot + oturum OSGBsi seçiliyken not gizli', 'hidden=' + notKutusu().hidden);

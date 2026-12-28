@@ -20,11 +20,22 @@
     return String(deger) === String(beklenen) ? ' selected' : '';
   }
 
+  /* FAZ-1 görünüm: OSGB bağlamı seçiliyken (üst şerit) sayfa üst başlığındaki
+     kurum adı seçili OSGB'yi gösterir; bağlam yoksa yerel `ayarlar.kurum`
+     aynen yazılır. Yalnız GÖRÜNÜM kararıdır: `ayarlar.kurum`,
+     `pilotKurumEsitle` ve yetki kararları değişmez. Bağlam yalnız bellekte
+     tutulduğu için okuma her çizimde tazelenir. */
+  function gorunenKurumAdi(hesap) {
+    var baglam = (Y && typeof Y.osgbKapsam === 'function') ? Y.osgbKapsam() : null;
+    if (baglam && baglam.ad) { return baglam.ad; }
+    return (hesap && hesap.ayarlar && hesap.ayarlar.kurum) || '';
+  }
+
   function sayfaBaslik(ust, baslik, aciklama, arac) {
     var hesap = veri();
     return '<div class="sayfa-ust">' +
       '<div class="sayfa-baslik">' +
-        '<span class="kurum">' + kacis(hesap.ayarlar.kurum) + '</span>' +
+        '<span class="kurum">' + kacis(gorunenKurumAdi(hesap)) + '</span>' +
         '<h1>' + kacis(baslik) + '</h1>' +
         '<p>' + kacis(aciklama || '') + '</p>' +
       '</div>' +
@@ -310,13 +321,26 @@
     var kurumYonetilir = !!Y.izin('ayarKaydet');
     var sifirlanabilir = !!Y.izin('sifirla');
 
+    /* FAZ-1 görünüm: seçili OSGB bağlamında (üst şerit) kurum adı seçili
+       OSGB'yi gösterir ve ÇİFT kurum seçici gizlenir: katlanabilir "Çalışılan
+       kurum" çubuğu ile "Kurum adını düzenle" düğmesi basılmaz; tek kontrol
+       üstteki OSGB bağlam şerididir. "Tüm verileri sil" düğmesi görsel olarak
+       da pasiftir (disabled + aria-disabled + title); asıl kilit depo/yetki
+       katmanındaki çift kilittedir (`yetki.js: sifirlaDenetle`). Yalnız
+       GÖRÜNÜM kararıdır; `ayarlar.kurum` ve `pilotKurumEsitle` değişmez. */
+    var kurumGorunen = gorunenKurumAdi(hesap);
+    var kurumDuzenlenir = kurumYonetilir && !osgbBaglam;
+    var silmeKilidi = osgbBaglam
+      ? ' disabled aria-disabled="true" title="Önce \'Tüm OSGB\'ler\' bağlamına dönün."'
+      : '';
+
     return sayfaBaslik('İŞYERLERİ', 'İşyerleri', 'İşyerleri ve faaliyet bilgileri',
       '<button type="button" class="dugme" data-islem="isyerleri-csv">' + B.ikon('i-download') + 'Excel indir</button>' +
       (isyeriEklenebilir
         ? '<button type="button" class="dugme birincil" data-islem="isyeri-yeni">' + B.ikon('i-plus') + 'İşyeri ekle</button>'
         : '')) +
 
-      (kurumYonetilir
+      (kurumDuzenlenir
         ? '<details class="kurum-katlanabilir">' +
             '<summary>Çalışılan kurum: ' + (hesap.ayarlar.kurum ? kacis(hesap.ayarlar.kurum) : 'belirtilmedi') + ' · Kurum değiştir</summary>' +
             '<p class="bolum-aciklama">Kurum adı değiştirildiğinde tüm ekranlardaki başlık güncellenir. ' +
@@ -324,7 +348,7 @@
             '<div class="satir-arac" style="margin-top:10px">' +
               '<button type="button" class="dugme ince" data-islem="kurum-duzenle">Kurum adını düzenle</button>' +
               (sifirlanabilir
-                ? '<button type="button" class="dugme ince tehlike-dugme" data-islem="kurum-sil">Tüm verileri sil</button>' : '') +
+                ? '<button type="button" class="dugme ince tehlike-dugme" data-islem="kurum-sil"' + silmeKilidi + '>Tüm verileri sil</button>' : '') +
             '</div>' +
           '</details>'
         : '') +
@@ -332,15 +356,17 @@
       '<div class="kurum-serit">' +
         /* FAZ-4.3: "Kurum adını düzenle" yönlendirmesi yalnız kurumu
            yönetebilen role gösterilir; yetkisi olmayan hesap (ör. OSGB
-           Müdürü, uzman) sahip olmadığı bir düğmeye yönlendirilmez. */
-        '<span>Kurum: <strong>' + (hesap.ayarlar.kurum ? kacis(hesap.ayarlar.kurum)
-          : (kurumYonetilir ? 'belirtilmedi — "Kurum adını düzenle" ile girin' : 'belirtilmedi')) + '</strong></span>' +
+           Müdürü, uzman) sahip olmadığı bir düğmeye yönlendirilmez.
+           FAZ-1 görünüm: seçili OSGB bağlamında şerit seçili OSGB adını
+           gösterir ve "Kurum adını düzenle" düğmesi gizlenir. */
+        '<span>Kurum: <strong>' + (kurumGorunen ? kacis(kurumGorunen)
+          : (kurumDuzenlenir ? 'belirtilmedi — "Kurum adını düzenle" ile girin' : 'belirtilmedi')) + '</strong></span>' +
         '<span class="kurum-serit-sag">' +
           (anaKurum ? B.rozet('Ana kurum', 'bilgi') : '') +
-          (kurumYonetilir
+          (kurumDuzenlenir
             ? '<button type="button" class="dugme ince" data-islem="kurum-duzenle">Kurum adını düzenle</button>' : '') +
           (sifirlanabilir
-            ? '<button type="button" class="dugme ince tehlike-dugme" data-islem="kurum-sil">' + B.ikon('i-trash') + 'Tüm verileri sil</button>' : '') +
+            ? '<button type="button" class="dugme ince tehlike-dugme" data-islem="kurum-sil"' + silmeKilidi + '>' + B.ikon('i-trash') + 'Tüm verileri sil</button>' : '') +
         '</span>' +
       '</div>' +
 
