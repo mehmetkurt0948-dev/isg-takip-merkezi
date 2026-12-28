@@ -12,6 +12,18 @@
   function kacis(deger) { return B.kacis(deger); }
   function isyeriAdi(id) { return ISG.isyeriAdi(veri(), id); }
 
+  /* K-03=A: sağlık okuma kapısı kapalı rollerde (Sistem Yöneticisi, OSGB
+     Müdürü ve okuma yetkisi olmayan hesaplar) ekran çizimi arka planda sağlık
+     sayımı / erişim talebi listesi okumaz. Kapı tek karar noktasıdır
+     (`yetki.js` → `saglikGoruntule`); ret kapıları ve `saglik-erisim` denetim
+     izi yetki.js/depo.js içinde AYNEN durur: doğrudan çağrı yine reddedilir ve
+     loglanır. Bu yardımcı yalnız "reddedilecek çağrıyı hiç yapma" içindir,
+     yetki kararı vermez. */
+  function saglikOkumaAcikMi() {
+    return !!(ISG.yetki && typeof ISG.yetki.saglikGoruntule === 'function' &&
+      ISG.yetki.saglikGoruntule() === true);
+  }
+
   function tarihAraligi() {
     var bugun = B.bugunIso();
     return {
@@ -651,6 +663,20 @@
       return String(a.adSoyad || '').localeCompare(String(b.adSoyad || ''), 'tr');
     });
 
+    /* FAZ-1: bir OSGB bağlamı seçiliyken (yalnız Sistem Yöneticisi) kullanıcı
+       listesi o OSGB'nin hesaplarına daralır; bağlam yoksa liste birebir
+       eskisidir. Süzgeç yalnız GÖRÜNÜR listeyi etkiler: yönetim kapsamı ve
+       yetki kararları değişmez (`yetki.js` aynı soruyu bağlamdan bağımsız
+       yanıtlar). Kurumu boş kayıt tek kurumlu kurulumda o kuruma sayılır. */
+    var osgbBaglam = (typeof ISG.yetki.osgbKapsam === 'function') ? ISG.yetki.osgbKapsam() : null;
+    if (osgbBaglam) {
+      kullanicilar = kullanicilar.filter(function (kullanici) {
+        var kurumId = (kullanici && kullanici.kurumId) || '';
+        if (!kurumId && (hesap.kurumlar || []).length === 1) { kurumId = hesap.kurumlar[0].id; }
+        return String(kurumId) === osgbBaglam.id;
+      });
+    }
+
     var satirlar = kullanicilar.map(function (kullanici) {
       var tanim = ISG.yetki.rolTanimi(kullanici.rol);
       /* Beyan edilen kapsam ile fiilî erişim tek metinden okunur; "Tüm
@@ -954,6 +980,29 @@
     }
     var tamYetki = yVeri ? !!yVeri.tum : true;
 
+    /* FAZ-1: bir OSGB bağlamı seçiliyken (yalnız Sistem Yöneticisi) sistem
+       ekranı o OSGB'ye daralır: kurum, işyeri, kullanıcı ve talep listeleri
+       seçili OSGB'nin kayıtlarıdır; özet sayaçlar ve uyarılar da bu
+       listelerden üretildiği için kendiliğinden süzülür. Bağlam yoksa dört
+       liste de birebir eskisidir. Bağlam bir yetki kaynağı DEĞİLDİR; yönetim
+       kapsamı (`yonetimVerisi`) ve yazma denetimleri değişmez. */
+    var osgbBaglam = (typeof ISG.yetki.osgbKapsam === 'function') ? ISG.yetki.osgbKapsam() : null;
+    if (osgbBaglam) {
+      var tekKurum = kurumlar.length === 1 ? kurumlar[0].id : '';
+      var kayitKurumu = function (kayit) {
+        var kurumId = (kayit && kayit.kurumId) || '';
+        return String(kurumId || tekKurum || '');
+      };
+      var baglamIsyerleri = {};
+      isyerleri.forEach(function (isyeri) {
+        if (isyeri && kayitKurumu(isyeri) === osgbBaglam.id) { baglamIsyerleri[isyeri.id] = true; }
+      });
+      kurumlar = kurumlar.filter(function (kurum) { return kurum && String(kurum.id) === osgbBaglam.id; });
+      isyerleri = isyerleri.filter(function (isyeri) { return !!(isyeri && baglamIsyerleri[isyeri.id]); });
+      kullanicilar = kullanicilar.filter(function (kisi) { return !!(kisi && kayitKurumu(kisi) === osgbBaglam.id); });
+      talepler = talepler.filter(function (talep) { return !!(talep && baglamIsyerleri[talep.isyeriId]); });
+    }
+
     var onayDurumlari = isyerleri.map(function (isyeri) {
       var durum = ISG.yetki.onayDurumu(isyeri.id);
       durum.tehlikeSinifi = isyeri.tehlikeSinifi || '';
@@ -970,7 +1019,9 @@
     var kurumsuzIsyeri = kurumlar.length
       ? isyerleri.filter(function (isyeri) { return !isyeri.kurumId; }).length : 0;
     var saglikTalepleri = [];
-    if (ISG.saglikTakip && typeof ISG.saglikTakip.erisimTalepleri === 'function') {
+    /* K-03=A: kapı kapalıysa servis çağrısı hiç yapılmaz (çağrı sistem
+       yöneticisinde ret + denetim kaydı üretiyordu). */
+    if (saglikOkumaAcikMi() && ISG.saglikTakip && typeof ISG.saglikTakip.erisimTalepleri === 'function') {
       try {
         saglikTalepleri = ISG.saglikTakip.erisimTalepleri()
           .filter(function (talep) { return talep.durum === 'bekliyor'; });
@@ -1169,14 +1220,20 @@
       var acikTalep = talepler.filter(function (talep) {
         return talep.durum === 'bekliyor' && talep.isyeriId === detayIsyeri.id;
       }).length;
+      /* K-03=A: sağlık sayımı yalnız okuma kapısı açıkken çağrılır; kapı
+         kapalıyken (Sistem Yöneticisi / OSGB Müdürü) arka plan çağrısı hiç
+         yapılmaz, ekranda sayı yerine "Kısıtlı" yazar. */
+      var saglikSayilabilir = saglikOkumaAcikMi();
       var saglikSayi = 0;
-      if (ISG.depo && typeof ISG.depo.saglikTakipIsyeriSay === 'function') {
+      if (saglikSayilabilir && ISG.depo && typeof ISG.depo.saglikTakipIsyeriSay === 'function') {
         try { saglikSayi = ISG.depo.saglikTakipIsyeriSay(detayIsyeri.id) || 0; } catch (hata) { saglikSayi = 0; }
       }
       isyeriDetayi = '<section class="kart" id="sistemIsyeriDetay">' +
         '<div class="kart-baslik"><div><h2>İşyeri ayrıntısı · ' +
           kacis(detayIsyeri.ad || '') + '</h2>' +
-          '<p>Kurum bağı, onay yetkisi ve atanmış hesaplar. Sağlık verisi yalnız sayı olarak gösterilir.</p></div>' +
+          '<p>' + (saglikSayilabilir
+            ? 'Kurum bağı, onay yetkisi ve atanmış hesaplar. Sağlık verisi yalnız sayı olarak gösterilir.'
+            : 'Kurum bağı, onay yetkisi ve atanmış hesaplar. Sağlık kaydı sayısı bu rol için kısıtlıdır.') + '</p></div>' +
           '<div class="kart-arac"><button type="button" class="dugme ince" data-islem="sistem-isyeri-detay" data-id="' +
             kacis(detayIsyeri.id) + '">Kapat</button></div></div>' +
         '<div class="kart-ic">' +
@@ -1188,7 +1245,9 @@
           '<div class="rol-satir"><span>Atanmış hesaplar</span><b>' +
             kacis(atananlar.length ? atananlar.join(' | ') : 'Atama yok') + '</b></div>' +
           '<div class="rol-satir"><span>Bekleyen talep · sağlık kaydı</span><b>' +
-            B.sayi(acikTalep) + ' talep · ' + B.sayi(saglikSayi) + ' sağlık kaydı</b></div>' +
+            B.sayi(acikTalep) + ' talep · ' + (saglikSayilabilir
+              ? B.sayi(saglikSayi) + ' sağlık kaydı'
+              : 'sağlık kaydı: ' + B.rozet('Kısıtlı', 'notr')) + '</b></div>' +
         '</div></section>';
     }
 

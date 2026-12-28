@@ -210,6 +210,20 @@
   function onayUyariKarti() {
     if (!Y.onayUyarilari) { return ''; }
     var liste = Y.onayUyarilari();
+    /* FAZ-1: bir OSGB bağlamı seçiliyken uyarı kartı da o OSGB'ye daralır;
+       başka OSGB'nin işyeri uyarısı seçili bağlamda gösterilmez. */
+    var osgbBaglam = (Y.osgbKapsam ? Y.osgbKapsam() : null);
+    if (osgbBaglam) {
+      var hesap = veri();
+      var tekKurum = (hesap.kurumlar || []).length === 1 ? hesap.kurumlar[0].id : '';
+      liste = liste.filter(function (kayit) {
+        var isyeri = (hesap.isyerleri || []).filter(function (i) {
+          return i && String(i.id) === String(kayit.isyeriId);
+        })[0];
+        if (!isyeri) { return false; }
+        return String(isyeri.kurumId || tekKurum || '') === osgbBaglam.id;
+      });
+    }
     if (!liste.length) { return ''; }
     var satirlar = liste.map(function (kayit) {
       return '<div class="kullanici-satir">' +
@@ -272,8 +286,19 @@
 
   SAYFALAR.isyerleri = function () {
     var hesap = veri();
-    var anaKurum = (hesap.isyerleri || []).filter(function (i) { return i.ana; })[0] || (hesap.isyerleri || [])[0];
-    var kartlar = (hesap.isyerleri || []).filter(function (isyeri) {
+    /* FAZ-1: bir OSGB bağlamı seçiliyken (yalnız Sistem Yöneticisi) bu ekran
+       o OSGB'ye daralır: kartlar ve işyeri süzgeci yalnız seçili OSGB'nin
+       işyerlerini gösterir. Bağlam yoksa liste birebir eskisidir. Bağlam bir
+       yetki kaynağı değildir; görünürlük zaten `kapsam()` süzgecinden gelir. */
+    var osgbBaglam = (Y.osgbKapsam ? Y.osgbKapsam() : null);
+    var gorunenIsyerleri = (hesap.isyerleri || []).filter(function (isyeri) {
+      if (!osgbBaglam) { return true; }
+      var kurumId = (isyeri && isyeri.kurumId) || '';
+      if (!kurumId && (hesap.kurumlar || []).length === 1) { kurumId = hesap.kurumlar[0].id; }
+      return String(kurumId) === osgbBaglam.id;
+    });
+    var anaKurum = gorunenIsyerleri.filter(function (i) { return i.ana; })[0] || gorunenIsyerleri[0];
+    var kartlar = gorunenIsyerleri.filter(function (isyeri) {
       return !UI.kapsam || isyeri.id === UI.kapsam;
     }).map(function (isyeri) { return isyeriKarti(isyeri, hesap); }).join('');
 
@@ -319,7 +344,9 @@
         '</span>' +
       '</div>' +
 
-      kapsamSecici(hesap) +
+      /* FAZ-1: işyeri süzgeci de seçili OSGB'nin işyerleriyle sınırlanır;
+         aksi hâlde başka OSGB'nin işyeri seçilebilir ama listede görünmezdi. */
+      kapsamSecici(osgbBaglam ? { isyerleri: gorunenIsyerleri } : hesap) +
       onayUyariKarti() +
       (kartlar ? '<div class="isyeri-izgara">' + kartlar + '</div>' :
         bosKart('İşyeri bulunamadı', 'Yeni işyeri ekleyerek takip başlatın.', 'i-building'));
@@ -765,7 +792,11 @@
        `isg_k03_yasak`). İstemci böylece sunucuyla aynı sözleşmeyi uygular. */
     var k03Rolu = rol.sistem === true || rol.id === 'osgbMuduru';
     if (!saglikIzinleri.goruntule) {
-      var kendiTalep = ISG.depo.saglikErisimTalepleri().filter(function (t) { return t.kullaniciId === o.kullaniciId; })[0];
+      /* K-03=A: Sistem Yöneticisi / OSGB Müdüründe erişim talebi listesi HİÇ
+         okunmaz (çağrı sistem yöneticisinde ret + denetim kaydı üretiyordu).
+         Ret kapısı ve `saglik-erisim` izi yetki.js/depo.js içinde AYNEN durur. */
+      var kendiTalep = k03Rolu ? null
+        : ISG.depo.saglikErisimTalepleri().filter(function (t) { return t.kullaniciId === o.kullaniciId; })[0];
       /* P0 (K-03): `yonetir` tek başına erişim talebi listesini göstermez;
          sistem yöneticisi sağlık erişim talebi akışının dışındadır. */
       /* P0-B.2b: erişim kararı da tek karar noktasından gelir (saglikKarar

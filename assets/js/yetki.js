@@ -223,6 +223,10 @@
 
   function oturumAc(kullanici) {
     if (!kullanici || !kullanici.id) { return null; }
+    /* FAZ-1: yeni oturum daima "Tüm OSGB'ler" bağlamıyla başlar; önceki
+       oturumun seçili OSGB'si (aynı tarayıcıda kullanıcı değişse bile)
+       devralınmaz. Bağlam zaten bellekte tutulur. */
+    osgbKapsamTemizle();
     oturumKaydi = { kullaniciId: kullanici.id, giris: new Date().toISOString() };
     oturumYaz(oturumKaydi);
     D.denetimEkle({
@@ -234,6 +238,8 @@
 
   function oturumKapat() {
     var o = oturum();
+    /* FAZ-1: oturum kapanınca OSGB bağlamı da kapanır. */
+    osgbKapsamTemizle();
     oturumKaydi = null;
     oturumYaz(null);
     if (o) {
@@ -320,6 +326,79 @@
   function kapsamda(isyeriId) {
     if (!isyeriId) { return false; }
     return kapsam().indexOf(isyeriId) > -1;
+  }
+
+  /* ---------- FAZ-1: OSGB bağlamı (yalnız GÖRÜNTÜ/SÜZGEÇ bağlamı) ----------
+
+     Sistem Yöneticisi birden çok OSGB'yi tek oturumda yönetir. Üst şeritteki
+     değiştirici hangi OSGB'ye "bakıldığını" seçer. Bu bağlamın sınırları:
+
+       · YALNIZ BELLEKTE tutulur: `localStorage`/`sessionStorage`a hiçbir şey
+         yazılmaz; sayfa yenilendiğinde ya da oturum kapandığında bağlam yoktur
+         (önceki oturumdan devralınmaz).
+       · YALNIZ `sistemYoneticisi` içindir: başka rolde `osgbKapsamSec` reddeder.
+       · HİÇBİR yetki kararını GENİŞLETMEZ: `kapsam()`, `kapsamHesapla()`,
+         `tumunuGorur()`, `onayYetkisi()` ve `saglikKarar()` bu bağlamı OKUMAZ.
+         Bağlam yalnız ekran süzgecidir (hangi OSGB'nin listeleneceği) ve
+         yıkıcı işlem kilididir; sunucu tarafında karşılığı YOKTUR.
+       · Açılış değeri `null` = "Tüm OSGB'ler": varsayılan davranış birebir
+         korunur (bağlam seçilmedikçe hiçbir liste süzülmez).
+
+     Sunucu (K-14 / RLS) bu bağlamı bilmez: seçili OSGB oturumdaki OSGB'den
+     farklıysa mesleki kayıtlar (personel, dosya, plan, sağlık) sunucuda zaten
+     okunamaz/yazılamaz; arayüz bunu şeritte açıkça söyler. */
+  var osgbKapsamId = null;
+  var osgbKapsamAd = '';
+
+  function osgbKapsamYetkiliMi() {
+    var o = oturum();
+    if (!o) { return false; }
+    var rol = rolTanimi(o.rol);
+    return rol.id === 'sistemYoneticisi' || rol.sistem === true;
+  }
+
+  function osgbKapsamKurumu(id) {
+    var kurumlar = D.al().kurumlar || [];
+    for (var i = 0; i < kurumlar.length; i += 1) {
+      if (kurumlar[i] && String(kurumlar[i].id) === String(id)) { return kurumlar[i]; }
+    }
+    return null;
+  }
+
+  /* Bağlamı kapatır ("Tüm OSGB'ler"). Silme her zaman serbesttir; daraltan
+     yönde bir işlemdir. Dönüş: null. */
+  function osgbKapsamTemizle() {
+    osgbKapsamId = null;
+    osgbKapsamAd = '';
+    return null;
+  }
+
+  /* Seçili OSGB bağlamını döndürür: `null` = "Tüm OSGB'ler". Okuma sırasında
+     bağlam DOĞRULANIR: yetki kalmamışsa ya da OSGB silinmiş/mevcut değilse
+     bağlam kendiliğinden temizlenir (fail-closed). */
+  function osgbKapsam() {
+    if (!osgbKapsamId) { return null; }
+    if (!osgbKapsamYetkiliMi()) { return osgbKapsamTemizle(); }
+    var kurum = osgbKapsamKurumu(osgbKapsamId);
+    if (!kurum) { return osgbKapsamTemizle(); }
+    osgbKapsamAd = String(kurum.ad || kurum.id);
+    return { id: String(kurum.id), ad: osgbKapsamAd };
+  }
+
+  /* Bağlamı değiştirir. Boş/`null` değer "Tüm OSGB'ler"e döner. Başka rolde
+     çağrı REDDEDİLİR; var olmayan OSGB seçilemez. Dönüş: yeni bağlam (ya da
+     "Tüm OSGB'ler" için null). */
+  function osgbKapsamSec(id) {
+    if (!osgbKapsamYetkiliMi()) {
+      throw yonetimReddi('OSGB bağlamı yalnızca Sistem Yöneticisi tarafından değiştirilebilir.');
+    }
+    var anahtar = (id === null || id === undefined) ? '' : String(id).trim();
+    if (!anahtar) { return osgbKapsamTemizle(); }
+    var kurum = osgbKapsamKurumu(anahtar);
+    if (!kurum) { throw yonetimReddi('Seçilen OSGB bulunamadı.'); }
+    osgbKapsamId = String(kurum.id);
+    osgbKapsamAd = String(kurum.ad || kurum.id);
+    return { id: osgbKapsamId, ad: osgbKapsamAd };
   }
 
   /* Oturum sahibinin hiçbir işyeri ataması yok mu? Yönetici rolü tek başına
@@ -2168,6 +2247,11 @@
   var YONETIM_YOK = 'Bu işlem yalnızca yöneticilere açıktır.';
   var GLOBAL_YETKI_YOK = 'Kurum oluşturma ve silme yalnızca sistem geneli yetkili yöneticiye açıktır.';
 
+  /* FAZ-1: OSGB bağlamı açıkken sistem geneli yıkıcı işlemlerin (sıfırlama,
+     kurum silme/kaydetme) ret metni. Tek yerden yazılır: arayüz ve depo
+     kapısı aynı cümleyi gösterir. */
+  var OSGB_BAGLAM_KILIDI = 'Bir OSGB bağlamı seçiliyken bu işlem yapılamaz. Önce "Tüm OSGB\'ler" bağlamına dönün.';
+
   function yonetimReddi(mesaj) {
     var hata = new Error(mesaj);
     hata.yetkiReddi = true;
@@ -2291,12 +2375,20 @@
     var y = yonetimKapsami();
     if (!y.yonetir) { throw yonetimReddi(YONETIM_YOK); }
     if (!y.tum) { throw yonetimReddi(GLOBAL_YETKI_YOK); }
+    /* FAZ-1: bir OSGB bağlamı seçiliyken kurum yazma/silme kilitlidir. Bağlam
+       yalnız görüntü süzgecidir; sistem geneli bir yıkıcı işlemin "hangi
+       OSGB'deyim" yanılsamasıyla çalışmaması için çift kilit konur (arayüz
+       düğmeleri de aynı kapsamda gizlenir). Önce "Tüm OSGB'ler"e dönülür. */
+    if (osgbKapsamId) { throw yonetimReddi(OSGB_BAGLAM_KILIDI); }
   }
 
   function sifirlaDenetle() {
     var y = yonetimKapsami();
     if (!y.yonetir) { throw yonetimReddi(YONETIM_YOK); }
     if (!y.tum) { throw yonetimReddi('Tüm verileri silme yalnızca sistem geneli yetkili yöneticiye açıktır.'); }
+    /* FAZ-1: tüm verileri silme GLOBAL bir işlemdir; OSGB bağlamı açıkken
+       çalıştırılmaz (çift kilit). */
+    if (osgbKapsamId) { throw yonetimReddi(OSGB_BAGLAM_KILIDI); }
   }
 
   /* R1 (2.28.0): tam veri içe aktarma bütün veri kümesini yerinde değiştirir.
@@ -3105,6 +3197,11 @@
     oturumKapat: oturumKapat,
     kapsam: kapsam,
     kapsamda: kapsamda,
+    /* FAZ-1: OSGB bağlamı — YALNIZ görüntü/süzgeç bağlamı, bellek içi. Yetki
+       kararlarını (kapsam/onay/sağlık) DEĞİŞTİRMEZ. */
+    osgbKapsam: osgbKapsam,
+    osgbKapsamSec: osgbKapsamSec,
+    osgbKapsamTemizle: osgbKapsamTemizle,
     atamaYok: atamaYok,
     tumunuGorur: tumunuGorur,
     kullaniciErisim: kullaniciErisim,

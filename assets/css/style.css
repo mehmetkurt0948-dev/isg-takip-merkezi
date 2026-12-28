@@ -205,6 +205,58 @@ body.menu-kapali .kullanici { justify-content: center; }
 .kirinti-ayrac { width: 12px; height: 12px; transform: rotate(45deg); opacity: .55; }
 .ustbar-sag { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 
+/* ---------- FAZ-1: OSGB bağlam şeridi (yalnız Sistem Yöneticisi) ----------
+   Şerit `hidden` iken hiç görünmez; `display: flex` kuralı `hidden`
+   özniteliğini ezmesin diye açık `[hidden]` kuralı vardır. Yerel <select>
+   kullanılır (base-select gibi deneysel API yok): Firefox dahil bütün
+   tarayıcılarda aynı davranış ve klavye erişimi. */
+.osgb-baglam {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--brand-line);
+  border-radius: 999px;
+  background: var(--brand-soft);
+}
+.osgb-baglam[hidden] { display: none; }
+.osgb-baglam-etiket {
+  color: var(--brand);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.osgb-baglam-metin {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 220px;
+}
+.osgb-baglam select {
+  min-width: 0;
+  max-width: 220px;
+  padding: 4px 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink);
+  font-size: 12.5px;
+}
+.osgb-baglam select:focus-visible,
+.osgb-baglam .dugme:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.osgb-baglam-not {
+  color: var(--amber);
+  font-size: 12px;
+  font-weight: 600;
+}
+.osgb-baglam-not[hidden] { display: none; }
+
 .gorunum {
   width: 100%;
   max-width: 1440px;
@@ -1348,7 +1400,12 @@ button.kpi { width: 100%; font: inherit; }
   .kpi-izgara { grid-template-columns: 1fr; }
   .sayfa-baslik h1 { font-size: 24px; }
   .gorunum { padding: 18px 14px 30px; gap: 14px; }
-  .ustbar { padding: 8px 14px; gap: 10px; min-height: 58px; }
+  .ustbar { padding: 8px 14px; gap: 10px; min-height: 58px; flex-wrap: wrap; row-gap: 8px; }
+  /* FAZ-1: OSGB bağlam şeridi dar ekranda kendi satırına iner; seçici
+     kalan genişliği kullanır, taşma olmaz. */
+  .osgb-baglam { order: 3; flex: 1 1 100%; flex-wrap: wrap; border-radius: 12px; }
+  .osgb-baglam select { flex: 1 1 120px; max-width: none; }
+  .osgb-baglam-metin { max-width: 100%; }
   .ustbar-sag { gap: 6px; }
   .kirinti { min-width: 0; overflow: hidden; }
   .kirinti strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

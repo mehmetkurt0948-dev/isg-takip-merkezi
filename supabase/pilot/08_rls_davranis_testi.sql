@@ -384,15 +384,15 @@ begin
   -- 1.6c Denetim izi satırları (07 kapsam testleri): a_az / b_az / işyeri
   --      bağlantısız (isyeri_id null). `islem` deseni 03'teki CHECK'e uyar.
   insert into public.isg_denetim_iz (kullanici_id, islem, isyeri_id, ozet)
-  values (v_yon, '08.test.isyeri', v_a_az, '08 fixture A isyeri izi')
+  values (v_yon, 'isg08.test.isyeri', v_a_az, '08 fixture A isyeri izi')
   returning id into v_d1;
 
   insert into public.isg_denetim_iz (kullanici_id, islem, isyeri_id, ozet)
-  values (v_b_yon, '08.test.isyeri', v_b_az, '08 fixture B isyeri izi')
+  values (v_b_yon, 'isg08.test.isyeri', v_b_az, '08 fixture B isyeri izi')
   returning id into v_d2;
 
   insert into public.isg_denetim_iz (kullanici_id, islem, isyeri_id, ozet)
-  values (v_sa, '08.test.hesap', null, '08 fixture hesap duzeyi iz')
+  values (v_sa, 'isg08.test.hesap', null, '08 fixture hesap duzeyi iz')
   returning id into v_d3;
 
   -- 1.7 Kimlikler transaction-local GUC'lere yazılır (bkz. 0.4).
@@ -1019,9 +1019,9 @@ declare
   v_uzb  uuid := public.isg_08_fx('u_uzb');
   v_uzc  uuid := public.isg_08_fx('u_uzc');
   v_b_hek uuid := public.isg_08_fx('u_b_hek');
-  v_a_az  uuid := public.isg_08_fx('iy_a_az');
-  v_a_teh uuid := public.isg_08_fx('iy_a_teh');
-  v_a_ct  uuid := public.isg_08_fx('iy_a_ct');
+  v_a_az  uuid := public.isg_08_fx('a_az');
+  v_a_teh uuid := public.isg_08_fx('a_teh');
+  v_a_ct  uuid := public.isg_08_fx('a_ct');
   v_yeni1 uuid;
   v_yeni2 uuid;
   v_yeni3 uuid;
@@ -1112,9 +1112,9 @@ declare
   v_uzb  uuid := public.isg_08_fx('u_uzb');
   v_uzc  uuid := public.isg_08_fx('u_uzc');
   v_b_hek uuid := public.isg_08_fx('u_b_hek');
-  v_a_az  uuid := public.isg_08_fx('iy_a_az');
-  v_a_teh uuid := public.isg_08_fx('iy_a_teh');
-  v_a_ct  uuid := public.isg_08_fx('iy_a_ct');
+  v_a_az  uuid := public.isg_08_fx('a_az');
+  v_a_teh uuid := public.isg_08_fx('a_teh');
+  v_a_ct  uuid := public.isg_08_fx('a_ct');
   v_yeni1 uuid;
   v_yeni2 uuid;
   v_yeni3 uuid;
@@ -1193,9 +1193,9 @@ declare
   v_hek  uuid := public.isg_08_fx('u_hek');
   v_uza  uuid := public.isg_08_fx('u_uza');
   v_uzb  uuid := public.isg_08_fx('u_uzb');
-  v_a_az  uuid := public.isg_08_fx('iy_a_az');
-  v_a_teh uuid := public.isg_08_fx('iy_a_teh');
-  v_a_ct  uuid := public.isg_08_fx('iy_a_ct');
+  v_a_az  uuid := public.isg_08_fx('a_az');
+  v_a_teh uuid := public.isg_08_fx('a_teh');
+  v_a_ct  uuid := public.isg_08_fx('a_ct');
   v_yeni1 uuid;
   v_yeni2 uuid;
   v_yeni3 uuid;
@@ -1303,7 +1303,7 @@ declare
   v_uza  uuid := public.isg_08_fx('u_uza');
   v_uzc  uuid := public.isg_08_fx('u_uzc');
   v_b_hek uuid := public.isg_08_fx('u_b_hek');
-  v_a_teh uuid := public.isg_08_fx('iy_a_teh');
+  v_a_teh uuid := public.isg_08_fx('a_teh');
   v_h1 uuid := public.isg_08_fx('h1');
   v_h2 uuid := public.isg_08_fx('h2');
   v_h3 uuid := public.isg_08_fx('h3');
@@ -1814,7 +1814,7 @@ begin
   -- 8.1 Mutlu yol: OSGB yöneticisi kendi OSGB'sinin işyerine kendi adına iz
   --     yazar (aktif üyelik + rol allowlist + OSGB bağı + kullanici_id = uid).
   insert into public.isg_denetim_iz (kullanici_id, islem, isyeri_id, ozet)
-  values (v_yon, '08.canli.yonetici', v_a_az, '08 canli: yonetici izi')
+  values (v_yon, 'isg08.canli.yonetici', v_a_az, '08 canli: yonetici izi')
   returning id into v_yid;
   perform public.isg_08_kontrol('8.1',
     'denetim izi INSERT yonetici kendi OSGB isyeri -> satir olustu',
@@ -1824,7 +1824,7 @@ begin
   v_hata := 'yok';
   begin
     insert into public.isg_denetim_iz (kullanici_id, islem, isyeri_id, ozet)
-    values (v_yon, '08.canli.capraz', v_b_az, '08 canli: capraz OSGB izi');
+    values (v_yon, 'isg08.canli.capraz', v_b_az, '08 canli: capraz OSGB izi');
   exception when others then v_hata := sqlstate; end;
   perform public.isg_08_kontrol('8.2',
     'denetim izi INSERT yonetici -> B OSGB isyeri -> 42501 [sqlstate=' || v_hata || ']',
@@ -1834,7 +1834,7 @@ begin
   v_hata := 'yok';
   begin
     insert into public.isg_denetim_iz (kullanici_id, islem, isyeri_id, ozet)
-    values (v_sa, '08.canli.baskasi', v_a_az, '08 canli: baskasi adina iz');
+    values (v_sa, 'isg08.canli.baskasi', v_a_az, '08 canli: baskasi adina iz');
   exception when others then v_hata := sqlstate; end;
   perform public.isg_08_kontrol('8.3',
     'denetim izi INSERT kullanici_id <> auth.uid() -> 42501 [sqlstate=' || v_hata || ']',
@@ -1844,7 +1844,7 @@ begin
   v_hata := 'yok';
   begin
     insert into public.isg_denetim_iz (kullanici_id, islem, isyeri_id, ozet)
-    values (v_yon, '08.canli.hesap', null, '08 canli: hesap duzeyi iz');
+    values (v_yon, 'isg08.canli.hesap', null, '08 canli: hesap duzeyi iz');
   exception when others then v_hata := sqlstate; end;
   perform public.isg_08_kontrol('8.4',
     'denetim izi INSERT yonetici, isyeri_id null -> 42501 [sqlstate=' || v_hata || ']',
@@ -1857,7 +1857,7 @@ begin
   v_hata := 'yok';
   begin
     insert into public.isg_denetim_iz (kullanici_id, islem, isyeri_id, ozet)
-    values (v_yet, '08.canli.yetkili', v_a_az, '08 canli: yetkili izi');
+    values (v_yet, 'isg08.canli.yetkili', v_a_az, '08 canli: yetkili izi');
   exception when others then v_hata := sqlstate; end;
   perform public.isg_08_kontrol('8.5',
     'denetim izi INSERT yetkili (rol allowlist disi) -> 42501 [sqlstate=' || v_hata || ']',
@@ -1868,7 +1868,7 @@ begin
   v_hata := 'yok';
   begin
     insert into public.isg_denetim_iz (kullanici_id, islem, isyeri_id, ozet)
-    values (v_gor, '08.canli.goruntuleyici', v_a_az, '08 canli: goruntuleyici izi');
+    values (v_gor, 'isg08.canli.goruntuleyici', v_a_az, '08 canli: goruntuleyici izi');
   exception when others then v_hata := sqlstate; end;
   perform public.isg_08_kontrol('8.6',
     'denetim izi INSERT goruntuleyici -> 42501 [sqlstate=' || v_hata || ']',
@@ -1879,7 +1879,7 @@ begin
   v_hata := 'yok';
   begin
     insert into public.isg_denetim_iz (kullanici_id, islem, isyeri_id, ozet)
-    values (v_uza, '08.canli.uzman', v_a_az, '08 canli: uzman izi');
+    values (v_uza, 'isg08.canli.uzman', v_a_az, '08 canli: uzman izi');
   exception when others then v_hata := sqlstate; end;
   perform public.isg_08_kontrol('8.7',
     'denetim izi INSERT isgUzmani -> 42501 [sqlstate=' || v_hata || ']',
@@ -1890,7 +1890,7 @@ begin
   v_hata := 'yok';
   begin
     insert into public.isg_denetim_iz (kullanici_id, islem, isyeri_id, ozet)
-    values (v_dsp, '08.canli.dsp', v_a_az, '08 canli: dsp izi');
+    values (v_dsp, 'isg08.canli.dsp', v_a_az, '08 canli: dsp izi');
   exception when others then v_hata := sqlstate; end;
   perform public.isg_08_kontrol('8.8',
     'denetim izi INSERT dsp -> 42501 [sqlstate=' || v_hata || ']',
@@ -1902,7 +1902,7 @@ begin
   v_hata := 'yok';
   begin
     insert into public.isg_denetim_iz (kullanici_id, islem, isyeri_id, ozet)
-    values (v_pas, '08.canli.pasif', v_a_az, '08 canli: pasif uyelik izi');
+    values (v_pas, 'isg08.canli.pasif', v_a_az, '08 canli: pasif uyelik izi');
   exception when others then v_hata := sqlstate; end;
   perform public.isg_08_kontrol('8.9',
     'denetim izi INSERT pasif uyelik (sistemYoneticisi) -> 42501 [sqlstate=' || v_hata || ']',
@@ -1913,7 +1913,7 @@ begin
   perform set_config('request.jwt.claims',
     json_build_object('sub', v_b_yon::text, 'role', 'authenticated')::text, true);
   insert into public.isg_denetim_iz (kullanici_id, islem, isyeri_id, ozet)
-  values (v_b_yon, '08.canli.b', v_b_az, '08 canli: B kiracisi izi');
+  values (v_b_yon, 'isg08.canli.b', v_b_az, '08 canli: B kiracisi izi');
   get diagnostics v_g = row_count;
   perform public.isg_08_kontrol('8.10',
     'denetim izi INSERT B yoneticisi kendi isyeri -> 1 satir [gelen=' || v_g || ']',
@@ -1923,7 +1923,7 @@ begin
   perform set_config('request.jwt.claims',
     json_build_object('sub', v_sa::text, 'role', 'authenticated')::text, true);
   insert into public.isg_denetim_iz (kullanici_id, islem, isyeri_id, ozet)
-  values (v_sa, '08.canli.hesap', null, '08 canli: sistemYoneticisi hesap izi');
+  values (v_sa, 'isg08.canli.hesap', null, '08 canli: sistemYoneticisi hesap izi');
   get diagnostics v_g = row_count;
   perform public.isg_08_kontrol('8.11',
     'denetim izi INSERT sistemYoneticisi, isyeri_id null -> 1 satir [gelen=' || v_g || ']',
@@ -1935,7 +1935,7 @@ begin
   v_hata := 'yok';
   begin
     insert into public.isg_denetim_iz (kullanici_id, islem, isyeri_id, ozet)
-    values (v_md, '08.canli.hesap.md', null, '08 canli: mudur hesap izi');
+    values (v_md, 'isg08.canli.hesap.md', null, '08 canli: mudur hesap izi');
   exception when others then v_hata := sqlstate; end;
   perform public.isg_08_kontrol('8.12',
     'denetim izi INSERT osgbMuduru, isyeri_id null -> 42501 [sqlstate=' || v_hata || ']',
@@ -1960,7 +1960,7 @@ begin
   v_hata := 'yok';
   begin
     insert into public.isg_denetim_iz (kullanici_id, islem, isyeri_id, ozet)
-    values (v_yon, '08.canli.pii', v_a_az, '08 canli: TC 12345678901 kayit');
+    values (v_yon, 'isg08.canli.pii', v_a_az, '08 canli: TC 12345678901 kayit');
   exception when others then v_hata := sqlstate; end;
   perform public.isg_08_kontrol('8.14',
     'denetim izi CHECK isg_denetim_ozet_pii_yok -> 23514 [sqlstate=' || v_hata || ']',

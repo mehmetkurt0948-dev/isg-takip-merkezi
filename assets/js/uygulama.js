@@ -319,6 +319,90 @@
     }
   }
 
+  /* ---------- FAZ-1: OSGB bağlam şeridi (yalnız Sistem Yöneticisi) ----------
+
+     Şerit YALNIZ `sistemYoneticisi` oturumunda görünür; başka rolde (OSGB
+     Müdürü, uzman, görüntüleyici, yönetici, oturumsuz) HTML'e dokunulmaz ve
+     şerit `hidden` kalır. Bağlam YALNIZ bellekte tutulur (`yetki.js:
+     osgbKapsam*`) — bu şerit bir yetki kaynağı DEĞİLDİR, yalnız hangi OSGB'nin
+     listeleneceğini seçer. Seçenekler iki `<optgroup>`a ayrılır (aktif /
+     pasif OSGB); pasif kayıt seçilebilir kalır ama ayrı gruptadır. Odak
+     seçicide kalır: seçenek listesi yalnız içerik DEĞİŞTİĞİNDE yeniden kurulur
+     (`UI.osgbBaglamImza`), aksi hâlde yalnız `value` yazılır. */
+  function osgbBaglamCiz() {
+    var serit = el('osgbBaglam');
+    var secim = el('osgbBaglamSec');
+    if (!serit || !secim) { return; }
+    var o = ISG.yetki ? ISG.yetki.oturum() : null;
+    var rol = o ? ISG.yetki.rolTanimi(o.rol) : null;
+    if (!rol || rol.id !== 'sistemYoneticisi') {
+      serit.hidden = true;
+      UI.osgbBaglamImza = '';
+      if (secim.innerHTML) { secim.innerHTML = ''; }
+      var notGizli = el('osgbBaglamNot');
+      if (notGizli) { notGizli.hidden = true; }
+      return;
+    }
+    var baglam = ISG.yetki.osgbKapsam();
+    var kurumlar = (D.al().kurumlar || []).filter(function (kurum) { return kurum && kurum.id; });
+    var aktifler = kurumlar.filter(function (kurum) { return kurum.aktif !== false; });
+    var pasifler = kurumlar.filter(function (kurum) { return kurum.aktif === false; });
+    var secenek = function (kurum) {
+      return '<option value="' + B.kacis(kurum.id) + '">' + B.kacis(kurum.ad || kurum.id) +
+        (kurum.aktif === false ? ' (pasif)' : '') + '</option>';
+    };
+    var imza = (baglam ? baglam.id : '') + '|' + kurumlar.map(function (kurum) {
+      return String(kurum.id) + ':' + String(kurum.ad || '') + ':' + (kurum.aktif === false ? '0' : '1');
+    }).join(',');
+    if (UI.osgbBaglamImza !== imza) {
+      UI.osgbBaglamImza = imza;
+      secim.innerHTML = '<option value="">Tüm OSGB\'ler</option>' +
+        (aktifler.length
+          ? '<optgroup label="Aktif OSGB\'ler">' + aktifler.map(secenek).join('') + '</optgroup>' : '') +
+        (pasifler.length
+          ? '<optgroup label="Pasif OSGB\'ler">' + pasifler.map(secenek).join('') + '</optgroup>' : '');
+    }
+    secim.value = baglam ? baglam.id : '';
+    serit.hidden = false;
+    var metin = el('osgbBaglamMetin');
+    if (metin) {
+      metin.textContent = baglam ? (baglam.ad + ' görüntüleniyor') : 'Tüm OSGB\'ler görüntüleniyor';
+    }
+    /* K-14 notu: pilot modda seçili OSGB oturumdaki OSGB'den farklıysa mesleki
+       kayıtlar (personel/dosya/plan/sağlık) sunucuda okunamaz/yazılamaz. Not
+       yalnız bilgilendirir; hiçbir isteği engellemez veya açmaz. */
+    var not = el('osgbBaglamNot');
+    if (not) {
+      var pilot = ISG.bulut && ISG.bulut.pilot;
+      var pilotModu = !!(pilot && typeof pilot.modu === 'function' && pilot.modu() === true);
+      var oturumOsgb = (pilot && typeof pilot.osgbId === 'function') ? String(pilot.osgbId() || '') : '';
+      not.hidden = !(baglam && pilotModu && oturumOsgb && oturumOsgb !== baglam.id);
+    }
+  }
+
+  /* Bağlam değişimi: yetki katmanına yazılır, işyeri süzgeci (`UI.kapsam`) ve
+     işyerine bağlı ekran durumu temizlenir, ekran yeniden çizilir ve değişim
+     MEVCUT canlı bölgeden (`#bildirimler`, aria-live=polite) duyurulur. Odak
+     seçicide kalır. */
+  function osgbBaglamDegistir(id) {
+    var secili = null;
+    try {
+      secili = ISG.yetki.osgbKapsamSec(id);
+    } catch (hata) {
+      B.bildir((hata && hata.message) || 'OSGB bağlamı değiştirilemedi.', 'hata');
+      ciz(true);
+      return;
+    }
+    UI.kapsam = '';
+    kapsamDurumunuTemizle();
+    ciz(true);
+    B.bildir(secili
+      ? ('OSGB bağlamı: ' + secili.ad + '. İşyerleri, ekip ve sistem listeleri bu OSGB\'ye süzülür.')
+      : 'OSGB bağlamı: Tüm OSGB\'ler görüntüleniyor.', 'bilgi');
+    var secim = el('osgbBaglamSec');
+    if (secim) { try { secim.focus(); } catch (hata) { /* yok say */ } }
+  }
+
   /* Alt çubuktaki kayıt durumu: yerel depolama + bulut eşitleme özeti. */
   function kayitDurumuCiz() {
     var durum = el('kayitDurumu');
@@ -403,6 +487,8 @@
     });
 
     rozetleriGuncelle();
+    /* FAZ-1: üst şeritteki OSGB bağlam şeridi (yalnız Sistem Yöneticisi). */
+    osgbBaglamCiz();
 
     /* FAZ-4.1: pilot ekip listesi yalnız #ekip ekranı açıldığında ve dar
        ekip kapısı açıkken bir kez okunur (giriş akışında ek istek yok).
@@ -600,6 +686,15 @@
     var varsayilanKurum = isyeriMudur
       ? kendiKurum
       : ((kayit && kayit.kurumId) || (kurumlar.length === 1 ? kurumlar[0].id : '') || '');
+    /* FAZ-1: bir OSGB bağlamı seçiliyken (yalnız Sistem Yöneticisi) yeni işyeri
+       o OSGB'ye bağlanır; kurum alanı seçili OSGB'ye sabitlenir. Var olan kayıt
+       düzenleniyorsa ve kayıt başka kurumdaysa alan DEĞİŞTİRİLMEZ (kapsam
+       kaybına yol açmamak için liste normal kurum seçeneklerini gösterir). */
+    var osgbBaglam = (ISG.yetki && typeof ISG.yetki.osgbKapsam === 'function')
+      ? ISG.yetki.osgbKapsam() : null;
+    var osgbSabit = !!(osgbBaglam && !isyeriMudur &&
+      (!kayit || !kayit.kurumId || kayit.kurumId === osgbBaglam.id));
+    if (osgbSabit) { varsayilanKurum = osgbBaglam.id; }
     if (form.elements.kurumId) {
       if (isyeriMudur) {
         var kendiKurumAdi = (kurumlar.filter(function (kurum) {
@@ -607,6 +702,9 @@
         })[0] || {}).ad || 'Kendi kurumum (OSGB)';
         form.elements.kurumId.innerHTML = '<option value="' + B.kacis(kendiKurum) + '" selected>' +
           B.kacis(kendiKurumAdi) + '</option>';
+      } else if (osgbSabit) {
+        form.elements.kurumId.innerHTML = '<option value="' + B.kacis(osgbBaglam.id) + '" selected>' +
+          B.kacis(osgbBaglam.ad) + '</option>';
       } else {
         form.elements.kurumId.innerHTML = kurumSecenekleri(varsayilanKurum);
       }
@@ -2898,9 +2996,14 @@
   function isyeriSilOnay(id) {
     var isyeri = ISG.isyeriBul(veri(), id);
     if (!isyeri) { return; }
-    /* Muayene kayıtları mevzuat gereği silinmez; sayıları onayda bildirilir. */
-    var saglikSayi = D.saglikTakipIsyeriSay(id);
-    var saglikNot = saglikSayi ? ' ' + saglikSayi + ' sağlık (muayene) kaydı silinmez; personeli "silinmiş personel" olarak listelenmeye devam eder.' : '';
+    /* Muayene kayıtları mevzuat gereği silinmez; sayıları onayda bildirilir.
+       K-03=A: sağlık okuma kapısı kapalı rolde (Sistem Yöneticisi, OSGB
+       Müdürü) arka plan sayımı YAPILMAZ; onay metni sayının kısıtlı olduğunu
+       söyler. Ret kapısı ve denetim izi yetki.js/depo.js içinde AYNEN durur. */
+    var saglikSayilabilir = saglikGorunumYetkili();
+    var saglikSayi = saglikSayilabilir ? D.saglikTakipIsyeriSay(id) : 0;
+    var saglikNot = saglikSayi ? ' ' + saglikSayi + ' sağlık (muayene) kaydı silinmez; personeli "silinmiş personel" olarak listelenmeye devam eder.'
+      : (saglikSayilabilir ? '' : ' Sağlık (muayene) kayıtları silinmez; sayı bu rol için kısıtlıdır.');
     onayIste('İşyeri silinsin mi?', isyeri.ad + ' ve bağlı tüm personel, eğitim, belge, plan ve saha kayıtları silinecek.' + saglikNot, function () {
       D.isyeriSil(id);
       if (UI.kapsam === id) { UI.kapsam = ''; }
@@ -2912,8 +3015,11 @@
   function personelSilOnay(id) {
     var kisi = veri().personel.filter(function (p) { return p.id === id; })[0];
     if (!kisi) { return; }
-    var saglikSayi = D.saglikTakipSay(id);
-    var saglikNot = saglikSayi ? ' Bu kişiye ait ' + saglikSayi + ' sağlık (muayene) kaydı silinmez, "silinmiş personel" olarak saklanır.' : '';
+    /* K-03=A: sayım yalnız okuma kapısı açıkken çağrılır (bkz. isyeriSilOnay). */
+    var saglikSayilabilir = saglikGorunumYetkili();
+    var saglikSayi = saglikSayilabilir ? D.saglikTakipSay(id) : 0;
+    var saglikNot = saglikSayi ? ' Bu kişiye ait ' + saglikSayi + ' sağlık (muayene) kaydı silinmez, "silinmiş personel" olarak saklanır.'
+      : (saglikSayilabilir ? '' : ' Bu kişiye ait sağlık (muayene) kayıtları silinmez; sayı bu rol için kısıtlıdır.');
     onayIste('Personel silinsin mi?', kisi.adSoyad + ' ve bu kişiye bağlı eğitim kayıtları silinecek.' + saglikNot, function () {
       D.personelSil(id);
       pilotPersonelSilTetikle(id);
@@ -2985,6 +3091,12 @@
         break;
       case 'bulut-ayar':
         bulutAc();
+        break;
+
+      /* FAZ-1: OSGB bağlamı ("Tüm OSGB'ler"e dönüş düğmesi). Seçim yalnız
+         bellek içi bağlamı değiştirir; yetki kararı üretmez. */
+      case 'osgb-kapsam-temizle':
+        osgbBaglamDegistir('');
         break;
 
       /* Oturum */
@@ -3100,6 +3212,13 @@
       case 'kurum-sil':
         if (!ISG.yetki.izin('sifirla')) {
           B.bildir('Tüm verileri silme yetkisi yalnızca sistem geneli yöneticiye açıktır.', 'hata');
+          break;
+        }
+        /* FAZ-1: OSGB bağlamı açıkken tüm verileri silme kilitlidir (ikinci
+           kilit depo katmanındadır: `yetki.js: sifirlaDenetle`). Kullanıcıya
+           neden yapılamadığı söylenir; sessiz engelleme yok. */
+        if (ISG.yetki.osgbKapsam && ISG.yetki.osgbKapsam()) {
+          B.bildir('Bir OSGB bağlamı seçiliyken bu işlem yapılamaz. Önce "Tüm OSGB\'ler" bağlamına dönün.', 'hata');
           break;
         }
         onayIste('Tüm veriler silinsin mi?',
@@ -3331,10 +3450,13 @@
         break;
       case 'personel-temizle': {
         var iy = ISG.isyeriBul(veri(), id);
-        var saglikKorunan = D.saglikTakipIsyeriSay(id);
+        /* K-03=A: sayım yalnız okuma kapısı açıkken çağrılır. */
+        var saglikSayilabilir = saglikGorunumYetkili();
+        var saglikKorunan = saglikSayilabilir ? D.saglikTakipIsyeriSay(id) : 0;
         onayIste('Personel listesi temizlensin mi?',
           (iy ? iy.ad : 'Seçili işyeri') + ' için tüm personel ve bağlı eğitim kayıtları silinecek.' +
-          (saglikKorunan ? ' ' + saglikKorunan + ' sağlık (muayene) kaydı silinmez, "silinmiş personel" olarak saklanır.' : ''),
+          (saglikKorunan ? ' ' + saglikKorunan + ' sağlık (muayene) kaydı silinmez, "silinmiş personel" olarak saklanır.'
+            : (saglikSayilabilir ? '' : ' Sağlık (muayene) kayıtları silinmez; sayı bu rol için kısıtlıdır.')),
           function () {
             var silinenPersonelIdler = (veri().personel || []).filter(function (p) {
               return p && p.isyeriId === id;
@@ -5548,6 +5670,15 @@
 
     formlariBagla();
 
+    /* FAZ-1: OSGB bağlam değiştirici (üst şerit). Seçim yalnız bu dinleyicide
+       işlenir; şerit `data-ui` taşımaz, dolayısıyla genel filtre dinleyicileri
+       bu alanı görmez. Dinleyici belge düzeyinde DEĞİL, tek öğede bağlanır:
+       şerit `ciz()` tarafından yeniden oluşturulmaz. */
+    var osgbSecim = el('osgbBaglamSec');
+    if (osgbSecim) {
+      osgbSecim.addEventListener('change', function () { osgbBaglamDegistir(this.value); });
+    }
+
     /* Sağlık formu her çizimde yeniden oluştuğu için dinleyici belgede tutulur;
        böylece sayfa yenilendikten sonra da "Kaydet" çalışır. */
     document.addEventListener('submit', function (olay) {
@@ -5764,6 +5895,12 @@
        kaydından okunur. */
     UI.kapsam = '';
     kapsamDurumunuTemizle();
+    /* FAZ-1: OSGB bağlamı da devralınmaz. Giriş sonrası (ve sıfırlama sonrası)
+       bağlam daima "Tüm OSGB'ler"dir; seçenek listesi tazelenir. */
+    if (ISG.yetki && typeof ISG.yetki.osgbKapsamTemizle === 'function') {
+      ISG.yetki.osgbKapsamTemizle();
+    }
+    UI.osgbBaglamImza = '';
     hazirla();
     kisileriDoldur();
     rolArayuzu();
