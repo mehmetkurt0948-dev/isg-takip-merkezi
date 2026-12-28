@@ -697,6 +697,30 @@
     return (tablo[kod] || []).slice();
   }
 
+  /* FAZ-4.2: uzman sınıfı ÖNCELİĞİ — yalnız yönlendirme/gösterim sırasıdır
+     (A > B > C). Karar yetkisi bu tabloyla DARALTILMAZ: karar kapıları
+     (`izin`, `onayYetkisi`) hâlâ işyerinin onaylayan listesiyle sınanır.
+     Çok tehlikeli işyerinde eşik zaten yalnız A olduğundan birincil onaylayan
+     listesi onaylayan listesiyle aynıdır; tehlikeli işyerinde A + B birlikte
+     eşiği karşılıyorsa A sınıfı uzman birincil onay mercii olarak öne çıkar. */
+  var SINIF_ONCELIGI = { A: 3, B: 2, C: 1 };
+
+  /* Birincil onay mercii: onaylayanlar içinde en yüksek sınıf önceliğine sahip
+     olan(lar). Liste boşsa boş döner (fail-closed; uydurma onaycı üretilmez). */
+  function birincilOnaylayanSec(uygunlar) {
+    var liste = (uygunlar || []).slice();
+    if (!liste.length) { return []; }
+    var enIyiSira = 0;
+    liste.forEach(function (uzman) {
+      var sira = SINIF_ONCELIGI[uzmanSinifKodu(uzman)] || 0;
+      if (sira > enIyiSira) { enIyiSira = sira; }
+    });
+    if (!enIyiSira) { return liste; }
+    return liste.filter(function (uzman) {
+      return (SINIF_ONCELIGI[uzmanSinifKodu(uzman)] || 0) === enIyiSira;
+    });
+  }
+
   /* Kullanıcının veri erişim kapsamından türetilen uzman listesi (eski davranış).
      A′ modelinde işyeri kaydında AÇIK görevlendirme varsa bu liste kullanılmaz;
      aşağıdaki `isyeriAtamaBilgisi` tek karar noktasıdır. */
@@ -901,6 +925,13 @@
       if (uzmanlar.length === 1) { mod = onaylayanlar.length ? 'tekUzman' : 'tekUzmanSinifEksik'; }
       else { mod = onaylayanlar.length ? 'onayli' : 'eksik'; }
     }
+    /* FAZ-4.2: BİRİNCİL ONAY MERcii (yönlendirme). Çok tehlikeli işyerinde
+       eşik yalnız A olduğu için liste `onaylayanlar` ile aynıdır: B/C sınıfı
+       uzmanın talebi doğrudan işyerinin A sınıfı uzmanına gider. Eşiği birden
+       çok sınıf karşılıyorsa (tehlikeli: A-B) en yüksek sınıf birincil olur.
+       `onaylayanIdler` karar yetkisini belirlemeye devam eder; bu alan yalnız
+       gösterim/yönlendirme içindir ve onaylayan listesinin ALT KÜMESİDİR. */
+    var birincilUygun = birincilOnaylayanSec(onaylayanlar);
     return {
       mod: mod,
       atamaModu: atama.mod,
@@ -916,6 +947,10 @@
       onayYetkilisiId: yetkiliId,
       onayYetkilisi: yetkili,
       onaylayanlar: onaylayanlar,
+      /* FAZ-4.2: birincil onay mercii (en yüksek sınıf). Boş liste → geçerli
+         onay mercii yok; talep karar bekler (fail-closed). */
+      birincilOnaylayanlar: birincilUygun,
+      birincilOnaylayanIdler: birincilUygun.map(function (uzman) { return String(uzman.id); }),
       /* Doğrudan yazma listesi (onay listesinden bağımsız): sınıf eşiğini
          karşılayan görevlendirilmiş uzmanlar. */
       yazanlar: yazanlar,

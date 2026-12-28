@@ -2067,6 +2067,36 @@
       '<tbody>' + satirlar.join('') + '</tbody></table></details>';
   }
 
+  /* FAZ-4.2: talebin onay mercii satırı. Birincil onay mercii işyerinin tehlike
+     sınıfı eşiğini karşılayan görevlendirilmiş uzmandır (A > B > C). Çok
+     tehlikeli işyerinde yalnız A sınıfı uzman merciidir; sistem yöneticisi
+     birincil onaylayıcı DEĞİLDİR. Geçerli mercii yoksa talep fail-closed
+     biçimde karar bekler ve uyarı satırda görünür. Tek kaynak:
+     `yetki.onayDurumu()`. */
+  function onayMerciiSatiri(talep) {
+    if (!ISG.yetki || typeof ISG.yetki.onayDurumu !== 'function' || !talep || !talep.isyeriId) { return ''; }
+    var durum = ISG.yetki.onayDurumu(talep.isyeriId);
+    var birincil = durum.birincilOnaylayanlar || durum.onaylayanlar || [];
+    var adlar = birincil.map(function (uzman) {
+      var sinif = typeof ISG.uzmanSinifiKodu === 'function'
+        ? ISG.uzmanSinifiKodu(uzman.uzmanSinifi) : (uzman.uzmanSinifi || '');
+      var ad = String(uzman.adSoyad || uzman.eposta || uzman.id || '').trim();
+      return ad + (sinif ? ' (' + sinif + ' sınıfı)' : '');
+    }).filter(function (ad) { return !!ad.trim(); });
+    if (adlar.length) {
+      return '<span class="kucuk">Onay mercii: ' + kacis(adlar.join(', ')) + '</span>';
+    }
+    var ilkUyari = (durum.uyarilar || [])[0];
+    return '<span class="kucuk">' + B.rozet('Onay mercii yok', 'tehlike') + ' ' +
+      kacis(ilkUyari ? ilkUyari.metin : 'Talep karar bekliyor; işyerine görevlendirilmiş uygun sınıfta uzman yok.') +
+      '</span>';
+  }
+
+  /* FAZ-4.2: satır bazlı karar hakkı — tek karar noktası `yetki.onayYetkisi`. */
+  function talepKararVerebilir(talep) {
+    return !!(ISG.yetki && typeof ISG.yetki.onayYetkisi === 'function' && ISG.yetki.onayYetkisi(talep));
+  }
+
   SAYFALAR.onaylar = function () {
     var hesap = veri();
     var o = ISG.yetki ? ISG.yetki.oturum() : null;
@@ -2077,7 +2107,14 @@
       return '<div class="onay-satir"><div class="onay-satir-bilgi"><strong>Sağlık verisi erişimi · ' + kacis(t.kullaniciAd || '') + '</strong><span>' + kacis(t.eposta || '') + ' · ' + kacis(ISG.yetki.rolTanimi(t.rol).ad) + '</span><span class="kucuk">Erişim onayı talep edildi. Sağlık satırları bu isteğe eklenmez.</span></div><div class="sag"><button type="button" class="dugme kucuk ikincil" data-islem="saglik-erisim-ret" data-id="' + kacis(t.id) + '">Reddet</button><button type="button" class="dugme kucuk birincil" data-islem="saglik-erisim-onay" data-id="' + kacis(t.id) + '">Erişim ver</button></div></div>';
     }).join('');
 
-    var liste = (hesap.talepler || []).slice().sort(function (a, b) {
+    /* FAZ-4.2: talep listesi kaynağı: yönetici (rol.onaylar) ise hesap.talepler,
+       uzman/değilse ISG.yetki.talepler().slice() */ var _onaylaybilir = !!(rol && rol.onaylar);
+    var talepListesi = _onaylaybilir
+      ? (hesap.talepler || [])
+      : ((ISG.yetki && typeof ISG.yetki.talepler === 'function')
+          ? ISG.yetki.talepler().slice()
+          : (hesap.talepler || []));
+    var liste = talepListesi.slice().sort(function (a, b) {
       if (a.durum === 'bekliyor' && b.durum !== 'bekliyor') { return -1; }
       if (b.durum === 'bekliyor' && a.durum !== 'bekliyor') { return 1; }
       return String(b.olusturma || '').localeCompare(String(a.olusturma || ''));
@@ -2098,7 +2135,7 @@
       var kayitBilgi = '<span class="kucuk">Modül: ' + kacis(modul) + ' · ' + kacis(islem) +
         (talep.kayitId ? ' · Kayıt: ' + kacis(talep.kayitId) : '') + '</span>';
 
-      var eylemler = talep.durum === 'bekliyor' && onaylayabilir ?
+      var eylemler = talep.durum === 'bekliyor' && talepKararVerebilir(talep) ?
         '<input type="text" class="girdi kucuk-girdi" data-talep-not data-id="' + kacis(talep.id) + '" ' +
           'maxlength="160" placeholder="Ret gerekçesi (isteğe bağlı)" aria-label="Ret gerekçesi">' +
         '<button type="button" class="dugme kucuk ikincil" data-islem="talep-reddet" data-id="' + kacis(talep.id) + '">Reddet</button>' +
@@ -2111,6 +2148,7 @@
           '<span>' + kacis(talep.ozet || '') + '</span>' +
           kayitBilgi +
           kararBilgi +
+          onayMerciiSatiri(talep) +
           (talep.talepNotu ? '<span class="kucuk">Talep açıklaması: ' + kacis(talep.talepNotu) + '</span>' : '') +
           degisimTablosu(talep) +
         '</div>' +
@@ -2121,19 +2159,31 @@
       '</div>';
     }).join('') + saglikSatirlari;
 
-    var aciklama = onaylayabilir ?
+    /* FAZ-4.2: açıklama ve boş durum metni de satır bazlı karar hakkına bakar;
+       yönetici rolünde birincil onay mercii varken kararın yedek/denetim yolu
+       olduğu açıkça yazılır (sistem yöneticisi birincil onaylayıcı değildir). */
+    var yonetimRolu = !!(rol && rol.onaylar);
+    var kararVerenVar = false;
+    liste.forEach(function (talep) {
+      if (!kararVerenVar && talepKararVerebilir(talep)) { kararVerenVar = true; }
+    });
+    var aciklama = (kararVerenVar || yonetimRolu) ?
       'Yetkili kullanıcıların gönderdiği değişiklik taleplerini inceleyin. Onaylanan talepler kayda hemen uygulanır.' :
-      'Gönderdiğiniz değişiklik taleplerinin durumu. Karar, işyerinin onay yetkilisi tarafından verilir.';
+      'Gönderdiğiniz değişiklik taleplerinin durumu. Onay, işyerinin birincil onay mercii (sınıf eşiğini karşılayan uzman) tarafından verilir.';
+    var yedekNotu = yonetimRolu
+      ? '<p class="bolum-aciklama" style="padding:0 18px 12px">Birincil onay mercii işyerinin sınıf eşiğini karşılayan görevlendirilmiş uzmandır (çok tehlikeli işyerinde A sınıfı uzman). Geçerli birincil onay mercii varsa talebi o onaylar; sistem yöneticisi/yönetici kararı bu durumda yedek ve denetim onayı olarak kayda geçer.</p>'
+      : '';
 
     return P.sayfaBaslik('DEĞİŞİKLİK ONAYLARI', 'Onay kuyruğu', aciklama,
       '<button type="button" class="dugme ince" data-islem="yenile">' + B.ikon('i-refresh') + 'Yenile</button>') +
       '<section class="kart">' +
         '<div class="kart-baslik"><div><h2>Değişiklik talepleri</h2><p>' + kacis(aciklama) + '</p></div>' +
           '<div class="kart-arac"><span class="muted kucuk">' + B.sayi(bekleyen) + ' bekleyen · ' + B.sayi(liste.length) + ' kayıt</span></div></div>' +
+        yedekNotu +
         (satirlar ? satirlar :
-          '<div class="kart-ic">' + B.bosDurum('Bekleyen talep yok', onaylayabilir ?
+          '<div class="kart-ic">' + B.bosDurum('Bekleyen talep yok', (kararVerenVar || yonetimRolu) ?
             'Yetkili kullanıcılar değişiklik gönderdiğinde burada listelenir.' :
-            'Bir kaydı değiştirdiğinizde talep otomatik olarak onay kuyruğuna gönderilir.', 'i-check') + '</div>') +
+            'Değişikliğiniz doğrudan yazılamıyorsa talep olarak onay kuyruğuna gönderilir.', 'i-check') + '</div>') +
       '</section>';
   };
 })(window);

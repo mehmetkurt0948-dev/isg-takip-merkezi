@@ -85,18 +85,36 @@
     diyalogAc(el('onayDiyalog'));
   }
 
+  /* FAZ-4.2: onaya düşen yazımın BİRİNCİL ONAY MERcii kullanıcıya söylenir.
+     Çok tehlikeli işyerinde mercii o işyerindeki A sınıfı uzmandır; sistem
+     yöneticisi birincil onaylayıcı değildir. Geçerli onay mercii yoksa talep
+     fail-closed biçimde karar bekler. Tek kaynak: `yetki.onayDurumu()`. */
+  function onayMerciiMetni(isyeriId) {
+    if (!isyeriId || !ISG.yetki || typeof ISG.yetki.onayDurumu !== 'function') { return ''; }
+    var durum = ISG.yetki.onayDurumu(isyeriId);
+    var birincil = durum.birincilOnaylayanlar || durum.onaylayanlar || [];
+    var adlar = birincil.map(function (uzman) {
+      return String(uzman.adSoyad || uzman.eposta || uzman.id || '').trim();
+    }).filter(function (ad) { return !!ad; });
+    if (adlar.length) { return ' Onay mercii: ' + adlar.join(', ') + '.'; }
+    return ' Bu işyerinde geçerli onay mercii yok; talep karar bekleyecek.';
+  }
+
   /* Kaydetme sonrası kullanıcıya iki durum ayrı ayrı söylenir: kayıt doğrudan
-     yazıldı mı, yoksa yönetici onayına mı gönderildi. Onay bekleyen işlemlerde
+     yazıldı mı, yoksa onay kuyruğuna mı gönderildi. Onay bekleyen işlemlerde
      "kaydedildi" demek yanıltıcı olduğu için (kullanıcı ekranda değişim görmediğinde
      işlemin hiç yapılmadığını sanıyor) bekleme durumu uyarı olarak gösterilir ve
      o işyerindeki diğer bekleyen taleplerin sayısı da eklenir. Başarı mesajında
-     kayıt kimliği yazılır; çoklu kayıt karışıklığı bu sayede ayrışır. */
+     kayıt kimliği yazılır; çoklu kayıt karışıklığı bu sayede ayrışır. Onay mercii
+     işyerinin birincil onay yetkilisi uzmanıdır (A > B > C); sistem yöneticisi
+     yalnız geçerli mercii yoksa yedek/denetim onaylayıcısıdır. */
   function onayBildir(etiket, sonuc) {
     if (sonuc && sonuc.bekliyor) {
       var isyeriId = sonuc.talep && sonuc.talep.isyeriId ? sonuc.talep.isyeriId : '';
       var kalan = (isyeriId && typeof D.talepBekleyenSayisi === 'function') ?
         Math.max(D.talepBekleyenSayisi(isyeriId) - 1, 0) : 0;
       return etiket + ' talebi onay kuyruğuna gönderildi; onaylanınca ekrana yansır.' +
+        onayMerciiMetni(isyeriId) +
         (kalan ? ' Bu işyerinde bekleyen ' + kalan + ' talep daha var.' : '');
     }
     return etiket + ' kaydedildi.' + (sonuc && sonuc.id ? ' Kayıt kimliği: ' + sonuc.id + '.' : '');
