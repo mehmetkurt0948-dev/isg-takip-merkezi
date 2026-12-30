@@ -31,11 +31,26 @@
     return (hesap && hesap.ayarlar && hesap.ayarlar.kurum) || '';
   }
 
+  /* FAZ-4.5: sayfa ÜST BAŞLIĞI (eyebrow) kurum adı. Sistem Yöneticisi
+     oturumunda bağlam boşken (tüm OSGB'ler listelenir) yerel `ayarlar.kurum`
+     yerine "Tüm OSGB'ler" yazılır; aksi hâlde tek bir OSGB adı bütün
+     OSGB'lerin görüntülendiği izlenimini bozar. Kurum şeridi (Çalışılan
+     kurum) bu kuraldan ETKİLENMEZ: orada hâlâ yerel kurum adı ve kurum
+     yönlendirmesi görünür. Diğer rollerin görünümü değişmez. */
+  function ustBaslikKurumu(hesap) {
+    var baglam = (Y && typeof Y.osgbKapsam === 'function') ? Y.osgbKapsam() : null;
+    if (baglam && baglam.ad) { return baglam.ad; }
+    var o = (Y && typeof Y.oturum === 'function') ? Y.oturum() : null;
+    var rol = (o && typeof Y.rolTanimi === 'function') ? Y.rolTanimi(o.rol) : null;
+    if (rol && rol.id === 'sistemYoneticisi') { return "Tüm OSGB'ler"; }
+    return gorunenKurumAdi(hesap);
+  }
+
   function sayfaBaslik(ust, baslik, aciklama, arac) {
     var hesap = veri();
     return '<div class="sayfa-ust">' +
       '<div class="sayfa-baslik">' +
-        '<span class="kurum">' + kacis(gorunenKurumAdi(hesap)) + '</span>' +
+        '<span class="kurum">' + kacis(ustBaslikKurumu(hesap)) + '</span>' +
         '<h1>' + kacis(baslik) + '</h1>' +
         '<p>' + kacis(aciklama || '') + '</p>' +
       '</div>' +

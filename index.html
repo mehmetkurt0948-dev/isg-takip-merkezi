@@ -14,7 +14,7 @@
   <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="assets/css/style.css?v=a7a401f2">
+  <link rel="stylesheet" href="assets/css/style.css?v=f4bd55ef">
 </head>
 <body class="oturum-yok">
   <svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
@@ -156,10 +156,12 @@
              alanı grubudur; görünür etiketi <label for> ile bağlıdır. Değişim
              duyurusu mevcut canlı bölgeden (#bildirimler) yapılır. -->
         <div class="osgb-baglam" id="osgbBaglam" role="group" aria-labelledby="osgbBaglamEtiket" hidden>
-          <label class="osgb-baglam-etiket" id="osgbBaglamEtiket" for="osgbBaglamSec">OSGB bağlamı</label>
-          <span class="osgb-baglam-metin" id="osgbBaglamMetin" role="status">Tüm OSGB'ler görüntüleniyor</span>
+          <label class="osgb-baglam-etiket" id="osgbBaglamEtiket" for="osgbBaglamSec">OSGB</label>
           <select id="osgbBaglamSec" name="osgbBaglam"></select>
-          <button type="button" class="dugme ince" data-islem="osgb-kapsam-temizle">Tüm OSGB'ler</button>
+          <!-- Sıfırlama düğmesi YALNIZ bir OSGB seçiliyken görünür (`hidden`
+               uygulama.js yönetir); seçim yokken zaten "Tüm OSGB'ler"
+               listelenmektedir, düğme tekrar olurdu. -->
+          <button type="button" class="dugme ince" data-islem="osgb-kapsam-temizle" hidden>Tüm OSGB'ler</button>
           <!-- Bilgi notu (K-14): teknik kural kodu kullanıcıya gösterilmez;
                sakin bilgi cümlesi. Görünürlüğü uygulama.js yönetir. -->
           <span class="osgb-baglam-not" id="osgbBaglamNot" hidden>Bulut modül kayıtları bu OSGB için salt bilgi modunda.</span>
@@ -1435,18 +1437,18 @@
   <script src="assets/js/bicim.js?v=df2337ea"></script>
   <script src="assets/js/bulut-kimlik.js?v=711254ae"></script>
   <script src="assets/js/bulut.js?v=ec5303b3"></script>
-  <script src="assets/js/yetki.js?v=ef18e2a1"></script>
+  <script src="assets/js/yetki.js?v=dfd8cc1b"></script>
   <script src="assets/js/saglik-takip.js?v=a950fcf8"></script>
   <script src="assets/js/saglik-toplu.js?v=b1ebc366"></script>
   <script src="assets/js/saglik-calisma-kitabi.js?v=6ec1066d"></script>
   <script src="assets/js/excel.js?v=394d9d94"></script>
   <script src="assets/js/personel-toplu.js?v=c58f25cb"></script>
   <script src="assets/js/plan-toplu.js?v=200e3c61"></script>
-  <script src="assets/js/sayfalar.js?v=8a2fffc6"></script>
+  <script src="assets/js/sayfalar.js?v=7992bf26"></script>
   <script src="assets/js/sayfalar-kayit.js?v=a2fdd442"></script>
-  <script src="assets/js/sayfalar-rapor.js?v=e9453565"></script>
+  <script src="assets/js/sayfalar-rapor.js?v=8cb72506"></script>
   <script src="assets/js/giris.js?v=ce9d737d"></script>
-  <script src="assets/js/uygulama.js?v=8f0c98fa"></script>
+  <script src="assets/js/uygulama.js?v=7f6a209d"></script>
 </body>
 </html>
 

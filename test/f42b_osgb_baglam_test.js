@@ -10,9 +10,13 @@
      A) Şerit YALNIZ `sistemYoneticisi` oturumunda görünür; başka rollerde
         (osgbMuduru, yetkili, goruntuleyici, yonetici) ve oturumsuz çağrıda
         `hidden` kalır, seçenek listesi boşaltılır.
-     B) Erişilebilirlik yapısı: görünür `<label for>` (sr-only DEĞİL), yerel
-        `<select>`, aktif/pasif OSGB ayrı `<optgroup>`, "Tüm OSGB'ler" dönüş
-        düğmesi ve seçeneği, `role="status"` özet metni.
+     B) Erişilebilirlik yapısı: görünür kısa `<label for>` ("OSGB", sr-only
+        DEĞİL), yerel `<select>`, aktif/pasif OSGB ayrı `<optgroup>`, "Tüm
+        OSGB'ler" dönüş düğmesi (bağlam yokken GİZLİ) ve seçeneği.
+     L) FAZ-4.5: sistem yöneticisi pilot modda "Tüm OSGB'ler" bağlamındayken
+        `#ekip` yönlendirme cümlesi gösterir ("Ekip üyesi yok" DEĞİL), `+ Üye
+        Ekle` pasiftir ve ekip listesi İSTENMEZ; OSGB bağlamı değişince pilot
+        ekip belleği (liste/yüklendi/hata/düzenle/hedef) temizlenir.
      C) Süzgeçler: `#isyerleri` (kartlar + işyeri süzgeci), `#ekip` (kullanıcı
         listesi), `#sistem` (kurum/işyeri/kullanıcı/talep listeleri) seçili
         OSGB'ye daralır; bağlam yokken davranış birebir eskisidir.
@@ -149,7 +153,7 @@ function oturumAc(kullanici, hash) {
 }
 function serit() { return belge.getElementById('osgbBaglam'); }
 function secici() { return belge.getElementById('osgbBaglamSec'); }
-function metin() { return belge.getElementById('osgbBaglamMetin'); }
+function sifirlaDugmesi() { return belge.querySelector('#osgbBaglam [data-islem="osgb-kapsam-temizle"]'); }
 function notKutusu() { return belge.getElementById('osgbBaglamNot'); }
 function gorunumHtml() {
   const kutu = belge.getElementById('gorunum');
@@ -198,19 +202,20 @@ const pasifSecenek = secici().querySelector('option[value="kr-3"]');
 ok(!!pasifSecenek && /\(pasif\)/.test(pasifSecenek.textContent),
   'A3 pasif seçenek adında "(pasif)" etiketi', pasifSecenek ? pasifSecenek.textContent : 'yok');
 const etiket = belge.querySelector('label[for="osgbBaglamSec"]');
-ok(!!etiket && etiket.textContent.trim() === 'OSGB bağlamı' && !/sr-only/.test(etiket.className),
-  'B1 görünür <label for> seçiciye bağlı (sr-only DEĞİL)',
+ok(!!etiket && etiket.textContent.trim() === 'OSGB' && !/sr-only/.test(etiket.className),
+  'B1 görünür kısa <label for> seçiciye bağlı (sr-only DEĞİL)',
   etiket ? etiket.textContent.trim() + ' / class=' + etiket.className : 'yok');
 ok(serit().getAttribute('role') === 'group' &&
   serit().getAttribute('aria-labelledby') === 'osgbBaglamEtiket',
   'B2 şerit rolü group + aria-labelledby');
-ok(metin() && metin().getAttribute('role') === 'status', 'B3 özet metin role="status"',
-  metin() ? metin().textContent : 'yok');
-const tumuDugme = belge.querySelector('[data-islem="osgb-kapsam-temizle"]');
-ok(!!tumuDugme && tumuDugme.textContent.trim() === "Tüm OSGB'ler",
-  'B4 "Tüm OSGB\'ler" dönüş düğmesi var', tumuDugme ? tumuDugme.textContent.trim() : 'yok');
-ok(metin().textContent === "Tüm OSGB'ler görüntüleniyor", 'B5 bağlam yokken özet metni',
-  metin().textContent);
+ok(belge.getElementById('osgbBaglamMetin') === null,
+  'B3 tekrar eden özet metni yok (seçim yalnız açılır kutuda yazar)');
+const tumuDugme = sifirlaDugmesi();
+ok(!!tumuDugme && tumuDugme.textContent.trim() === "Tüm OSGB'ler" && tumuDugme.hidden === true,
+  'B4 "Tüm OSGB\'ler" dönüş düğmesi var ve bağlam yokken GİZLİ',
+  tumuDugme ? tumuDugme.textContent.trim() + ' / hidden=' + tumuDugme.hidden : 'yok');
+ok(secici().value === '' && serit().classList.contains('osgb-baglam-secili') === false,
+  'B5 bağlam yokken seçici boş ve şeritte vurgu yok', 'value=' + secici().value);
 
 /* A7) Başka roller şeridi görmez (ve seçenek listesi boşaltılır). */
 [['osgbMuduru', osgbMudur], ['yetkili', uzmanA], ['goruntuleyici', goruntuleyici],
@@ -245,8 +250,11 @@ ok(belge.getElementById('bildirimler').textContent.indexOf('OSGB bağlamı: Biri
   belge.getElementById('bildirimler').textContent.trim());
 ok(belge.activeElement === secici(), 'C5 odak seçicide kaldı',
   belge.activeElement ? (belge.activeElement.id || belge.activeElement.tagName) : 'yok');
-ok(metin().textContent === 'Birinci OSGB görüntüleniyor', 'C6 özet metni seçili OSGB',
-  metin().textContent);
+ok(secici().value === 'kr-1' && serit().classList.contains('osgb-baglam-secili') &&
+  sifirlaDugmesi().hidden === false,
+  'C6 seçili OSGB: seçici değeri, şerit vurgusu ve görünür sıfırlama düğmesi',
+  'value=' + secici().value + ' / secili=' + serit().classList.contains('osgb-baglam-secili') +
+  ' / dugme=' + sifirlaDugmesi().hidden);
 ok(notKutusu().hidden === true, 'C7 K-14 notu (pilot dışı) gizli');
 
 /* C8) #ekip listesi */
@@ -307,8 +315,10 @@ ISG.uygulama.girisSonrasi();
 ISG.yetki.osgbKapsamSec('kr-1');
 ISG.uygulama.girisSonrasi();
 ok(ISG.yetki.osgbKapsam() === null, 'E3 girisSonrasi(): bağlam temizlendi');
-ok(secici().value === '' && metin().textContent === "Tüm OSGB'ler görüntüleniyor",
-  'E3 şerit "Tüm OSGB\'ler"e döndü', 'value=' + secici().value);
+ok(secici().value === '' && serit().classList.contains('osgb-baglam-secili') === false &&
+  sifirlaDugmesi().hidden === true,
+  'E3 şerit bağlamsız hâline döndü (seçici boş, vurgu ve düğme kapalı)',
+  'value=' + secici().value);
 ISG.yetki.osgbKapsamSec('kr-1');
 oturumAc(osgbMudur, '#panel');
 ok(ISG.yetki.osgbKapsam() === null, 'E4 kullanıcı değişimi (osgbMuduru): bağlam devralınmadı');
@@ -368,8 +378,8 @@ kirpik.isyerleri = kirpik.isyerleri.filter((i) => i.id !== 'isyeri-2');
 veriyiYukle(kirpik);
 ok(ISG.yetki.osgbKapsam() === null, 'H2 silinmiş OSGB bağlamı okuma sırasında temizlendi');
 ISG.uygulama.ciz();
-ok(secici().value === '' && metin().textContent === "Tüm OSGB'ler görüntüleniyor",
-  'H3 şerit "Tüm OSGB\'ler"e döndü', 'value=' + secici().value);
+ok(secici().value === '' && sifirlaDugmesi().hidden === true,
+  'H3 şerit bağlamsız hâline döndü (seçici boş, düğme gizli)', 'value=' + secici().value);
 
 /* ---------- I) osgbMuduru bağlam açamaz, kendi ekranı bozulmaz ---------- */
 veriyiYukle();
@@ -406,8 +416,8 @@ function kurumKatlanabilirleri() {
 
 veriyiYukle();
 oturumAc(sistemYoneticisi, '#isyerleri');
-ok(eyebrowMetni() === 'Test OSGB' && kurumSeritMetni() === 'Test OSGB',
-  'K1 bağlam yokken eyebrow ve kurum şeridi ayarlar.kurum gösterir',
+ok(eyebrowMetni() === "Tüm OSGB'ler" && kurumSeritMetni() === 'Test OSGB',
+  'K1 sistem yöneticisi + bağlam yok: eyebrow "Tüm OSGB\'ler", kurum şeridi ayarlar.kurum',
   eyebrowMetni() + ' | ' + kurumSeritMetni());
 ok(kurumKatlanabilirleri().length === 1 && kurumDuzenleDugmeleri().length === 2,
   'K2 bağlam yokken katlanabilir kurum çubuğu ve 2 "Kurum adını düzenle" düğmesi var',
@@ -439,7 +449,7 @@ ok(kGorunumVerisi.ayarlar.kurum === 'Test OSGB' &&
   kGorunumVerisi.ayarlar.kurum);
 
 baglamSec('');
-ok(eyebrowMetni() === 'Test OSGB' && kurumSeritMetni() === 'Test OSGB' &&
+ok(eyebrowMetni() === "Tüm OSGB'ler" && kurumSeritMetni() === 'Test OSGB' &&
   kurumKatlanabilirleri().length === 1 && kurumDuzenleDugmeleri().length === 2 &&
   kurumSilDugmeleri().every((d) => d.disabled === false && !d.hasAttribute('aria-disabled')),
   'K9 "Tüm OSGB\'ler"e dönünce kurum çubuğu ve düğmeler eski hâline döndü',
@@ -478,6 +488,46 @@ baglamSec('');
 ok(notKutusu().hidden === true, 'J4 bağlam yokken not gizli');
 ok(AG_ISTEKLERI.length === agOnce, 'J5 bağlam değişimi ağ isteği üretmedi',
   'istek=' + (AG_ISTEKLERI.length - agOnce));
+
+/* ---------- L) FAZ-4.5: sistem yöneticisi + pilot modda #ekip ---------- */
+oturumAc(sistemYoneticisi, '#ekip');
+ok(ISG.bulut.pilot.modu() === true && ISG.yetki.oturum().rol === 'sistemYoneticisi',
+  'L0 pilot mod + sistem yöneticisi oturumu');
+const agOnceL = AG_ISTEKLERI.length;
+ISG.uygulama.ciz();
+const ekipHtml = gorunumHtml();
+ok(ekipHtml.indexOf('Ekip üyelerini görüntülemek ve düzenlemek için üstteki OSGB seçicisinden bir OSGB seçin.') >= 0 &&
+  ekipHtml.indexOf('Ekip üyesi yok') < 0,
+  'L1 "Tüm OSGB\'ler" seçiliyken #ekip yönlendirme gösterir ("Ekip üyesi yok" DEĞİL)',
+  ekipHtml.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 140));
+const ekleDugme = belge.querySelector('#gorunum [data-islem="ekip-uye-ekle"]');
+ok(!!ekleDugme && ekleDugme.disabled === true && ekleDugme.getAttribute('aria-disabled') === 'true',
+  'L2 OSGB seçilmeden "+ Üye Ekle" pasif (hangi OSGB\'ye ekleneceği belirsiz)',
+  ekleDugme ? ekleDugme.outerHTML.slice(0, 120) : 'yok');
+ok(AG_ISTEKLERI.length === agOnceL,
+  'L3 OSGB seçilmeden ekip listesi İSTENMEDİ (ağ isteği yok)',
+  'istek=' + (AG_ISTEKLERI.length - agOnceL));
+ok(sifirlaDugmesi().hidden === true, 'L4 "Tüm OSGB\'ler" bağlamında sıfırlama düğmesi GİZLİ');
+
+/* Pilot ekip belleği OSGB değişiminde temizlenir (liste, yüklendi, hata,
+   açık düzenleme hedefi, hedef OSGB). */
+ISG.ui.pilotEkip = [{ userId: 'sentetik-kimlik', adSoyad: 'Eski Uye' }];
+ISG.ui.pilotEkipYuklendi = true;
+ISG.ui.pilotEkipHata = 'eski hata';
+ISG.ui.pilotEkipDuzenle = { userId: 'sentetik-kimlik' };
+ISG.ui.pilotEkipOsgb = 'kr-1';
+baglamSec('kr-1');
+ok(Array.isArray(ISG.ui.pilotEkip) && ISG.ui.pilotEkip.length === 0 &&
+  ISG.ui.pilotEkipYuklendi === false && ISG.ui.pilotEkipHata === '' &&
+  ISG.ui.pilotEkipDuzenle === null && ISG.ui.pilotEkipOsgb === '',
+  'L5 OSGB değişiminde pilot ekip belleği (liste/yüklendi/hata/düzenle/hedef) temizlendi',
+  'yuklendi=' + ISG.ui.pilotEkipYuklendi + ' hata=' + JSON.stringify(ISG.ui.pilotEkipHata) +
+  ' duzenle=' + JSON.stringify(ISG.ui.pilotEkipDuzenle));
+ok(sifirlaDugmesi().hidden === false && serit().classList.contains('osgb-baglam-secili'),
+  'L6 OSGB seçiliyken sıfırlama düğmesi görünür, şeritte vurgu var');
+baglamSec('');
+ok(sifirlaDugmesi().hidden === true && eyebrowMetni() === "Tüm OSGB'ler",
+  'L7 bağlam temizlenince düğme gizli, eyebrow "Tüm OSGB\'ler"', eyebrowMetni());
 
 console.log(hataSayisi ? ('SONUC: FAIL (' + hataSayisi + ' başarısız)') : 'SONUC: PASS');
 if (hataSayisi) { process.exitCode = 1; }

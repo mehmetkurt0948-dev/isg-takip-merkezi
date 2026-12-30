@@ -213,31 +213,32 @@ body.menu-kapali .kullanici { justify-content: center; }
 .osgb-baglam {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 8px;
   min-width: 0;
-  padding: 5px 10px;
-  border: 1px solid var(--brand-line);
+  max-width: 100%;
+  padding: 4px 8px 4px 11px;
+  border: 1px solid var(--line);
   border-radius: 999px;
-  background: var(--brand-soft);
+  background: var(--card);
 }
 .osgb-baglam[hidden] { display: none; }
+/* Seçili OSGB varken sakin marka vurgusu: kenarlık ve zemin hafifçe
+   renklenir, etiket marka rengine döner (kontrast `--brand` / `--brand-soft`
+   üzerinde AA üstüdür). Seçim yokken şerit nötr kalır. */
+.osgb-baglam.osgb-baglam-secili {
+  border-color: var(--brand-line);
+  background: var(--brand-soft);
+}
 .osgb-baglam-etiket {
-  color: var(--brand);
+  color: var(--ink-soft);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: .08em;
   text-transform: uppercase;
   white-space: nowrap;
 }
-.osgb-baglam-metin {
-  color: var(--ink);
-  font-size: 12.5px;
-  font-weight: 600;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 220px;
-}
+.osgb-baglam.osgb-baglam-secili .osgb-baglam-etiket { color: var(--brand); }
 .osgb-baglam select {
   min-width: 0;
   max-width: 220px;
@@ -248,11 +249,16 @@ body.menu-kapali .kullanici { justify-content: center; }
   color: var(--ink);
   font-size: 12.5px;
 }
+/* `.dugme` display:inline-flex `hidden` özniteliğini ezer; sıfırlama düğmesi
+   gerçekten gizlenebilsin diye açık kural. */
+.osgb-baglam .dugme[hidden] { display: none; }
 .osgb-baglam select:focus-visible,
 .osgb-baglam .dugme:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 /* Bilgi notu (arıza/uyarı değil): sakin, nötr bilgi rengi. `--ink-soft`
    `--brand-soft` zemin üzerinde AA kontrastını (≈4.7:1) karşılar. */
 .osgb-baglam-not {
+  flex: 1 1 100%;
+  min-width: 0;
   color: var(--ink-soft);
   font-size: 12px;
   font-weight: 500;
@@ -945,6 +951,9 @@ button.kpi:focus-visible { outline: 2px solid rgba(20, 121, 108, .5); outline-of
 /* Ekip listesi tablo olarak çizildiğinde 5 sütun 880px'e sığmaz; sarmalayıcı
    yatay kaydırmayı yine üstlenir (`.tablo-kap`), kart yalnız genişler. */
 .ekip-kart.ekip-kart-genis { max-width: 1180px; }
+/* FAZ-4.5: pilot OSGB ekibi kartı üstteki pilot uyarı bandıyla (`.kart`) aynı
+   tam genişlikte oturur; `#ekip` düzeninde dar sütunda kalmaz. */
+.ekip-kart.ekip-kart-tam { max-width: none; width: 100%; }
 .kullanici-list { display: grid; }
 .kullanici-satir { display: flex; align-items: center; gap: 12px; padding: 13px 22px; border-top: 1px solid var(--line); font-size: 12.5px; flex-wrap: wrap; }
 .kullanici-satir strong { font-weight: 600; }
@@ -1412,8 +1421,12 @@ button.kpi { width: 100%; font: inherit; }
   /* FAZ-1: OSGB bağlam şeridi dar ekranda kendi satırına iner; seçici
      kalan genişliği kullanır, taşma olmaz. */
   .osgb-baglam { order: 3; flex: 1 1 100%; flex-wrap: wrap; border-radius: 12px; }
-  .osgb-baglam select { flex: 1 1 120px; max-width: none; }
-  .osgb-baglam-metin { max-width: 100%; }
+  .osgb-baglam select { flex: 1 1 120px; max-width: none; font-size: 16px; }
+  /* Dokunma hedefleri: mobilde seçici ve sıfırlama düğmesi en az 44px yüksek
+     (parmakla ıskalanmaz); 16px yazı iOS'ta odaklanınca otomatik yakınlaştırmayı
+     engeller. Şerit zaten kendi satırına indiği için taşma olmaz. */
+  .osgb-baglam select,
+  .osgb-baglam .dugme { min-height: 44px; }
   .ustbar-sag { gap: 6px; }
   .kirinti { min-width: 0; overflow: hidden; }
   .kirinti strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

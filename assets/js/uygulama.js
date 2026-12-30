@@ -337,8 +337,11 @@
     var rol = o ? ISG.yetki.rolTanimi(o.rol) : null;
     if (!rol || rol.id !== 'sistemYoneticisi') {
       serit.hidden = true;
+      serit.classList.remove('osgb-baglam-secili');
       UI.osgbBaglamImza = '';
       if (secim.innerHTML) { secim.innerHTML = ''; }
+      var temizleGizli = serit.querySelector('[data-islem="osgb-kapsam-temizle"]');
+      if (temizleGizli) { temizleGizli.hidden = true; }
       var notGizli = el('osgbBaglamNot');
       if (notGizli) { notGizli.hidden = true; }
       return;
@@ -364,10 +367,13 @@
     }
     secim.value = baglam ? baglam.id : '';
     serit.hidden = false;
-    var metin = el('osgbBaglamMetin');
-    if (metin) {
-      metin.textContent = baglam ? (baglam.ad + ' görüntüleniyor') : 'Tüm OSGB\'ler görüntüleniyor';
-    }
+    /* FAZ-4.5: seçili OSGB varken şerit sakin marka vurgusu alır ve sıfırlama
+       düğmesi görünür; seçim yokken düğme GİZLİDİR (zaten "Tüm OSGB'ler"
+       listelenmektedir). Seçimin kendisi açılır kutuda yazar; ayrı özet metni
+       yoktur, değişim duyurusu `#bildirimler` canlı bölgesinden yapılır. */
+    serit.classList.toggle('osgb-baglam-secili', !!baglam);
+    var temizleDugme = serit.querySelector('[data-islem="osgb-kapsam-temizle"]');
+    if (temizleDugme) { temizleDugme.hidden = !baglam; }
     /* Bilgi notu (K-14): pilot modda seçili OSGB oturumdaki OSGB'den farklıysa
        mesleki kayıtlar (personel/dosya/plan/sağlık) sunucuda okunamaz/yazılamaz.
        Kullanıcıya teknik kural kodu gösterilmez; sakin bilgi cümlesi yazılır
@@ -385,7 +391,13 @@
   /* Bağlam değişimi: yetki katmanına yazılır, işyeri süzgeci (`UI.kapsam`) ve
      işyerine bağlı ekran durumu temizlenir, ekran yeniden çizilir ve değişim
      MEVCUT canlı bölgeden (`#bildirimler`, aria-live=polite) duyurulur. Odak
-     seçicide kalır. */
+     seçicide kalır.
+
+     FAZ-4.5: bulut ekip listesi (`UI.pilotEkip`) bir OSGB'ye aittir; bağlam
+     değişince bellekten temizlenir (açık düzenleme hedefi dâhil). `#ekip`
+     ekranı açıksa ve bir OSGB seçiliyse `ciz()` yeni OSGB için listeyi bir kez
+     sessizce yeniden çeker; "Tüm OSGB'ler" seçiliyse istek atılmaz, ekran
+     yönlendirme gösterir. */
   function osgbBaglamDegistir(id) {
     var secili = null;
     try {
@@ -397,6 +409,7 @@
     }
     UI.kapsam = '';
     kapsamDurumunuTemizle();
+    pilotEkipDurumunuTemizle();
     ciz(true);
     B.bildir(secili
       ? ('OSGB bağlamı: ' + secili.ad + '. İşyerleri, ekip ve sistem listeleri bu OSGB\'ye süzülür.')
@@ -492,11 +505,15 @@
     /* FAZ-1: üst şeritteki OSGB bağlam şeridi (yalnız Sistem Yöneticisi). */
     osgbBaglamCiz();
 
-    /* FAZ-4.1: pilot ekip listesi yalnız #ekip ekranı açıldığında ve dar
-       ekip kapısı açıkken bir kez okunur (giriş akışında ek istek yok).
-       `pilotEkipHata` doluysa okuma başarısız olmuştur: ekran hata + Yenile
-       gösterir, her çizimde istemci kendiliğinden yeni istek ATMAZ. */
-    if (sayfa === 'ekip' && izinli && !UI.pilotEkipYuklendi && !UI.pilotEkipHata) {
+    /* FAZ-4.1 / FAZ-4.5: pilot ekip listesi `#ekip` ve `#isyerleri` ekranları
+       açıldığında, kapı açıkken BİR kez sessizce okunur (giriş akışında ek
+       istek yok; `#isyerleri` için liste işyeri diyaloğundaki uzman/onay
+       seçeneklerini besler). `pilotEkipHata` doluysa okuma başarısız olmuştur:
+       ekran hata + Yenile gösterir, her çizimde istemci kendiliğinden yeni
+       istek ATMAZ. Sistem Yöneticisi bir OSGB seçmeden okuma YAPILMAZ (hangi
+       OSGB'nin ekibi olduğu belirsizdir; ekran yönlendirme çizer). */
+    if ((sayfa === 'ekip' || sayfa === 'isyerleri') && izinli &&
+      !UI.pilotEkipYuklendi && !UI.pilotEkipHata && !pilotEkipOsgbBekleniyor()) {
       pilotEkipListesiYenile();
     }
 
@@ -572,7 +589,7 @@
      hesap atanamaz (depo katmanı da aynı kuralı uygular). */
   function isyeriUzmanHesaplari(kurumId) {
     var kullanicilar = (ISG.depo.al().kullanicilar || []);
-    return kullanicilar.filter(function (kullanici) {
+    var liste = kullanicilar.filter(function (kullanici) {
       if (!kullanici || kullanici.aktif === false) { return false; }
       var uzmanMi = ISG.yetki && typeof ISG.yetki.uzmanNitelikli === 'function'
         ? ISG.yetki.uzmanNitelikli(kullanici)
@@ -581,7 +598,19 @@
       var hesapKurum = String(kullanici.kurumId || '');
       if (kurumId && hesapKurum && hesapKurum !== String(kurumId)) { return false; }
       return true;
-    }).sort(function (a, b) {
+    });
+    /* Pilot köprüsü: bulut ekip üyeleri (bellekteki liste). Yalnız aynı
+       OSGB'nin kurumunda listelenir; yerel hesap aynı kimlikle varsa yerel
+       kayıt kazanır (çift satır oluşmaz). */
+    var gorulen = {};
+    liste.forEach(function (kullanici) { gorulen[String(kullanici.id)] = true; });
+    pilotEkipUzmanHesaplari(kurumId).forEach(function (kullanici) {
+      var anahtar = String(kullanici.id);
+      if (gorulen[anahtar]) { return; }
+      gorulen[anahtar] = true;
+      liste.push(kullanici);
+    });
+    return liste.sort(function (a, b) {
       return String(a.adSoyad || a.eposta || '').localeCompare(String(b.adSoyad || b.eposta || ''), 'tr');
     });
   }
@@ -616,8 +645,12 @@
     /* Seçili yetkili listede yoksa (ör. pasif hesap) seçim sessizce silinmesin. */
     if (seciliId && !bulundu) {
       var kayit = (ISG.depo.al().kullanicilar || []).filter(function (k) { return k.id === seciliId; })[0];
+      /* Bulut kimliği (uuid) ekrana METİN olarak basılmaz: hesap çözülemiyorsa
+         nötr etiket yazılır. Yerel kısa kimlik davranışı korunur. */
+      var etiket = kayit ? (kayit.adSoyad || kayit.eposta)
+        : (UYE_EKLE_UUID.test(String(seciliId).trim()) ? 'Seçili hesap' : seciliId);
       secenekler += '<option value="' + B.kacis(seciliId) + '" selected>' +
-        B.kacis((kayit ? (kayit.adSoyad || kayit.eposta) : seciliId) + ' — geçersiz atama') + '</option>';
+        B.kacis(etiket + ' — geçersiz atama') + '</option>';
     }
     return secenekler;
   }
@@ -667,11 +700,23 @@
     }
   }
 
+  /* İşyeri diyaloğu açık mı? (Ekip listesi sonradan geldiğinde uzman/onay
+     listelerini tazelemek için.) */
+  function isyeriDiyaloguAcikMi() {
+    var diyalog = el('isyeriDiyalog');
+    return !!(diyalog && (diyalog.open === true || diyalog.hasAttribute('open')));
+  }
+
   function isyeriAc(id, varsayilanIsyeri) {
     var form = el('isyeriForm');
     var kayit = id ? veri().isyerleri.filter(function (i) { return i.id === id; })[0] : null;
     form.reset();
     uyariGoster('isyeriUyari', '');
+    /* Pilot modda uzman listesi ve onay yetkilisi bulut ekip üyelerinden de
+       beslenir. Liste henüz okunmadıysa burada BİR kez sessizce okunur
+       (`#ekip` ekranını açmak gerekmez); okuma bitince listeler tazelenir. */
+    pilotEkipOtomatikYenile();
+
     form.elements.id.value = kayit ? kayit.id : '';
     el('isyeriBaslik').textContent = kayit ? 'İşyerini düzenle' : 'Yeni işyeri';
     /* Kurum alanı tek kurumlu kurulumda otomatik seçilir; çok kurumda
@@ -3111,6 +3156,7 @@
           UI.pilotEkipDuzenle = null;
           UI.pilotEkip = [];
           UI.pilotEkipYuklendi = false;
+          UI.pilotEkipOsgb = '';
           if (ISG.giris && typeof ISG.giris.cikis === 'function') { ISG.giris.cikis(); return; }
           if (ISG.yetki) { ISG.yetki.oturumKapat(); }
           try { global.location.reload(); } catch (hata) { /* yok say */ }
@@ -4164,6 +4210,9 @@
   UI.pilotEkip = [];
   UI.pilotEkipHata = '';
   UI.pilotEkipYuklendi = false;
+  /* Listenin ait olduğu OSGB kimliği (bellekte; kurum izolasyonunun dayanağı).
+     Yalnız başarılı okumada dolar, oturum kapanınca temizlenir. */
+  UI.pilotEkipOsgb = '';
   /* FAZ-4.3: liste ham tablo okumasına (geri düşüş) düştüyse true; ekran
      bunu bilgi notuyla söyler (ad/e-posta/giriş bilgisi sunucu ucundan gelir). */
   UI.pilotEkipGeriDusus = false;
@@ -4172,15 +4221,48 @@
      başarılı olunca temizlenir. */
   UI.pilotEkipDuzenle = null;
 
+  /* FAZ-4.5: ekip listesi ve açık düzenleme hedefi bellekteki durumdur; OSGB
+     bağlamı değişince (veya oturum kapanınca) bırakılmaz. Uçuşta kalan bir
+     istek varsa sonucu `pilotEkipListesiUygula` içindeki hedef OSGB
+     karşılaştırmasıyla atılır (yanlış OSGB'nin ekibi yazılmaz). */
+  function pilotEkipDurumunuTemizle() {
+    UI.pilotEkip = [];
+    UI.pilotEkipYuklendi = false;
+    UI.pilotEkipHata = '';
+    UI.pilotEkipGeriDusus = false;
+    UI.pilotEkipOsgb = '';
+    UI.pilotEkipDuzenle = null;
+    pilotEkipIstegi = null;
+  }
+
+  /* FAZ-4.5: Sistem Yöneticisi pilot modda bir OSGB SEÇMEDEN ekip listesi
+     okunmaz: sunucu `osgb_id` olmadan isteği reddeder ve "Tüm OSGB'ler"
+     bağlamında hangi OSGB'nin ekibi olduğu belirsizdir. Bu durumda `#ekip`
+     ekranı boş liste ("Ekip üyesi yok") yerine yönlendirme cümlesi gösterir ve
+     `+ Üye Ekle` pasif olur. Diğer roller (kendi OSGB'si sunucuda bellidir) ile
+     pilot dışı mod etkilenmez. */
+  function pilotEkipOsgbBekleniyor() {
+    try {
+      var o = (ISG.yetki && typeof ISG.yetki.oturum === 'function') ? ISG.yetki.oturum() : null;
+      var rol = (o && typeof ISG.yetki.rolTanimi === 'function')
+        ? ISG.yetki.rolTanimi(o.rol) : null;
+      if (!rol || rol.id !== 'sistemYoneticisi') { return false; }
+      var pilot = ISG.bulut && ISG.bulut.pilot;
+      if (!pilot || typeof pilot.modu !== 'function' || pilot.modu() !== true) { return false; }
+      return !pilotEkipHedefOsgbId();
+    } catch (hata) { return false; }
+  }
+
   /* Ekip üye ekleme kapısı: pilot mod + açık pilot oturum + dar ekip kapısı
-     (`yetki.js ekipKapisi()`). Üçünden biri yoksa form açılmaz, istek de
-     atılmaz (fail-closed). */
+     (`yetki.js ekipKapisi()`) + hedef OSGB'nin belirli olması. Biri yoksa form
+     açılmaz, istek de atılmaz (fail-closed). */
   function pilotEkipKullanilabilir() {
     var b = ISG.bulut;
     var pilot = b && b.pilot;
     if (!pilot || typeof pilot.modu !== 'function' || pilot.modu() !== true) { return false; }
     if (typeof pilot.oturumVar === 'function' && pilot.oturumVar() !== true) { return false; }
     if (typeof pilot.ekipUyeEkle !== 'function') { return false; }
+    if (pilotEkipOsgbBekleniyor()) { return false; }
     return typeof ISG.yetki.ekipKapisi === 'function' && ISG.yetki.ekipKapisi() === true;
   }
 
@@ -4193,6 +4275,7 @@
     if (!pilot || typeof pilot.modu !== 'function' || pilot.modu() !== true) { return false; }
     if (typeof pilot.oturumVar === 'function' && pilot.oturumVar() !== true) { return false; }
     if (typeof pilot.ekipUyeGuncelle !== 'function') { return false; }
+    if (pilotEkipOsgbBekleniyor()) { return false; }
     return typeof ISG.yetki.ekipKapisi === 'function' && ISG.yetki.ekipKapisi() === true;
   }
 
@@ -4648,24 +4731,139 @@
     return hata;
   }
 
+  /* ---------- Pilot köprüsü: bulut ekip üyesi → yerel hesap kaydı --------
+
+     Pilot modda OSGB ekibinin bir bölümü (`isg_uyelik`) yerel `kullanicilar`
+     dizisinde YOKTUR; yalnız bellekteki ekip listesinde (`UI.pilotEkip`)
+     durur. İşyeri kaydındaki uzman görevlendirmesi ve onay yetkilisi bu
+     hesaplara referans verebildiği için liste hesap kaydına çevrilir.
+
+     SINIRLAR:
+       · Liste YALNIZ başarıyla yüklendiğinde (`pilotEkipYuklendi`, hata yok)
+         ve YALNIZ kendi OSGB'si için (`UI.pilotEkipOsgb`) kullanılır; başka
+         OSGB'nin uzmanı listeye ve onay hesabına GİRMEZ.
+       · `userId` yalnız BELLEKTE kalır: `localStorage`a yazılmaz, ekrana
+         METİN olarak basılmaz (checkbox/option `value` niteliği kimliği
+         taşır; görünen etiket ad soyad + sınıftır).
+       · Hesap kaydı veri erişimi, rol ya da yazma yetkisi ÜRETMEZ; yalnız
+         onay hesabını (yetki.js) besler. */
+  function pilotEkipHesabi(kullaniciId) {
+    var kimlik = String(kullaniciId === null || kullaniciId === undefined ? '' : kullaniciId).trim();
+    if (!kimlik || !UYE_EKLE_UUID.test(kimlik)) { return null; }
+    var ekipOsgb = String(UI.pilotEkipOsgb || '').trim();
+    if (!UYE_EKLE_UUID.test(ekipOsgb)) { return null; }
+    if (UI.pilotEkipYuklendi !== true || UI.pilotEkipHata) { return null; }
+    var ekip = Array.isArray(UI.pilotEkip) ? UI.pilotEkip : [];
+    var uye = ekip.filter(function (kayit) {
+      return kayit && String(kayit.userId || '').trim().toLowerCase() === kimlik.toLowerCase();
+    })[0];
+    if (!uye) { return null; }
+    var sinif = (typeof ISG.uzmanSinifiKodu === 'function')
+      ? ISG.uzmanSinifiKodu(uye.uzmanSinifi) : String(uye.uzmanSinifi || '');
+    return {
+      id: String(uye.userId),
+      adSoyad: String(uye.adSoyad || uye.eposta || 'İsimsiz hesap'),
+      eposta: String(uye.eposta || ''),
+      rol: String(uye.rol || ''),
+      nitelik: String(uye.nitelik || ''),
+      uzmanSinifi: sinif,
+      kurumId: ekipOsgb,
+      aktif: uye.aktif === true,
+      /* yetki.js bu işareti görürse hesabın veri erişimini YEREL kapsamdan
+         türetmez (erişim `isg_uyelik_isyeri` ile sunucudadır). */
+      pilotKaynak: true,
+      isyerleri: [],
+      tumIsyerleri: false
+    };
+  }
+
+  /* `kurumId` bu OSGB'ye ait değilse bulut üyesi listelenmez (kurum/osgb_id
+     izolasyonu). Yalnız aktif + `isgUzmani` nitelikli + uzman sınıfı geçerli
+     üyeler döner (kural tek kaynaktan: `yetki.uzmanNitelikli`). */
+  function pilotEkipUzmanHesaplari(kurumId) {
+    var kurum = String(kurumId || '').trim().toLowerCase();
+    var ekipOsgb = String(UI.pilotEkipOsgb || '').trim().toLowerCase();
+    if (!kurum || !ekipOsgb || kurum !== ekipOsgb) { return []; }
+    if (UI.pilotEkipYuklendi !== true || UI.pilotEkipHata) { return []; }
+    var ekip = Array.isArray(UI.pilotEkip) ? UI.pilotEkip : [];
+    var liste = [];
+    ekip.forEach(function (uye) {
+      if (!uye || String(uye.nitelik || '') !== 'isgUzmani') { return; }
+      var hesap = pilotEkipHesabi(uye.userId);
+      if (!hesap) { return; }
+      var uzmanMi = (ISG.yetki && typeof ISG.yetki.uzmanNitelikli === 'function')
+        ? ISG.yetki.uzmanNitelikli(hesap)
+        : (hesap.aktif === true && !!hesap.uzmanSinifi);
+      if (!uzmanMi) { return; }
+      liste.push(hesap);
+    });
+    return liste;
+  }
+
+  /* yetki.js'e salt okunur hesap kaynağı bağlanır. Kaynak yalnız BAŞARIYLA
+     yüklenmiş, kendi OSGB'sine ait ekip listesini okur; liste yoksa/hata
+     varsa `null` döner (fail-closed → "geçersiz atama" uyarısı). */
+  function pilotEkipKaynagiBagla() {
+    if (!ISG.yetki || typeof ISG.yetki.atamaHesapKaynagiAyarla !== 'function') { return; }
+    ISG.yetki.atamaHesapKaynagiAyarla(pilotEkipHesabi);
+  }
+
+  /* Ekip listesi işyeri diyaloğu için gerektiğinde BİR kez sessizce okunur.
+     · Okuma başarısız olduysa (`pilotEkipHata`) kendiliğinden tekrar denenmez;
+       kullanıcı `#ekip` ekranındaki `Yenile` düğmesini kullanır.
+     · Liste başka bir OSGB bağlamı için okunduysa (Sistem Yöneticisi bağlamı
+       değişti) o OSGB için bir kez daha okunur: yanlış OSGB'nin uzmanı
+       listelenmez. */
+  function pilotEkipOtomatikYenile() {
+    if (UI.pilotEkipHata) { return; }
+    if (pilotEkipOsgbBekleniyor()) { return; }
+    var hedef = pilotEkipHedefOsgbId() || pilotEkipOsgbId();
+    if (UI.pilotEkipYuklendi === true &&
+      String(UI.pilotEkipOsgb || '') === String(hedef || '')) { return; }
+    pilotEkipListesiYenile();
+  }
+
   /* Başarılı okumayı arayüze yazar (tek yer). `geriDususMu` true ise liste
-     ham tablo okumasından gelmiştir; ekran bilgi notu çizer. */
-  function pilotEkipListesiUygula(sonuc, geriDususMu) {
+     ham tablo okumasından gelmiştir; ekran bilgi notu çizer. `hedefOsgb`
+     listenin ait olduğu OSGB'dir (kurum izolasyonunun dayanağı). */
+  function pilotEkipListesiUygula(sonuc, geriDususMu, hedefOsgb) {
+    /* FAZ-4.5: yanıt geldiğinde OSGB bağlamı değişmişse liste ESKİ OSGB'ye
+       aittir ve belleğe YAZILMAZ (yanlış OSGB'nin uzmanı listelenemez). */
+    if (String(hedefOsgb || '') !== String(pilotEkipHedefOsgbId() || pilotEkipOsgbId() || '')) {
+      return sonuc;
+    }
     var yeni = (sonuc && Array.isArray(sonuc.uyeler)) ? sonuc.uyeler : [];
     var geriDusus = geriDususMu === true;
+    var yeniOsgb = String(hedefOsgb || '');
     var degisti = JSON.stringify(UI.pilotEkip || []) !== JSON.stringify(yeni) ||
-      UI.pilotEkipHata !== '' || UI.pilotEkipGeriDusus !== geriDusus;
+      UI.pilotEkipHata !== '' || UI.pilotEkipGeriDusus !== geriDusus ||
+      String(UI.pilotEkipOsgb || '') !== yeniOsgb;
     UI.pilotEkip = yeni;
     UI.pilotEkipHata = '';
     UI.pilotEkipGeriDusus = geriDusus;
+    UI.pilotEkipOsgb = yeniOsgb;
     UI.pilotEkipYuklendi = true;
+    pilotEkipKaynagiBagla();
     if (degisti && aktifSayfa() === 'ekip') { ciz(); }
+    /* FAZ-4.5: `#isyerleri` açıkken liste gelince "Onay yetkilisi uyarıları"
+       kartı ve işyeri kartları aynı kaynakla tazelenir; sessiz çizim kullanıcıyı
+       sayfa başına atmaz. */
+    if (degisti && aktifSayfa() === 'isyerleri') { ciz(true); }
+    /* İşyeri diyaloğu açıkken uzman/onay listeleri tazelenir: bulut ekip
+       üyeleri ancak şimdi görünür oldu (kullanıcı kırmızı uyarıyla kalmaz). */
+    if (degisti && isyeriDiyaloguAcikMi()) { isyeriUzmanListesiniYenile(); }
     return sonuc;
   }
 
   /* Okuma hatasını güvenli metne çevirir (tek yer): sunucu gövdesi ya da ham
-     `message` basılmaz; metin `pilot.hataMetni`den gelir. */
-  function pilotEkipHataUygula(hata) {
+     `message` basılmaz; metin `pilot.hataMetni`den gelir. `hedefOsgb`
+     verilmişse ve bağlam bu arada değiştiyse hata yazılmaz (eski OSGB'nin
+     hatası yeni bağlamın ekranına düşmez). */
+  function pilotEkipHataUygula(hata, hedefOsgb) {
+    if (typeof hedefOsgb !== 'undefined' &&
+      String(hedefOsgb || '') !== String(pilotEkipHedefOsgbId() || pilotEkipOsgbId() || '')) {
+      return;
+    }
     var metin = (typeof ISG.bulut.pilot.hataMetni === 'function')
       ? ISG.bulut.pilot.hataMetni(hata)
       : 'Ekip listesi okunamadı; lütfen yeniden deneyin.';
@@ -4684,29 +4882,38 @@
     }
     if (pilotEkipIstegi && !zorla) { return pilotEkipIstegi; }
     var pilot = ISG.bulut.pilot;
+    /* Listenin ait olduğu OSGB: istek gövdesi DEĞİŞMEZ (Sistem Yöneticisi için
+       seçili bağlam, diğer roller için boş gövde → sunucu kendi OSGB'sini
+       kullanır); buradaki değer yalnız kurum izolasyonunun dayanağıdır. */
+    var hedefOsgb = pilotEkipHedefOsgbId() || pilotEkipOsgbId();
     var anaOkuma = (typeof pilot.ekipUyeListele === 'function')
       ? pilot.ekipUyeListele(pilotEkipHedefOsgbId())
       : Promise.reject(pilotEkipUcYokHatasi());
-    pilotEkipIstegi = anaOkuma.then(function (sonuc) {
-      pilotEkipIstegi = null;
-      return pilotEkipListesiUygula(sonuc, false);
+    /* FAZ-4.5: uçuşta kalan isteğin tutamacı yalnız kendisi hâlâ güncel
+       istekse temizlenir; OSGB değişimiyle başlatılan yeni isteğin tutamacı
+       eski yanıt tarafından silinmez. */
+    var benimIstek = null;
+    benimIstek = anaOkuma.then(function (sonuc) {
+      if (pilotEkipIstegi === benimIstek) { pilotEkipIstegi = null; }
+      return pilotEkipListesiUygula(sonuc, false, hedefOsgb);
     }, function (hata) {
       if (!pilotEkipGeriDususGerekliMi(hata) || typeof pilot.ekipListele !== 'function') {
-        pilotEkipIstegi = null;
-        pilotEkipHataUygula(hata);
+        if (pilotEkipIstegi === benimIstek) { pilotEkipIstegi = null; }
+        pilotEkipHataUygula(hata, hedefOsgb);
         return null;
       }
       /* Geri düşüş: ham tablo okuması (ad/e-posta/user_id TAŞIMAZ). Bu okuma
          da düşerse hata onun hatasıdır ve sabit metinle gösterilir. */
       return pilot.ekipListele().then(function (sonuc) {
-        pilotEkipIstegi = null;
-        return pilotEkipListesiUygula(sonuc, true);
+        if (pilotEkipIstegi === benimIstek) { pilotEkipIstegi = null; }
+        return pilotEkipListesiUygula(sonuc, true, hedefOsgb);
       }, function (yedekHata) {
-        pilotEkipIstegi = null;
-        pilotEkipHataUygula(yedekHata);
+        if (pilotEkipIstegi === benimIstek) { pilotEkipIstegi = null; }
+        pilotEkipHataUygula(yedekHata, hedefOsgb);
         return null;
       });
     });
+    pilotEkipIstegi = benimIstek;
     return pilotEkipIstegi;
   }
 

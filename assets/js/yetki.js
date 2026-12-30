@@ -1042,6 +1042,60 @@
     return null;
   }
 
+  /* ---------- Pilot köprüsü: bulut ekip üyesi hesabı (YALNIZ OKUMA) ------
+
+     Pilot modda OSGB ekibinin bir bölümü (`isg_uyelik`) yerel `kullanicilar`
+     dizisinde YOKTUR; yalnız bellekteki ekip listesinde (`ISG.ui.pilotEkip`)
+     durur. İşyeri kaydındaki uzman görevlendirmesi ve onay yetkilisi bu
+     hesaplara referans verebildiği için onay hesabı bu hesapları çözebilmelidir
+     (aksi hâlde doğru kurulum "geçersiz atama" uyarısına düşüyordu).
+
+     GÜVENLİK SINIRI (gevşetme YOK):
+       · Kaynak YALNIZ pilot modda okunur (`pilotModuMu()`); pilot dışı modda
+         davranış bit-bit aynıdır (`atamaHesabiBul` → `kullaniciBulEsnek`).
+       · Kaynağı `uygulama.js` bağlar ve kaynak yalnız BAŞARIYLA yüklenmiş,
+         kendi OSGB'sine ait ekip listesinden hesap döndürür; kurum izolasyonu
+         kaynağın içindedir.
+       · Kaynak yalnız "kimlik → hesap" çözümü yapar: veri erişimi, rol ya da
+         yazma yetkisi ÜRETMEZ. `kapsam()`/`izin()`/`yazmaModu()` oturum
+         hesabından gelir; bu hesap yalnız onay hesabını (`onayDurumu`) besler.
+       · Kaynak hata verir, biçim bozuksa ya da farklı bir kimlik döndürürse
+         `null` (fail-closed): bilinmeyen hesap "geçersiz atama" uyarısına düşer. */
+  var atamaHesapKaynagi = null;
+
+  function atamaHesapKaynagiAyarla(kaynak) {
+    atamaHesapKaynagi = (typeof kaynak === 'function') ? kaynak : null;
+  }
+
+  /* Görevlendirme/onay hesabı çözümü: önce yerel kayıt, yoksa (yalnız pilot
+     modda ve kaynak bağlıysa) bulut ekip üyesi. Yerel kayıt daima kazanır. */
+  function atamaHesabiBul(id) {
+    var yerel = kullaniciBulEsnek(id);
+    if (yerel) { return yerel; }
+    if (typeof atamaHesapKaynagi !== 'function' || !pilotModuMu()) { return null; }
+    var hedef = String(id === null || id === undefined ? '' : id).trim();
+    if (!hedef) { return null; }
+    var hesap = null;
+    try { hesap = atamaHesapKaynagi(hedef); } catch (hata) { hesap = null; }
+    if (!hesap || typeof hesap !== 'object') { return null; }
+    /* Kaynak yalnız İSTENEN kimliği ve işaretli (bulut kaynaklı) hesabı
+       döndürebilir; uydurma hesap kabul edilmez. */
+    if (hesap.pilotKaynak !== true) { return null; }
+    if (!kullaniciIdEsit(hesap.id, hedef)) { return null; }
+    return hesap;
+  }
+
+  /* Bulut kaynaklı hesabın veri erişimi `isg_uyelik_isyeri` ile SUNUCUDA
+     tutulur (RLS); yerel kapsam hesabı bu hesap için anlamlı değildir (yerel
+     karşılığı yoktur). Yalnız bu işaretli hesaplarda kapsam türetilmez;
+     yerel hesaplarda hiçbir şey değişmez. */
+  function kapsamBulutKaynakli(hesap) {
+    return !!(hesap && typeof hesap === 'object' && hesap.pilotKaynak === true);
+  }
+
+  /* Bulut kimliği (auth `user_id`) biçimi. Ekrana metin olarak basılmaz. */
+  var BULUT_UUID_DESENI = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
   /* Uzmanlık NİTELİĞİ rolünden AYRILIR (P0-A/B, 2.30.0 dinamik yetki).
      Tek normalizasyon: `rolCoz` (Türkçe I ailesi katlanır) + `uzmanSinifiKodu`
      (`a`, `A sınıfı`, `A SINIFI` → `A`; tanınmayan değer → `''`).
@@ -1163,7 +1217,7 @@
       var kullaniciId = String(atama.kullaniciId);
       /* Bilinçli pasife alma (ayrılan uzman) uyarı üretmez. */
       if (atama.aktif === false) { pasif += 1; return; }
-      var kullanici = kullaniciBulEsnek(kullaniciId);
+      var kullanici = atamaHesabiBul(kullaniciId);
       if (!kullanici) { gecersiz.push({ kullaniciId: kullaniciId, neden: 'kullanici-yok' }); return; }
       if (kullanici.aktif === false) { gecersiz.push({ kullaniciId: kullaniciId, neden: 'hesap-pasif' }); return; }
       if (!uzmanNitelikli(kullanici)) {
@@ -1269,8 +1323,13 @@
     var uyarilar = [];
 
     atama.gecersiz.forEach(function (kayit) {
-      var hesap = kullaniciBulEsnek(kayit.kullaniciId);
-      var kim = hesap ? (hesap.adSoyad || hesap.eposta || kayit.kullaniciId) : kayit.kullaniciId;
+      var hesap = atamaHesabiBul(kayit.kullaniciId);
+      /* Hesap bulunamazsa ham kimlik basılmaz: bulut kimliği (uuid) ekrana
+         METİN olarak yazılmaz. Yerel kısa kimlik davranışı (ör. "u-yok")
+         korunur. */
+      var bulutKimligi = BULUT_UUID_DESENI.test(String(kayit.kullaniciId || '').trim());
+      var kim = hesap ? (hesap.adSoyad || hesap.eposta || 'Bilinmeyen hesap')
+        : (bulutKimligi ? 'Bilinmeyen hesap' : kayit.kullaniciId);
       uyarilar.push(uyari('atama-gecersiz', 'uyari',
         'Görevlendirme geçersiz: ' + kim + ' — ' +
         (GECERSIZ_UYARI[kayit.neden] || kayit.neden) + '. Atamayı güncelleyin.',
@@ -1298,6 +1357,11 @@
     var kapsamDisiOnayci = {};
     if (isyeriId) {
       uzmanlar.forEach(function (uzman) {
+        /* Bulut kaynaklı (pilot ekip) hesabın veri erişimi sunucuda tutulur;
+           yerel kapsam hesabı bu hesap için anlamlı değildir. "Kapsam dışı"
+           uyarısı ve onay mercii süzgeci YALNIZ bu işaretli hesaplarda
+           atlanır; yerel hesaplarda kural aynen yürür. */
+        if (kapsamBulutKaynakli(uzman)) { return; }
         var erisim = kapsamHesapla(uzman, rolTanimi(uzman.rol));
         var kapsamda = erisim.some(function (id) { return kullaniciIdEsit(id, isyeriId); });
         if (kapsamda) { return; }
@@ -1321,7 +1385,7 @@
     /* Atanmış onay yetkilisi varsa tek onay mercii odur; koşullar aynı kalır. */
     var onaylayanlar = uygun;
     var yetkiliId = String((isyeri && isyeri.onayYetkilisiId) || '');
-    var yetkili = yetkiliId ? kullaniciBulEsnek(yetkiliId) : null;
+    var yetkili = yetkiliId ? atamaHesabiBul(yetkiliId) : null;
     if (yetkiliId) {
       var yetkiliGecerli = true;
       if (!yetkili) {
@@ -1351,8 +1415,11 @@
             (yetkili.adSoyad || yetkili.eposta) + ' bu işyerine görevlendirilmemiş; ' +
             'atanmış onay yetkilisi yetkisi yok sayıldı.', { kullaniciId: yetkiliId }));
         }
-        var yetkiliKapsamda = kapsamHesapla(yetkili, rolTanimi(yetkili.rol))
-          .some(function (id) { return kullaniciIdEsit(id, isyeriId); });
+        /* Bulut kaynaklı onay yetkilisinin veri erişimi sunucudadır (RLS);
+           yerel kapsam hesabından "kapsam dışı" hükmü çıkarılmaz. */
+        var yetkiliKapsamda = kapsamBulutKaynakli(yetkili) ? true
+          : kapsamHesapla(yetkili, rolTanimi(yetkili.rol))
+            .some(function (id) { return kullaniciIdEsit(id, isyeriId); });
         if (yetkili.aktif !== false && !yetkiliKapsamda) {
           yetkiliGecerli = false;
           uyarilar.push(uyari('onayYetkilisi-kapsam', 'uyari',
@@ -3222,6 +3289,9 @@
     /* FAZ-4.1: dar ekip kapısı (pilot + ekipYonetir) — tek karar noktası. */
     ekipKapisi: ekipKapisi,
     pilotModuMu: pilotModuMu,
+    /* Pilot köprüsü: görevlendirme/onay hesabı için salt okunur hesap kaynağı
+       (yalnız pilot modda okunur; veri erişimi/yazma yetkisi ÜRETMEZ). */
+    atamaHesapKaynagiAyarla: atamaHesapKaynagiAyarla,
     kapsamMetni: kapsamMetni,
     sonYoneticiMi: sonYoneticiMi,
     sonSistemYoneticisiMi: sonSistemYoneticisiMi,

@@ -900,18 +900,33 @@
           '</div>' +
         '</div>'
       : '';
-    var ekipGovde = ekipHata
+    /* FAZ-4.5: Sistem Yöneticisi pilot modda bir OSGB seçmeden bulut ekip
+       listesi okunmaz (hedef OSGB belirsiz). Yanıltıcı "Ekip üyesi yok"
+       yerine sakin yönlendirme çizilir; `+ Üye Ekle` pasif olur (hangi OSGB'ye
+       ekleneceği belirsizken davet formu açılmaz). Diğer roller ve pilot dışı
+       mod etkilenmez. */
+    var ekipOsgbGerekli = !!(pilotModu && oturum &&
+      ISG.yetki.rolTanimi(oturum.rol).id === 'sistemYoneticisi' && !osgbBaglam);
+    var ekipGovde = ekipOsgbGerekli
       ? '<div class="kart-ic">' +
-          '<div class="uyari-serit uyari" role="alert">' + B.ikon('i-alert') +
-            kacis(ekipHata) +
+          '<div class="uyari-serit uyari">' + B.ikon('i-info') +
+            'Ekip üyelerini görüntülemek ve düzenlemek için üstteki OSGB seçicisinden bir OSGB seçin.' +
           '</div>' +
-          '<p style="margin-top:10px"><button type="button" class="dugme ince" data-islem="ekip-yenile">' +
-            B.ikon('i-refresh') + 'Yenile</button></p>' +
         '</div>'
-      : (ekipNotu + (ekipTablosu || ('<div class="kart-ic">' +
-          B.bosDurum('Ekip üyesi yok', 'Üye Ekle düğmesiyle ilk hesabı davet edin.', 'i-team') + '</div>')));
+      : (ekipHata
+        ? '<div class="kart-ic">' +
+            '<div class="uyari-serit uyari" role="alert">' + B.ikon('i-alert') +
+              kacis(ekipHata) +
+            '</div>' +
+            '<p style="margin-top:10px"><button type="button" class="dugme ince" data-islem="ekip-yenile">' +
+              B.ikon('i-refresh') + 'Yenile</button></p>' +
+          '</div>'
+        : (ekipNotu + (ekipTablosu || ('<div class="kart-ic">' +
+            B.bosDurum('Ekip üyesi yok', 'Üye Ekle düğmesiyle ilk hesabı davet edin.', 'i-team') + '</div>'))));
+    /* FAZ-4.5: kart tam genişlik (`ekip-kart-tam`) — üstteki pilot uyarı
+       bandıyla aynı hizada durur. */
     var pilotEkipBolumu = (pilotModu && (yonetici || ekipKapisi))
-      ? '<section class="kart ekip-kart' + (ekipTablosu ? ' ekip-kart-genis' : '') + '">' +
+      ? '<section class="kart ekip-kart ekip-kart-tam">' +
           '<div class="kart-baslik" style="flex-direction:column;align-items:flex-start">' +
             '<h2>OSGB ekibi</h2>' +
             '<p>Kendi OSGB\'nize gerçek giriş hesabı olan üye eklersiniz: İşyeri Yetkilisi, İSG Uzmanı, ' +
@@ -919,7 +934,8 @@
               'başka OSGB\'nin işyeri seçilemez.</p>' +
           '</div>' +
           '<div class="kart-ic">' +
-            '<p style="margin-bottom:10px"><button type="button" class="dugme birincil" data-islem="ekip-uye-ekle">' +
+            '<p style="margin-bottom:10px"><button type="button" class="dugme birincil" data-islem="ekip-uye-ekle"' +
+              (ekipOsgbGerekli ? ' disabled aria-disabled="true"' : '') + '>' +
               B.ikon('i-plus') + 'Üye Ekle</button></p>' +
             '<p class="bolum-aciklama">Şifre belirleme bağlantısı e-posta ile gönderilir, şifreyi üye kendisi belirler. ' +
               'Liste yalnız kendi OSGB\'nizin üyelerini gösterir; ad soyad, e-posta ve giriş bilgileri ' +
