@@ -119,17 +119,21 @@ kurumun kaydını görmez.
 | Tehlikeli | A veya B |
 | Az tehlikeli | A, B veya C |
 
-**İki onay modeli.** `ayarlar.onayModeli` boş/`rol` iken bugünkü davranış sürer:
-yönetici doğrudan yazar, diğer yazarların değişikliği talebe dönüşür. Değer
-`isyeri` yapıldığında onay işyeri bazına iner ve **işyeri kaydındaki uzman
-görevlendirmesine** bakar (2.28.0, A′): işyerinde **tek aktif uzman** varsa o
-uzman doğrudan yazar; **birden çok uzman** varsa tehlike sınıfına uygun
-sınıftaki uzman(lar) onay yetkilisidir ve diğerlerinin değişikliği talebe döner;
-uygun sınıfta uzman yoksa talep **"onay yetkilisi eksik"** durumunda bekler ve
-onaylanamaz. Görevlendirme **veri erişimi vermez**: uzmanın rolü ve işyeri
-kapsamı değişmez, yalnız onay akışı etkilenir. Pasif hesaplar onay yetkilisi
-sayılmaz. Model ayrı bir anahtarla açıldığı için canlı veri tek hamlede davranış
-değiştirmez; anahtar silinirse eski davranışa dönülür.
+**Onay modeli (varsayılan: işyeri).** `ayarlar.onayModeli` yazılmamışsa, boşsa
+ya da tanınmayan bir değer taşıyorsa **işyeri modeli** geçerlidir: eksik
+yapılandırma iş kuralını gevşetmez (ASKİ 1). Onay **işyeri kaydındaki uzman
+görevlendirmesine** bakar (2.28.0, A′): işyerinde **tek aktif uzman** varsa ve
+tehlike sınıfı eşiğini karşılıyorsa o uzman doğrudan yazar; **birden çok uzman**
+varsa eşiği karşılayan sınıftaki uzman(lar) doğrudan yazar ve onay yetkilisidir
+(sabit `onayYetkilisiId` yalnız onay merciini daraltır, doğrudan yazmayı
+engellemez); eşiğin altındaki uzmanların değişikliği talebe döner ve birincil
+onay merciine (en yüksek sınıf) yönlenir. Uygun sınıfta uzman yoksa talep
+**"onay yetkilisi eksik"** durumunda bekler ve onaylanamaz. Görevlendirme **veri
+erişimi vermez**: uzmanın rolü ve işyeri kapsamı değişmez, yalnız onay akışı
+etkilenir. Pasif hesaplar onay yetkilisi sayılmaz. Açıkça `rol` yazılması
+geriye dönük uyum modunu açar: eşiği karşılayan görevli uzman **yine doğrudan
+yazar**, yalnız eşiğin altındaki yazım talebe düşer ve "yetkili eksik" durumu
+üretilmez (ASKİ 1 / 85e5123).
 `ISG.yetki.onayDurumu(isyeriId)` bu kararı
 (`onayli` / `tekUzman` / `tekUzmanSinifEksik` / `eksik` / `uzman-yok`) ve eşik
 sınıflarını döndürür; `ISG.yetki.onayUyarilari()` işyeri kaydından üretilen
@@ -1870,8 +1874,9 @@ doğrulandı. Bu sürüm istemci tarafında kapatılabilen yolları kapatır.
   **A–B**, az tehlikeli **A–C**. Sınıf boş/bilinmiyorsa hesap onay yetkilisi
   sayılmaz; uygun sınıfta uzman yoksa ekran "onay yetkilisi eksik" uyarısı
   verir ve `npm run envanter` bunu işyeri bazında döker.
-- **İki onay modeli.** `ayarlar.onayModeli` boş/`rol` iken mevcut davranış
-  sürer; `isyeri` seçilirse onay işyeri bazlı dağıtık yetkililere gider.
+- **Onay modeli.** Varsayılan model işyeri modelidir: tehlike sınıfı eşiğini
+  karşılayan görevlendirilmiş uzman doğrudan yazar; açık `rol` seçimi bu hakkı
+  elinden almaz, yalnız eşik altındaki yazımı talebe düşürür (ASKİ 1).
 - **Acil durum planı tarih denetimi.** `ISG.acilPlanTarihKontrol` gelecekteki
   hazırlanma/yenileme tarihlerini reddeder, süresi geçmiş planı yalnız
   "gecikmiş" olarak işaretler, son tatbikat tarihi yoksa uyarı üretir.

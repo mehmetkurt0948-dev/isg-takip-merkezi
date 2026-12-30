@@ -391,7 +391,15 @@ ok(!personelVar('P0A Goruntuleyici') && !(D.al().belgeler || []).some((b) => b.a
 model('rol');
 oturum('u-a');
 ok(Y.onayModeli() === 'rol', '20) acik ayarla rol modeli geri yuklendi (geri donus yolu)');
-ok(Y.yazmaModu('is-cok') === 'talep', '20) rol modelinde tek uzman bile onaya gider (eski davranis)', Y.yazmaModu('is-cok'));
+/* ASKİ 1 (8689450 / 85e5123 uyarlaması): açık `rol` seçimi tehlike sınıfı
+   eşiğini karşılayan GÖREVLİ uzmanın doğrudan yazma hakkını elinden almaz;
+   yalnız eşiğin ALTINDAKİ yazımı talebe düşürür. */
+ok(Y.yazmaModu('is-cok') === 'dogrudan',
+  '20) ASKİ 1: rol modeli eşiği karşılayan uzmanı kuyruğa düşürmüyor', Y.yazmaModu('is-cok'));
+oturum('u-c');
+ok(Y.yazmaModu('is-cok2') === 'talep',
+  '20) rol modeli eşiğin altındaki C uzmanını yine onaya gönderiyor', Y.yazmaModu('is-cok2'));
+oturum('u-a');
 model('');
 ok(Y.onayModeli() === 'isyeri', '20) ayar bosaltilinca varsayilan isyeri modeli donuyor', Y.onayModeli());
 ok(Y.yazmaModu('is-cok') === 'dogrudan', '20) isyeri modelinde yetkili uzman dogrudan yaziyor');

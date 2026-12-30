@@ -894,10 +894,11 @@ button.kpi:focus-visible { outline: 2px solid rgba(20, 121, 108, .5); outline-of
 .ekip-tablo td.orta { text-align: center; white-space: nowrap; }
 .ekip-tablo td.orta b { font-size: 13.5px; font-variant-numeric: tabular-nums; }
 
-/* OSGB ekip listesi (pilot) tablosu: satır başlığı üyenin ROLÜdür
-   (`<th scope="row">`), bu yüzden başlık hücresi stili `.ekip-tablo th`dan
-   AYRI tanımlanır — sütun başlıkları küçük büyük harf kalır, satır başlığı
-   normal okunur metin olur. */
+/* OSGB ekip listesi (pilot) tablosu: satır başlığı üyenin AD SOYADIdır
+   (FAZ-4.3; ad bulunamazsa rol adı — güvenli geri düşüş). Başlık hücresi
+   stili bu yüzden `.ekip-tablo th`dan AYRI tanımlanır — sütun başlıkları
+   küçük büyük harf kalır, satır başlığı normal okunur metin olur. Altı
+   sütun dar ekranda `.tablo-kap` içinde yatay kaydırılır. */
 .ekip-uye-tablo { font-size: 12.5px; }
 .ekip-uye-tablo thead th {
   padding: 7px 10px; font-size: 10.5px; letter-spacing: .04em;
@@ -913,6 +914,11 @@ button.kpi:focus-visible { outline: 2px solid rgba(20, 121, 108, .5); outline-of
 .ekip-uye-tablo td.orta { text-align: center; white-space: nowrap; }
 .ekip-uye-tablo .ihtiyac-ad { display: block; }
 .ekip-uye-tablo .ihtiyac-not { display: block; margin-top: 3px; }
+/* FAZ-4.4: satır işlem düğmeleri (Düzenle / Pasife al-Aktif et) ad soyad ve
+   alt bilginin ALTINDA sarılır; dar ekranda hücreden taşmaz, düğmeler
+   yalnız gerçekten yapılabilen işlemler için çizilir. */
+.ekip-uye-islem { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.ekip-uye-islem .dugme.kucuk { padding: 3px 8px; font-size: 11.5px; white-space: nowrap; }
 
 /* Plan diyaloğu üst bilgisi: işyeri, tehlike sınıfı ve esas çalışan sayısı. */
 .ekip-bilgi {

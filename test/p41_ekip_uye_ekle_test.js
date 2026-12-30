@@ -61,7 +61,7 @@
          çıktısı; sunucunun `message`/`hint` alanı basılmaz) + `Yenile`
          düğmesi çizilir. Hata varken yeniden çizim kendiliğinden GET atmaz;
          `Yenile` ZORLA yeni GET atar ve tabloyu geri getirir. Başarılı
-         okumada liste anlamsal `<table>` (caption + 5 sütun + `th scope="row"`)
+         okumada liste anlamsal `<table>` (caption + 6 sütun + `th scope="row"`)
          olarak çizilir: Aktif/Pasif rozeti, erişim verilen işyeri sayısı,
          ETKİN görevlendirme sayısı (K-4: `erisim_izni` ve
          `aktif_gorevlendirme` AYRI bayraklar) ve işyeri ADLARI; DOM'a
@@ -1109,15 +1109,15 @@ async function mudurOturumu(kurulum) {
   const ekipSatirBaslik = ekipTablo ? ekipTablo.querySelectorAll('tbody th[scope="row"]') : [];
   const kap = h.doc.querySelector('.tablo-kap.ekip-tablo-kap');
   ok(!!ekipTablo && !!ekipTablo.querySelector('caption.sr-only') &&
-    ekipBaslik.length === 5 && ekipSatir.length === 2 && ekipSatirBaslik.length === 2 &&
+    ekipBaslik.length === 6 && ekipSatir.length === 2 && ekipSatirBaslik.length === 2 &&
     !!kap && kap.getAttribute('tabindex') === '0' && kap.getAttribute('role') === 'region' &&
     /ekip listesi/i.test(kap.getAttribute('aria-label') || ''),
-    'K11: ekip listesi anlamsal tablo (caption + 5 sütun + satır başlığı + kaydırılabilir bölge)',
+    'K11: ekip listesi anlamsal tablo (caption + 6 sütun + satır başlığı + kaydırılabilir bölge)',
     ekipBaslik.length + ' başlık / ' + ekipSatir.length + ' satır');
 
   const aktifTd = ekipSatir[0] ? Array.prototype.slice.call(ekipSatir[0].querySelectorAll('td')) : [];
   const pasifTd = ekipSatir[1] ? Array.prototype.slice.call(ekipSatir[1].querySelectorAll('td')) : [];
-  ok(aktifTd.length === 4 && duzMetin(aktifTd[0]) === 'Aktif' && duzMetin(pasifTd[0]) === 'Pasif' &&
+  ok(aktifTd.length === 5 && duzMetin(aktifTd[0]) === 'Aktif' && duzMetin(pasifTd[0]) === 'Pasif' &&
     duzMetin(aktifTd[1]) === '2 işyeri' && duzMetin(aktifTd[2]) === '1' &&
     duzMetin(pasifTd[1]) === '1 işyeri' && duzMetin(pasifTd[2]) === '1',
     'K11: durum rozeti (Aktif/Pasif) + işyeri erişimi ve ETKİN görevlendirme AYRI sütunlarda',

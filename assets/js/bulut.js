@@ -871,11 +871,14 @@
       var kalan = metin.slice(onek.length);
       if (kalan === '' || kalan.charAt(0) === '?') { return true; }
     }
-    /* FAZ-4.1: tek Edge Function yolu (`ekip-uye-ekle`). Tam eşleşme:
-       sorgu dizesi, ek yol parçası ya da başka bir fonksiyon adı kabul
-       edilmez. Böylece üye ekleme isteği de aynı Bearer + 401-yenileme
-       kapısından (`pilotIstekYenilemeli`) geçer. */
+    /* FAZ-4.1 / FAZ-4.3 / FAZ-4.4: üç Edge Function yolu — üye ekleme
+       (`ekip-uye-ekle`), üye listesi (`ekip-uye-listele`) ve üye güncelleme
+       (`ekip-uye-guncelle`). Tam eşleşme: sorgu dizesi, ek yol parçası ya da
+       başka bir fonksiyon adı kabul edilmez. Böylece ekip istekleri de aynı
+       Bearer + 401-yenileme kapısından (`pilotIstekYenilemeli`) geçer. */
     if (metin === PILOT_EKIP_YOLU) { return true; }
+    if (metin === PILOT_EKIP_LISTE_YOLU) { return true; }
+    if (metin === PILOT_EKIP_GUNCELLE_YOLU) { return true; }
     return false;
   }
 
@@ -2373,6 +2376,17 @@
      loglanmaz ve sunucu yanıtından geri OKUNMAZ.
      Pilot mod kapalıyken veya oturum yokken HİÇ istek oluşmaz (fail-closed). */
   var PILOT_EKIP_YOLU = '/functions/v1/ekip-uye-ekle';
+  /* FAZ-4.3: ekip üye listesi ucu (`ekip-uye-listele`). Liste ad soyad,
+     e-posta ve giriş bilgisi taşıdığı için ham tablo okuması yerine bu
+     sunucu ucundan gelir: rol/OSGB kapısı, sunucu tarafı birleştirme ve
+     PII süzgeci sunucudadır. Uç yayında değilse istemci güvenli geri
+     düşüşle (`pilotEkipListele`) ham tablo özetine döner. */
+  var PILOT_EKIP_LISTE_YOLU = '/functions/v1/ekip-uye-listele';
+  /* FAZ-4.4: ekip üyesi güncelleme ucu (`ekip-uye-guncelle`). Hedef üye
+     `hedef_user_id` ile bildirilir; `user_id` DOM'a ve `localStorage`a hiç
+     yazılmaz (yalnız bellekteki satır nesnesinden okunur). Yetki, OSGB
+     izolasyonu, rol kilidi ve denetim izi sunucudadır. */
+  var PILOT_EKIP_GUNCELLE_YOLU = '/functions/v1/ekip-uye-guncelle';
   var PILOT_EKIP_ROLLERI = ['yonetici', 'yetkili', 'goruntuleyici'];
   var PILOT_EKIP_NITELIKLERI = ['isgUzmani', 'isyeriHekimi', 'dsp'];
   var PILOT_EKIP_SINIFLARI = ['A', 'B', 'C'];
@@ -2490,6 +2504,98 @@
     });
   }
 
+  /* FAZ-4.4: güncelleme gövdesi — YALNIZ beyaz listedeki alanlar, 02 şemasına
+     uygun adlarla: `hedef_user_id`, `ad_soyad`, `rol`, `uzman_sinifi`,
+     `aktif`, `isyeri_idleri`. Parola, e-posta, `nitelik`, `belge_bitis` ve
+     `osgb_id` bu gövdeye HİÇ girmez: hedef OSGB çağıranın JWT'sinden
+     sunucuda belirlenir (istemci OSGB dayatamaz). Gönderilmeyen alan
+     "değişmiyor" demektir; boş paket (`hedef_user_id` dışında alan yok) `null`
+     döner ve istek HİÇ atılmaz. */
+  function pilotEkipGuncelleGovde(govde) {
+    if (!govde || typeof govde !== 'object' || Array.isArray(govde)) { return null; }
+    var hedef = String(govde.hedefUserId || '').trim().toLowerCase();
+    if (!PILOT_UUID_DESENI.test(hedef)) { return null; }
+    var paket = { hedef_user_id: hedef };
+    var alanSayisi = 0;
+    if (govde.adSoyad !== undefined && govde.adSoyad !== null) {
+      var adSoyad = typeof govde.adSoyad === 'string' ? govde.adSoyad.trim() : '';
+      if (adSoyad.length < 2 || adSoyad.length > 120) { return null; }
+      if (PILOT_EKIP_KONTROL.test(adSoyad)) { return null; }
+      paket.ad_soyad = adSoyad;
+      alanSayisi += 1;
+    }
+    if (govde.rol !== undefined && govde.rol !== null) {
+      var rol = String(govde.rol).trim();
+      if (PILOT_EKIP_ROLLERI.indexOf(rol) < 0) { return null; }
+      paket.rol = rol;
+      alanSayisi += 1;
+    }
+    /* `uzman_sinifi` sunucuda A|B|C ya da "değişmiyor" (null) kabul eder;
+       sınıfı TEMİZLEMEK bu uçtan mümkün değildir, bu yüzden boş değer gövdeye
+       hiç yazılmaz (sessiz null gönderimi `gecersiz_sinif` üretirdi). */
+    if (govde.uzmanSinifi !== undefined && govde.uzmanSinifi !== null) {
+      var sinif = String(govde.uzmanSinifi).trim().toUpperCase();
+      if (sinif) {
+        if (PILOT_EKIP_SINIFLARI.indexOf(sinif) < 0) { return null; }
+        paket.uzman_sinifi = sinif;
+        alanSayisi += 1;
+      }
+    }
+    if (govde.aktif !== undefined && govde.aktif !== null) {
+      if (typeof govde.aktif !== 'boolean') { return null; }
+      paket.aktif = govde.aktif;
+      alanSayisi += 1;
+    }
+    if (govde.isyeriIds !== undefined && govde.isyeriIds !== null) {
+      if (!Array.isArray(govde.isyeriIds)) { return null; }
+      var isyeriIds = [];
+      var gorulen = {};
+      for (var i = 0; i < govde.isyeriIds.length; i += 1) {
+        var kimlik = String(govde.isyeriIds[i] || '').trim().toLowerCase();
+        if (!PILOT_UUID_DESENI.test(kimlik) || gorulen[kimlik]) { return null; }
+        gorulen[kimlik] = true;
+        isyeriIds.push(kimlik);
+      }
+      if (!isyeriIds.length || isyeriIds.length > 50) { return null; }
+      paket.isyeri_idleri = isyeriIds;
+      alanSayisi += 1;
+    }
+    if (alanSayisi < 1) { return null; }
+    return paket;
+  }
+
+  /* Ekip üyesi güncelleme: POST /functions/v1/ekip-uye-guncelle.
+     Yol beyaz listede olduğu için istek aynı Bearer + 401-yenileme
+     kapısından (`pilotIstekYenilemeli`) geçer. Sunucu hata gövdesi
+     TAŞINMAZ (H.8-C): ret mesajı sabittir, yalnız HTTP durumu taşınır.
+     Dönüş: Promise<{ tamam, rol, uzmanSinifi, aktif, isyeriSayisi }>;
+     yanıt gövdesi beklenen biçimde değilse REDDEDER (fail-closed). */
+  function pilotEkipUyeGuncelle(govde) {
+    if (!pilotModu()) {
+      return Promise.reject(pilotGecersizHata('Pilot mod kapalı.', 'pilot_yok'));
+    }
+    var paket = pilotEkipGuncelleGovde(govde);
+    if (!paket) {
+      return Promise.reject(pilotGecersizHata('Üye bilgileri geçersiz.', 'ekip_gecersiz'));
+    }
+    return pilotIstekYenilemeli(PILOT_EKIP_GUNCELLE_YOLU, {
+      method: 'POST', body: paket
+    }).then(function (yanit) {
+      var g = (yanit && yanit.govde && typeof yanit.govde === 'object') ? yanit.govde : null;
+      if (!g || g.tamam !== true) {
+        throw pilotGecersizHata('Pilot yanıtı okunamadı.', 'govde');
+      }
+      var uye = (g.uye && typeof g.uye === 'object') ? g.uye : {};
+      return {
+        tamam: true,
+        rol: String(uye.rol || ''),
+        uzmanSinifi: uye.uzman_sinifi ? String(uye.uzman_sinifi) : '',
+        aktif: uye.aktif === true,
+        isyeriSayisi: Number(uye.isyeri_sayisi) || 0
+      };
+    });
+  }
+
   /* Pilot tablo okuması (STRICT): `pilotListele` dizi olmayan gövdeyi `[]`
      yapar; ekip ekranında "boş ekip" ile "okunamadı" KARIŞTIRILMAMALIDIR.
      Bu yüzden gövde dizi değilse okuma REDDEDİLİR (fail-closed) ve ekran
@@ -2583,6 +2689,83 @@
           gorevlendirmeSayisi: Number(gorev[anahtar]) || 0,
           /* Ad listesi kısadır (en çok 4 ad); tam sayı `isyeriSayisi`ndadır. */
           isyerleri: (adlar[anahtar] || []).slice(0, PILOT_EKIP_ISYERI_AD_SINIRI)
+        });
+      });
+      return { uyeler: liste };
+    });
+  }
+
+  /* ---------- FAZ-4.3: ekip üye listesi (Edge Function) ----------
+
+     `#ekip` ekranındaki OSGB ekibi tablosu ad soyad, e-posta, aktif/pasif
+     durum, rol/nitelik/sınıf, belge bitişi, işyeri adları ve ilk/son giriş
+     bilgisini `ekip-uye-listele` Edge Function'ından alır. Bu katman:
+       · gövdeyi kurar: `osgb_id` YALNIZ sistem yöneticisi için ve yalnız
+         geçerli uuid ise eklenir — osgbMuduru için gövde BOŞ gider (sunucu
+         gövdedeki değeri zaten OKUMAZ; hedef daima çağıranın kendi OSGB'si),
+       · isteği sabit yola `Authorization: Bearer <access_token>` + `apikey`
+         (publishable) ile gönderir, 401'de en fazla BİR kez token yeniler,
+       · sunucu yanıtından YALNIZ beyaz listedeki alanları alır: parola
+         özeti, token, oturum ya da `identities` gibi alanlar hiç OKUNMAZ,
+       · `user_id` değerini `userId` olarak YALNIZ bellekte taşır (Faz 4
+         güncelleme anahtarı); DOM'a ve `localStorage`'a yazılmaz.
+     Pilot mod kapalıyken HİÇ istek oluşmaz (fail-closed). */
+
+  /* İstek gövdesi: `osgb_id` kararı oturumdaki rolden gelir.
+       osgbMuduru      → `{}` (sunucu kendi OSGB'sini kullanır),
+       sistemYoneticisi → seçili OSGB bağlamı; bağlam yoksa oturumdaki OSGB
+                          kimliği (geçerli uuid ise). */
+  function pilotEkipListeGovde(osgbId) {
+    var paket = {};
+    var rol = '';
+    try {
+      var o = (ISG.yetki && typeof ISG.yetki.oturum === 'function') ? ISG.yetki.oturum() : null;
+      rol = o ? String(o.rol || '') : '';
+    } catch (hata) { rol = ''; }
+    if (rol !== 'sistemYoneticisi') { return paket; }
+    var kimlik = String((osgbId === undefined || osgbId === null) ? '' : osgbId).trim();
+    if (!kimlik) { kimlik = String(pilotOsgbKimligi() || '').trim(); }
+    if (PILOT_UUID_DESENI.test(kimlik)) { paket.osgb_id = kimlik.toLowerCase(); }
+    return paket;
+  }
+
+  /* Ekip üye listesi: POST /functions/v1/ekip-uye-listele.
+     Dönüş: Promise<{ uyeler: [...] }>. Yanıt gövdesi `uyeler` dizisi
+     değilse okuma REDDEDİLİR (fail-closed): ekran "boş ekip" yerine hata
+     durumunu gösterir. Alanlar sunucudan gelir; burada yalnız normalize
+     edilir ve sayısal/sınırlı biçime sokulur. */
+  function pilotEkipUyeListele(osgbId) {
+    if (!pilotModu()) {
+      return Promise.reject(pilotGecersizHata('Pilot mod kapalı.', 'pilot_yok'));
+    }
+    return pilotIstekYenilemeli(PILOT_EKIP_LISTE_YOLU, {
+      method: 'POST', body: pilotEkipListeGovde(osgbId)
+    }).then(function (yanit) {
+      var govde = (yanit && yanit.govde && typeof yanit.govde === 'object') ? yanit.govde : null;
+      if (!govde || !Array.isArray(govde.uyeler)) {
+        throw pilotGecersizHata('Pilot yanıtı okunamadı.', 'govde');
+      }
+      var liste = [];
+      govde.uyeler.forEach(function (uye) {
+        if (!uye || typeof uye !== 'object') { return; }
+        liste.push({
+          /* Faz 4 güncelleme anahtarı: yalnız BELLEKTE tutulur. */
+          userId: String(uye.user_id || ''),
+          adSoyad: String(uye.ad_soyad || ''),
+          eposta: String(uye.eposta || ''),
+          ilkGiris: String(uye.ilk_giris || ''),
+          sonGiris: String(uye.son_giris || ''),
+          rol: String(uye.rol || ''),
+          nitelik: uye.nitelik ? String(uye.nitelik) : '',
+          uzmanSinifi: uye.uzman_sinifi ? String(uye.uzman_sinifi) : '',
+          belgeBitis: uye.belge_bitis ? String(uye.belge_bitis).slice(0, 10) : '',
+          aktif: uye.aktif === true,
+          isyeriSayisi: Number(uye.isyeri_sayisi) || 0,
+          gorevlendirmeSayisi: Number(uye.gorevlendirme_sayisi) || 0,
+          isyerleri: Array.isArray(uye.isyerleri)
+            ? uye.isyerleri.filter(function (ad) { return typeof ad === 'string' && ad; })
+              .slice(0, PILOT_EKIP_ISYERI_AD_SINIRI)
+            : []
         });
       });
       return { uyeler: liste };
@@ -4220,10 +4403,17 @@
          `ayarlar.kurum` alanına eşitler (eşleşme yoksa temizler). Boş dizi
          "eşleşme yok" anlamına gelir: fail-closed temizlik. */
       kurumEsitle: pilotKurumEsitle,
-      /* FAZ-4.1: OSGB ekip yönetimi. `ekipUyeEkle` üyeyi `ekip-uye-ekle` Edge
-         Function'ına ekler (Bearer JWT, sabit yol); `ekipListele` kendi
-         OSGB'sinin üye özetini (rol/nitelik/işyeri sayısı) döndürür. */
+      /* FAZ-4.1 / FAZ-4.3: OSGB ekip yönetimi. `ekipUyeEkle` üyeyi
+         `ekip-uye-ekle` Edge Function'ına ekler (Bearer JWT, sabit yol);
+         `ekipUyeListele` üye listesini (ad soyad, e-posta, durum, rol,
+         işyeri adları, ilk/son giriş) `ekip-uye-listele` Edge Function'ından
+         okur; `ekipListele` uç yayında değilse kullanılan ham tablo özetidir
+         (ad/e-posta/user_id TAŞIMAZ). */
       ekipUyeEkle: pilotEkipUyeEkle,
+      ekipUyeListele: pilotEkipUyeListele,
+      /* FAZ-4.4: üye güncelleme (`ekip-uye-guncelle`). Hedef `user_id` bellekteki
+         satırdan gelir; gövde beyaz listeyle sınırlanır, hata gövdesi taşınmaz. */
+      ekipUyeGuncelle: pilotEkipUyeGuncelle,
       ekipListele: pilotEkipListele,
       /* Oturumdaki OSGB kimliği (`isg_uyelik.osgb_id`); pilot yansıma yoksa
          boş döner. Çağırandan ALINMAZ — yalnız görüntüleme/şekillendirme. */

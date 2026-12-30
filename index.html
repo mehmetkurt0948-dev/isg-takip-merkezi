@@ -14,7 +14,7 @@
   <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="assets/css/style.css?v=a4c8d4a8">
+  <link rel="stylesheet" href="assets/css/style.css?v=a7a401f2">
 </head>
 <body class="oturum-yok">
   <svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
@@ -547,6 +547,49 @@
       <div class="diyalog-eylem">
         <button type="button" class="dugme ikincil" data-kapat>Vazgeç</button>
         <button type="submit" class="dugme birincil">Üye ekle</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- FAZ-4.4: OSGB EKİP ÜYESİ DÜZENLE (pilot · Edge Function `ekip-uye-guncelle`) -->
+  <dialog class="diyalog" id="uyeDuzenleDiyalog" aria-labelledby="uyeDuzenleBaslik">
+    <form method="dialog" id="uyeDuzenleForm" novalidate>
+      <button type="button" class="diyalog-kapat" data-kapat aria-label="Kapat">
+        <svg class="ikon" aria-hidden="true"><use href="#i-close"></use></svg>
+      </button>
+      <p class="ustyazi">OSGB EKİBİ</p>
+      <h2 id="uyeDuzenleBaslik">Üye düzenle</h2>
+      <div class="form-izgara">
+        <label class="alan">
+          <span>Adı soyadı *</span>
+          <input type="text" name="adSoyad" id="uyeDuzenleAdSoyad" required maxlength="120" placeholder="Ad Soyad" autocomplete="off">
+        </label>
+        <label class="alan">
+          <span>Rol *</span>
+          <select name="rol" id="uyeDuzenleRol" aria-describedby="uyeDuzenleRolIpucu">
+            <option value="yonetici">Yönetici</option>
+            <option value="yetkili">Yetkili</option>
+            <option value="goruntuleyici">Görüntüleyici</option>
+          </select>
+          <small class="alan-ipucu" id="uyeDuzenleRolIpucu">Yetkili ve görüntüleyici rolleri sınırlı erişimlidir. Niteliği (İSG uzmanı, işyeri hekimi, DSP) tanımlı üyenin rolü bu ekrandan değiştirilemez.</small>
+        </label>
+        <div id="uyeDuzenleSinifAlani" hidden>
+          <label class="alan">
+            <span>Uzman sınıfı</span>
+            <select name="uzmanSinifi" id="uyeDuzenleUzmanSinifi" disabled>
+              <option value="">Seçin</option>
+              <option value="A">A sınıfı</option>
+              <option value="B">B sınıfı</option>
+              <option value="C">C sınıfı</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <p class="form-ipucu" id="uyeDuzenleBilgi">Bu ekranda yalnız ad soyad, rol ve uzman sınıfı güncellenir. E-posta, parola, nitelik, belge bitişi ve işyeri erişimi buradan değiştirilmez; durum değişikliği listedeki “Pasife al / Aktif et” düğmesiyle yapılır.</p>
+      <p class="form-uyari" id="uyeDuzenleUyari" role="alert" hidden></p>
+      <div class="diyalog-eylem">
+        <button type="button" class="dugme ikincil" data-kapat>Vazgeç</button>
+        <button type="submit" class="dugme birincil" id="uyeDuzenleGonder">Kaydet</button>
       </div>
     </form>
   </dialog>
@@ -1391,7 +1434,7 @@
   <script src="assets/js/depo.js?v=0e0b4955"></script>
   <script src="assets/js/bicim.js?v=df2337ea"></script>
   <script src="assets/js/bulut-kimlik.js?v=711254ae"></script>
-  <script src="assets/js/bulut.js?v=50b110be"></script>
+  <script src="assets/js/bulut.js?v=ec5303b3"></script>
   <script src="assets/js/yetki.js?v=ef18e2a1"></script>
   <script src="assets/js/saglik-takip.js?v=a950fcf8"></script>
   <script src="assets/js/saglik-toplu.js?v=b1ebc366"></script>
@@ -1401,9 +1444,9 @@
   <script src="assets/js/plan-toplu.js?v=200e3c61"></script>
   <script src="assets/js/sayfalar.js?v=8a2fffc6"></script>
   <script src="assets/js/sayfalar-kayit.js?v=a2fdd442"></script>
-  <script src="assets/js/sayfalar-rapor.js?v=f97962d1"></script>
+  <script src="assets/js/sayfalar-rapor.js?v=e9453565"></script>
   <script src="assets/js/giris.js?v=ce9d737d"></script>
-  <script src="assets/js/uygulama.js?v=eb759135"></script>
+  <script src="assets/js/uygulama.js?v=8f0c98fa"></script>
 </body>
 </html>
 

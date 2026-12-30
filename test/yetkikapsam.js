@@ -452,9 +452,10 @@ function kayitEkle(personelId, isyeriId, tarih) {
   ok(/kapsamınızda değil/.test(disaAktarimKapsamDisi), 'kapsam dışı işyeri için Excel kaynağı istenemiyor', disaAktarimKapsamDisi);
 
   /* 14) Onay modeli ve uzman sinifi esikleri korunuyor.
-     P0-A (2.30.0): varsayilan model artik `isyeri`. Yazma davranisi once
-     varsayilanla, sonra ACIKCA yazilan `rol` (bilincli geri donus) ile
-     sinanir; ayar bosaltilinca varsayilana dondugu dogrulanir. */
+     P0-A (2.30.0) + ASKİ 1 (8689450 / 85e5123): varsayilan model `isyeri`.
+     Tehlike sinifi esigini karsilayan gorevli uzman DOGRUDAN yazar; acikca
+     yazilan `rol` (bilincli geri donus) bu hakki elinden almaz, yalniz esigin
+     ALTINDAKI yazimi talebe dusurur. Ayar bosaltilinca varsayilana donulur. */
   girisYap(yonetici);
   ok(ISG.yetki.onayEsigi('Cok Tehlikeli').join(',') === 'A', 'çok tehlikeli eşiği A');
   ok(ISG.yetki.onayEsigi('Tehlikeli').join(',') === 'A,B', 'tehlikeli eşiği A/B');
@@ -465,8 +466,10 @@ function kayitEkle(personelId, isyeriId, tarih) {
   ok(ISG.yetki.yazmaModu('isyeri-2') === 'kapsam-disi', 'atandığı olmayan işyeri kapsam dışı');
   girisYap(yonetici);
   ISG.depo.ayarKaydet({ onayModeli: 'rol' });
+  ok(ISG.yetki.onayModeli() === 'rol', 'açık rol seçimi uyum modelini açıyor', ISG.yetki.onayModeli());
   girisYap(uzman);
-  ok(ISG.yetki.yazmaModu('isyeri-1') === 'talep', 'rol modeli (bilinçli geri dönüş) yazımı onaya gönderiyor');
+  ok(ISG.yetki.yazmaModu('isyeri-1') === 'dogrudan',
+    'rol modeli eşiği karşılayan uzmanı kuyruğa düşürmüyor (ASKİ 1)', ISG.yetki.yazmaModu('isyeri-1'));
   ok(ISG.yetki.yazmaModu('isyeri-2') === 'kapsam-disi', 'rol modelinde de işyeri sınırı korunuyor');
   girisYap(yonetici);
   ISG.depo.ayarKaydet({ onayModeli: 'isyeri' });

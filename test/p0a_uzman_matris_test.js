@@ -388,13 +388,20 @@ const gorHata = hataMetni(() => D.personelKaydet({
 ok(/Görüntüleyici/.test(gorHata) && !personelVar('6.3-10 Görüntüleyici'),
   '6.3-10) Görüntüleyici yazma denemesi reddedildi', gorHata);
 
-/* 11) Kendi talebini onaylama yasağı (rol modelinde her yazım taleptir). */
+/* 11) Kendi talebini onaylama yasağı. ASKİ 1 (8689450 / 85e5123 uyarlaması):
+   açık `rol` seçimi tehlike sınıfı eşiğini karşılayan GÖREVLİ uzmanı kuyruğa
+   düşürmez; talep üretmek için eşiğin ALTINDAKİ uzman kullanılır
+   (çok tehlikeli işyerinde B sınıfı uzman). */
 model('rol');
 oturum('ua1');
-ok(Y.yazmaModu('s-a-az') === 'talep', '6.3-11) rol modelinde A uzmanın yazımı talebe döner',
+ok(Y.yazmaModu('s-a-az') === 'dogrudan',
+  '6.3-11) ASKİ 1: rol modeli eşiği karşılayan A uzmanını kuyruğa düşürmüyor',
   Y.yazmaModu('s-a-az'));
+oturum('ub1');
+ok(Y.yazmaModu('s-b-cok') === 'talep', '6.3-11) rol modelinde eşik altı uzmanın yazımı talebe döner',
+  Y.yazmaModu('s-b-cok'));
 const kendiTalep = D.personelKaydet({
-  id: '', isyeriId: 's-a-az', adSoyad: '6.3-11 kendi talebi'
+  id: '', isyeriId: 's-b-cok', adSoyad: '6.3-11 kendi talebi'
 });
 ok(!!kendiTalep && kendiTalep.bekliyor === true && !personelVar('6.3-11 kendi talebi'),
   '6.3-11) talep oluştu, kayıt yazılmadı');
@@ -402,6 +409,7 @@ const kendiOnay = hataMetni(() => Y.talepOnayla(kendiTalep.id, 'kendi onayım'))
 ok(/Kendi oluşturduğunuz talebi onaylayamazsınız/.test(kendiOnay),
   '6.3-11) kendi talebini onaylama engellendi', kendiOnay);
 model('');
+oturum('ua1');
 ok(Y.yazmaModu('s-a-az') === 'dogrudan', '6.3-11) işyeri modeline dönüş: doğrudan yazma geri geldi',
   Y.yazmaModu('s-a-az'));
 

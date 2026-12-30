@@ -219,7 +219,11 @@
       surum: 4,
       olusturma: new Date().toISOString(),
       ayarlar: {
-        kurum: '', kullanici: '', gorev: '', yillikCalismaSaati: 2250, sonMevzuatKontrolu: ''
+        kurum: '', kullanici: '', gorev: '', yillikCalismaSaati: 2250, sonMevzuatKontrolu: '',
+        /* ASKİ 1: onay modeli varsayılanı iş kuralıdır (işyeri bazlı). Boş/eski
+           veride anahtar yoksa `ISG.yetki.onayModeli()` yine 'isyeri' döner;
+           burada açıkça yazılması yeni kurulumları belgeler. */
+        onayModeli: 'isyeri'
       },
       isyerleri: [], personel: [], egitimler: [], riskler: [], olaylar: [],
       dosyalar: [], belgeler: [], planlar: [], tespitler: [],

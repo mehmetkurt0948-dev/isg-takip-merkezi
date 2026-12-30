@@ -80,6 +80,13 @@
           düğmesine yönlendirilmez. Kurumu yönetebilen rol (Sistem Yöneticisi)
           yönlendirmeyi ve düğmeyi görmeye devam eder.
 
+   FAZ-4.4 (menü tazeliği) regresyonu:
+     T23) Bulut atamaları (`isg_uyelik_isyeri`) girişten SONRA geldiğinde yan
+          menüdeki veri ekranı düğmeleri kendiliğinden açılır; sayfa
+          yenileme (Ctrl+Shift+R) ya da ikinci giriş gerekmez. Atamalar
+          gelmeden bu düğmeler gizlidir; yetkisiz rolde yönetim ekranı
+          düğmeleri kapalı kalır.
+
    Çalıştırma: node test/p3_pilot_tablo_sync_test.js */
 const fs = require('fs');
 const path = require('path');
@@ -1506,6 +1513,54 @@ async function pilotGiris(kurulum) {
   ok(yoneticiSerit23.indexOf('belirtilmedi — "Kurum adını düzenle" ile girin') >= 0 &&
     /data-islem="kurum-duzenle"/.test(yoneticiSerit23),
     'T22b: kurumu yönetebilen rolde yönlendirme ve düğme korunuyor');
+
+  /* --- T23: FAZ-4.4 — bulut atamaları gelince yan menü kendiliğinden açılır
+     (Ctrl+Shift+R / yeniden giriş gerekmez). `isg_uyelik_isyeri` yanıtı
+     BİLİNÇLİ geciktirilir: `girisSonrasi()` içindeki `rolArayuzu()` atama
+     satırları gelmeden ÖNCE çalışır ve veri ekranı düğmelerini gizler;
+     atamalar gelince `pilotKapsamOkuTetikle()` → `pilotKapsamOku()` →
+     `isyeriEsitle` → `atamaEsitle` → `yenile()` akışı menü düğmelerini
+     tazelemelidir. */
+  const w23 = pencereKur();
+  w23.durum.uyelikSatirlari = [uyelik20('yetkili', { nitelik: 'isgUzmani', uzman_sinifi: 'A' })];
+  w23.durum.isyeriSatirlari = ikiIsyeri20;
+  w23.durum.isyeriAtamaSatirlari = [gecerliAtama20(ISYERI_UUID)];
+  const asilFetch23 = w23.pencere.fetch;
+  let atamaGecidi23 = null;
+  w23.pencere.fetch = function (adres, istek) {
+    if (atamaGecidi23 === null && String(adres).indexOf('/rest/v1/isg_uyelik_isyeri') >= 0) {
+      /* modern-web-guidance (js.md §2): dışarıdan çözülen promise kapısı
+         `Promise.withResolvers()` ile kurulur (Node >= 22). */
+      const gecit = Promise.withResolvers();
+      atamaGecidi23 = gecit;
+      return gecit.promise.then(function () { return asilFetch23(adres, istek); });
+    }
+    return asilFetch23(adres, istek);
+  };
+  const menu23 = function (sayfa) {
+    const dugme = w23.doc.querySelector('.menu-oge[data-sayfa="' + sayfa + '"]');
+    return dugme ? (dugme.hidden === true) : null;
+  };
+  const veriEkranlari23 = ['panel', 'personel', 'dosyalar', 'plan'];
+  formuGonder(w23.pencere, 'pilot@test.local', 'dogru-sifre');
+  for (let i = 0; i < 40 && atamaGecidi23 === null; i += 1) { await bekle(20); }
+  await bekle(80);
+  ok(atamaGecidi23 !== null && w23.ISG.yetki.atamaYok() === true &&
+    veriEkranlari23.every(function (s) { return menu23(s) === true; }),
+    'T23: atama satırları gelmeden veri ekranı menü düğmeleri gizli',
+    JSON.stringify({ gizli: veriEkranlari23.map(menu23), atamaYok: w23.ISG.yetki.atamaYok() }));
+  if (atamaGecidi23) { atamaGecidi23.resolve(); }
+  await bekle(280);
+  ok(w23.ISG.yetki.atamaYok() === false &&
+    veriEkranlari23.every(function (s) { return menu23(s) === false; }),
+    'T23: bulut atamaları gelince menü düğmeleri kendiliğinden açıldı (yeniden giriş yok)',
+    JSON.stringify({ gizli: veriEkranlari23.map(menu23), atamaYok: w23.ISG.yetki.atamaYok() }));
+  ok(menu23('isyerleri') === true && menu23('ekip') === true && menu23('sistem') === true,
+    'T23: yetkisiz rolde yönetim ekranı düğmeleri kapalı kaldı',
+    JSON.stringify({ isyerleri: menu23('isyerleri'), ekip: menu23('ekip'), sistem: menu23('sistem') }));
+  ok(/var secimTemizlendi = kapsamSeciminiDogrula\(\);\s*rolArayuzu\(\);\s*if \(kurumDegisti \|\| secimTemizlendi \|\| ekDegisim\) \{ ciz\(\); \}/
+    .test(uygulamaKaynak),
+    'T23: kaynak sözleşmesi — `yenile()` menüyü `ciz()`ten önce tazeler');
 
   console.log(process.exitCode ? 'SONUC: FAIL' : 'SONUC: PASS');
   hepsiniKapat();

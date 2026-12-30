@@ -922,13 +922,16 @@
   }
 
   /* ---------- Onay yetkisi motoru ----------
-     İki katman vardır:
-       1) `ayarlar.onayModeli === 'isyeri'` (VARSAYILAN): işyeri bazlı model —
-          tek aktif uzman doğrudan yazar; çok uzmanlı işyerinde tehlike sınıfına
-          uygun sınıftaki uzman(lar) doğrudan yazar ve onay yetkilisidir; uygun
-          uzman yoksa talep "yetkili eksik" durumunda bekler.
-       2) `ayarlar.onayModeli === 'rol'` (bilinçli GERİ DÖNÜŞ): yönetici doğrudan
-          yazar, diğer yazarların değişikliği talebe dönüşür.
+     Onay kararı her zaman işyeri bazındadır (A′). `ayarlar.onayModeli` yalnız
+     "onay tarafı"nın nasıl raporlanacağını belirtir:
+       'isyeri' (VARSAYILAN): tek aktif uzman doğrudan yazar; çok uzmanlı
+         işyerinde tehlike sınıfına uygun sınıftaki uzman(lar) doğrudan yazar ve
+         onay yetkilisidir; uygun uzman yoksa talep "yetkili eksik" bekler.
+       'rol' (yalnız açıkça seçilirse, geriye dönük uyum): sınıf eşiğini
+         karşılayan uzman yine doğrudan yazar; onay yetkilisi eksik uyarıları
+         üretilmez, eşiğin ALTINDAKİ yazarların değişikliği talebe dönüşür.
+     Anahtar hiç yazılmamışsa, boşsa ya da tanınmayan bir değer taşıyorsa
+     işyeri modeli geçerlidir: eksik yapılandırma iş kuralını gevşetemez.
 
      DOĞRUDAN YAZMA ile ONAY KARARI AYRI LİSTELERDİR (#1 düzeltmesi):
        · `yazanlar`    → tehlike sınıfı eşiğini karşılayan görevlendirilmiş
@@ -940,22 +943,26 @@
      yetkilisi olarak sabitlenince, yeterliliği bulunan A sınıfı `yetkili` uzman
      yetkisi elinden alınmış gibi gereksiz yere onay kuyruğuna düşüyordu.
 
-     P0-A: eskiden varsayılan `rol` modeliydi; bu yüzden gerekli uzmanlık
-     sınıfına sahip tek uzman bile onay kuyruğuna düşüyordu. Artık işyeri
-     modeli varsayılandır ve `rol` değeri AÇIKÇA yazılarak eski davranışa
-     dönülür (geri dönüş yolu korunur). Eksik ya da tanınmayan ayar değeri
-     işyeri modeline düşer: eksik veri "bütün uzmanlar onaya" davranışına yol
-     AÇMAZ. Model yalnız onay/yazma yolunu belirler; veri erişim kapsamını
-     değiştirmez. */
+     P0-A + ASKİ 1: bir zamanlar anahtar hiç yazılmadığında model `rol`
+     sayılıyordu; bu yüzden gerekli uzmanlık sınıfına sahip görevli uzman bile
+     onay kuyruğuna düşüyordu. Artık işyeri modeli varsayılandır ve eksik /
+     tanınmayan ayar değeri iş kuralına çözülür: eksik veri "bütün uzmanlar
+     onaya" davranışına yol AÇMAZ. Açıkça `rol` yazılsa bile eşiği karşılayan
+     görevli uzman DOĞRUDAN yazar (bkz. `yazmaModu` sırası); `rol` yalnız
+     eşiğin ALTINDAKİ yazarların değişikliğini talebe dönüştürür ve "yetkili
+     eksik" durumu üretmez. Model yalnız onay/yazma yolunu belirler; veri
+     erişim kapsamını değiştirmez. */
 
   var VARSAYILAN_ONAY_MODELI = 'isyeri';
-  var ONAY_MODELLERI = { isyeri: 1, rol: 1 };
 
   function onayModeli() {
     var ayarlar = (D.al() || {}).ayarlar || {};
-    var deger = String(ayarlar.onayModeli || '').trim();
-    if (ONAY_MODELLERI[deger]) { return deger; }
-    return VARSAYILAN_ONAY_MODELI;
+    /* ASKİ 1 (8689450 / 85e5123 uyarlaması): değer büyük/küçük harf ve boşluk
+       duyarsız okunur; YALNIZ açık 'rol' seçimi geriye dönük uyum modunu açar.
+       Boş, eksik ya da tanınmayan değer iş kuralına (işyeri modeli) çözülür. */
+    var deger = String(ayarlar.onayModeli == null ? '' : ayarlar.onayModeli)
+      .toLocaleLowerCase('tr-TR').trim();
+    return deger === 'rol' ? 'rol' : VARSAYILAN_ONAY_MODELI;
   }
 
   function onayEsigi(tehlikeSinifi) {
@@ -1528,16 +1535,18 @@
        'kapsam-disi' döndürür; kısayol artık yanıltıcı 'dogrudan' üretemez. */
     if (rol.yonetir) { return 'dogrudan'; }
     var durum = onayDurumu(isyeriId);
-    /* Bilinçli geri dönüş: `rol` modelinde bütün yazımlar talebe dönüşür. */
-    if (onayModeli() !== 'isyeri') { return 'talep'; }
-    /* P0-A + #1 düzeltmesi: tehlike sınıfı eşiğini karşılayan görevlendirilmiş uzman
-       KENDİ yetkisi kapsamındaki değişikliği doğrudan yapar. Doğrudan yazma
-       listesi (`yazanIdler`) onay yetkilisi listesinden AYRIDIR: sabit onay
-       yetkilisi seçimi yalnız "talebe kim karar verir" sorusunu daraltır,
-       yeterliliği bulunan uzmanın doğrudan yazmasını engellemez. Görevlendirme,
+    /* ASKİ 1 (8689450 / 85e5123 uyarlaması): doğrudan yazma kararı
+       `yazanIdler` listesinden verilir ve onay modeli yapılandırmasından ÖNCE
+       gelir. Böylece eksik/yanlış/eski bir `ayarlar.onayModeli` değeri, tehlike
+       sınıfı eşiğini karşılayan görevli uzmanın doğrudan yazma hakkını elinden
+       alamaz. Liste onay yetkilisi listesinden AYRIDIR: sabit onay yetkilisi
+       seçimi yalnız "talebe kim karar verir" sorusunu daraltır. Görevlendirme,
        kurum ve sınıf koşulları aynen aranır (2.30.0'daki "tek uzman" kısayolu
        geri getirilmedi); veri erişimi yukarıdaki kapsam kontrolünde sınanır. */
     if (durum.yazanIdler.indexOf(String(o.kullaniciId)) >= 0) { return 'dogrudan'; }
+    /* Açıkça `rol` seçilmişse (geriye dönük uyum) eşiği karşılamayan yazarın
+       değişikliği talebe dönüşür; "yetkili eksik" durumu üretilmez. */
+    if (onayModeli() !== 'isyeri') { return 'talep'; }
     /* İşyerinde yetkili bir uzman var: talep onay kuyruğuna girer. */
     if (durum.onaylayanlar.length) { return 'talep'; }
     /* Yetkili uzman yok: mevcut "yetkili eksik" davranışı korunur. */

@@ -3051,6 +3051,8 @@
       if (kapanan && kapanan.id === 'planTopluDiyalog') { UI.planToplu = null; }
       if (kapanan && kapanan.id === 'planTopluSilDiyalog') { UI.planSil = null; }
       if (kapanan && kapanan.id === 'saglikTopluDiyalog') { UI.saglikToplu = null; }
+      /* FAZ-4.4: kapatılan düzenleme diyaloğunun hedefi bellekte tutulmaz. */
+      if (kapanan && kapanan.id === 'uyeDuzenleDiyalog') { UI.pilotEkipDuzenle = null; }
       diyalogKapat(kapanan);
       return;
     }
@@ -3104,6 +3106,11 @@
       /* Oturum */
       case 'oturum-kapat':
         onayIste('Oturum kapatılsın mı?', 'Bu cihazdaki oturum sonlandırılacak. Devam etmek için yeniden giriş yapmanız gerekir.', function () {
+          /* FAZ-4.4: oturum kapanırken açık düzenleme hedefi (bellekteki
+             `user_id`) ve ekip listesi bırakılmaz. */
+          UI.pilotEkipDuzenle = null;
+          UI.pilotEkip = [];
+          UI.pilotEkipYuklendi = false;
           if (ISG.giris && typeof ISG.giris.cikis === 'function') { ISG.giris.cikis(); return; }
           if (ISG.yetki) { ISG.yetki.oturumKapat(); }
           try { global.location.reload(); } catch (hata) { /* yok say */ }
@@ -3777,6 +3784,15 @@
       case 'ekip-uye-ekle':
         uyeEkleAc();
         break;
+      /* FAZ-4.4: pilot ekip satır işlemleri. Düğme YALNIZ satır sırası taşır
+         (`data-ekip-sira`); hedef `user_id` DOM'a yazılmaz, bellekteki
+         `ISG.ui.pilotEkip` satırından çözülür. */
+      case 'ekip-uyesi-duzenle':
+        uyeDuzenleAc(dugme.getAttribute('data-ekip-sira'));
+        break;
+      case 'ekip-uyesi-durum':
+        uyeDurumDegistir(dugme.getAttribute('data-ekip-sira'));
+        break;
       case 'kullanici-duzenle':
         kullaniciAc(id);
         break;
@@ -4148,6 +4164,13 @@
   UI.pilotEkip = [];
   UI.pilotEkipHata = '';
   UI.pilotEkipYuklendi = false;
+  /* FAZ-4.3: liste ham tablo okumasına (geri düşüş) düştüyse true; ekran
+     bunu bilgi notuyla söyler (ad/e-posta/giriş bilgisi sunucu ucundan gelir). */
+  UI.pilotEkipGeriDusus = false;
+  /* FAZ-4.4: açık düzenleme diyaloğunun hedefi (BELLEKTE; `userId` DOM'a ve
+     kalıcı kayda hiç yazılmaz). Diyalog kapanınca, oturum değişince ve kayıt
+     başarılı olunca temizlenir. */
+  UI.pilotEkipDuzenle = null;
 
   /* Ekip üye ekleme kapısı: pilot mod + açık pilot oturum + dar ekip kapısı
      (`yetki.js ekipKapisi()`). Üçünden biri yoksa form açılmaz, istek de
@@ -4158,6 +4181,18 @@
     if (!pilot || typeof pilot.modu !== 'function' || pilot.modu() !== true) { return false; }
     if (typeof pilot.oturumVar === 'function' && pilot.oturumVar() !== true) { return false; }
     if (typeof pilot.ekipUyeEkle !== 'function') { return false; }
+    return typeof ISG.yetki.ekipKapisi === 'function' && ISG.yetki.ekipKapisi() === true;
+  }
+
+  /* FAZ-4.4: güncelleme kapısı — ekleme kapısıyla AYNI üç koşul, ancak
+     `ekipUyeGuncelle` ucu istemcide yoksa da kapalıdır. Biri yoksa diyalog
+     açılmaz, durum düğmesi istek ATMaz (fail-closed). */
+  function pilotEkipGuncellenebilir() {
+    var b = ISG.bulut;
+    var pilot = b && b.pilot;
+    if (!pilot || typeof pilot.modu !== 'function' || pilot.modu() !== true) { return false; }
+    if (typeof pilot.oturumVar === 'function' && pilot.oturumVar() !== true) { return false; }
+    if (typeof pilot.ekipUyeGuncelle !== 'function') { return false; }
     return typeof ISG.yetki.ekipKapisi === 'function' && ISG.yetki.ekipKapisi() === true;
   }
 
@@ -4355,10 +4390,225 @@
     });
   }
 
+  /* FAZ-4.4: satır SIRASINDAN ekip üyesi (DOM'dan kimlik okunmaz; düğme
+     yalnız sıra taşır, hedef `user_id` bellekteki satırdan gelir). Sıra
+     geçersizse `null` döner ve istek atılmaz. */
+  function pilotEkipUyesiBul(sira) {
+    var liste = Array.isArray(UI.pilotEkip) ? UI.pilotEkip : [];
+    var n = Number(sira);
+    if (!isFinite(n) || n < 0 || n >= liste.length) { return null; }
+    var uye = liste[Math.floor(n)];
+    return (uye && typeof uye === 'object') ? uye : null;
+  }
+
+  /* Yönetim rolleri (`osgbMuduru`, `sistemYoneticisi`) bu uçtan düzenlenemez:
+     sunucu `hedef_kilitli` der. Düğme zaten çizilmez; kapı burada da var. */
+  function pilotEkipUyesiYonetimRoluMu(uye) {
+    return ['osgbMuduru', 'sistemYoneticisi'].indexOf(String((uye && uye.rol) || '')) >= 0;
+  }
+
+  /* Diyalog alanlarını satıra göre açar/kilitler. Uzman sınıfı yalnız
+     `nitelik === isgUzmani` üyede açıktır; niteliği tanımlı üyenin rolü bu
+     ekrandan DEĞİŞTİRİLEMEZ (sunucu `rol_degistirilemez` der), alan kilitlenir. */
+  function uyeDuzenleAlanlari(uye) {
+    var form = el('uyeDuzenleForm');
+    if (!form || !form.elements) { return; }
+    var nitelik = String((uye && uye.nitelik) || '');
+    var sinifAcik = nitelik === 'isgUzmani';
+    var sinifAlani = el('uyeDuzenleSinifAlani');
+    if (sinifAlani) { sinifAlani.hidden = !sinifAcik; }
+    if (form.elements.uzmanSinifi) {
+      form.elements.uzmanSinifi.disabled = !sinifAcik;
+      if (!sinifAcik) { form.elements.uzmanSinifi.value = ''; }
+    }
+    if (form.elements.rol) { form.elements.rol.disabled = nitelik !== ''; }
+  }
+
+  function uyeDuzenleAlanHata(form, alanAdi, mesaj) {
+    uyariGoster('uyeDuzenleUyari', mesaj);
+    var alan = form && form.elements ? form.elements[alanAdi] : null;
+    if (!alan) { return; }
+    alan.setAttribute('aria-invalid', 'true');
+    if (typeof alan.focus === 'function') {
+      try { alan.focus(); } catch (hata) { /* yok say */ }
+    }
+  }
+
+  /* Düzenleme diyaloğunu açar. Güvenli geri düşüş listesinde (ham tablo
+     okuması, `user_id` yok) ve yönetim rolü satırlarında açılmaz. */
+  function uyeDuzenleAc(sira) {
+    var form = el('uyeDuzenleForm');
+    if (!form || !form.elements) { return; }
+    if (!pilotEkipGuncellenebilir()) {
+      B.bildir('Üye düzenleme yalnız pilot modda ve yetkili hesaplarla kullanılabilir.', 'uyari');
+      return;
+    }
+    var uye = pilotEkipUyesiBul(sira);
+    var hedefId = String((uye && uye.userId) || '').trim();
+    if (UI.pilotEkipGeriDusus === true || !uye || !UYE_EKLE_UUID.test(hedefId)) {
+      B.bildir('Üye bulunamadı; listeyi yenileyin.', 'uyari');
+      return;
+    }
+    if (pilotEkipUyesiYonetimRoluMu(uye)) {
+      B.bildir('Yönetim rolündeki hesaplar bu ekrandan düzenlenemez.', 'uyari');
+      return;
+    }
+    UI.pilotEkipDuzenle = {
+      sira: Number(sira),
+      userId: hedefId,
+      adSoyad: String(uye.adSoyad || ''),
+      rol: String(uye.rol || ''),
+      nitelik: String(uye.nitelik || ''),
+      uzmanSinifi: String(uye.uzmanSinifi || ''),
+      aktif: uye.aktif === true
+    };
+    form.reset();
+    if (form.elements.adSoyad) { form.elements.adSoyad.value = UI.pilotEkipDuzenle.adSoyad; }
+    if (form.elements.rol) { form.elements.rol.value = UI.pilotEkipDuzenle.rol; }
+    if (form.elements.uzmanSinifi) {
+      form.elements.uzmanSinifi.value = UI.pilotEkipDuzenle.uzmanSinifi;
+    }
+    uyeDuzenleAlanlari(uye);
+    uyariGoster('uyeDuzenleUyari', '');
+    alanUyariTemizle(form);
+    diyalogAc(el('uyeDuzenleDiyalog'), form.elements.adSoyad);
+  }
+
+  /* Kaydetme: YALNIZ DEĞİŞEN alanlar gövdeye girer (sunucu boş gövdeyi
+     `degisiklik_yok` ile reddeder; hiçbir şey değişmediyse istek HİÇ
+     atılmaz). `uzman_sinifi` sunucuda TEMİZLENEMEZ; boş değer gövdeye hiç
+     yazılmaz. `isyeri_idleri`, `osgb_id`, e-posta, parola, nitelik ve belge
+     bitişi bu ekrandan GÖNDERİLMEZ. */
+  function uyeDuzenleKaydet(form) {
+    alanUyariTemizle(form);
+    uyariGoster('uyeDuzenleUyari', '');
+    if (!pilotEkipGuncellenebilir()) {
+      uyariGoster('uyeDuzenleUyari',
+        'Üye düzenleme yalnız pilot modda ve yetkili hesaplarla kullanılabilir.');
+      return;
+    }
+    var duzenle = UI.pilotEkipDuzenle;
+    if (!duzenle || !duzenle.userId) {
+      uyariGoster('uyeDuzenleUyari', 'Düzenlenecek üye bulunamadı; listeyi yenileyin.');
+      return;
+    }
+    var adSoyad = String(form.elements.adSoyad ? form.elements.adSoyad.value : '').trim();
+    if (adSoyad.length < 2 || adSoyad.length > 120) {
+      uyeDuzenleAlanHata(form, 'adSoyad', 'Ad soyad 2–120 karakter olmalı.');
+      return;
+    }
+    var govde = { hedefUserId: duzenle.userId };
+    var degisti = false;
+    if (adSoyad !== duzenle.adSoyad) { govde.adSoyad = adSoyad; degisti = true; }
+    /* Niteliği tanımlı üyenin rolü kilitlidir; form değeri yok sayılır. */
+    var rol = (duzenle.nitelik === '')
+      ? String(form.elements.rol ? form.elements.rol.value : '')
+      : duzenle.rol;
+    if (rol && rol !== duzenle.rol) { govde.rol = rol; degisti = true; }
+    if (duzenle.nitelik === 'isgUzmani') {
+      var sinif = String(form.elements.uzmanSinifi ? form.elements.uzmanSinifi.value : '')
+        .trim().toUpperCase();
+      if (['A', 'B', 'C'].indexOf(sinif) < 0) {
+        uyeDuzenleAlanHata(form, 'uzmanSinifi', 'İSG uzmanı için uzman sınıfı (A/B/C) seçin.');
+        return;
+      }
+      if (sinif !== duzenle.uzmanSinifi) { govde.uzmanSinifi = sinif; degisti = true; }
+    }
+    if (!degisti) {
+      uyariGoster('uyeDuzenleUyari',
+        'Değişiklik yok: ad soyad, rol veya uzman sınıfı alanlarından birini güncelleyin.');
+      return;
+    }
+    var pilot = ISG.bulut.pilot;
+    var dugme = form.querySelector('button[type="submit"]');
+    if (dugme) { dugme.disabled = true; }
+    var bitir = function () { if (dugme) { dugme.disabled = false; } };
+    pilot.ekipUyeGuncelle(govde).then(function (sonuc) {
+      bitir();
+      if (!sonuc || sonuc.tamam !== true) {
+        uyariGoster('uyeDuzenleUyari', 'Üye güncellenemedi; lütfen yeniden deneyin.');
+        return null;
+      }
+      UI.pilotEkipDuzenle = null;
+      diyalogKapat(el('uyeDuzenleDiyalog'));
+      B.bildir('Üye güncellendi: ' + adSoyad + '.', 'basari');
+      return pilotEkipListesiYenile(true);
+    }, function (hata) {
+      bitir();
+      var metin = (typeof pilot.hataMetni === 'function')
+        ? pilot.hataMetni(hata) : 'Üye güncellenemedi; lütfen yeniden deneyin.';
+      uyariGoster('uyeDuzenleUyari', metin);
+      return null;
+    });
+  }
+
+  /* Durum düğmesi (Pasife al / Aktif et): onaydan sonra YALNIZ `aktif` alanı
+     gönderilir. `aktif`, OSGB üyeliğinin (`isg_uyelik`) etkinlik bayrağıdır;
+     pasif üye ekip listesinde pasif görünür ve çağıran kapısında etkin
+     sayılmaz. İşlem sunucuda denetim izine yazılır. */
+  function uyeDurumDegistir(sira) {
+    if (!pilotEkipGuncellenebilir()) {
+      B.bildir('Üye durumu yalnız pilot modda ve yetkili hesaplarla değiştirilebilir.', 'uyari');
+      return;
+    }
+    var uye = pilotEkipUyesiBul(sira);
+    var hedefId = String((uye && uye.userId) || '').trim();
+    if (UI.pilotEkipGeriDusus === true || !uye || !UYE_EKLE_UUID.test(hedefId)) {
+      B.bildir('Üye bulunamadı; listeyi yenileyin.', 'uyari');
+      return;
+    }
+    if (pilotEkipUyesiYonetimRoluMu(uye)) {
+      B.bildir('Yönetim rolündeki hesapların durumu bu ekrandan değiştirilemez.', 'uyari');
+      return;
+    }
+    var yeniAktif = uye.aktif !== true;
+    var ad = String(uye.adSoyad || 'Üye');
+    onayIste(
+      yeniAktif ? 'Üye yeniden etkinleştirilsin mi?' : 'Üye pasife alınsın mı?',
+      yeniAktif
+        ? ad + ' için OSGB üyeliği yeniden etkin olacak; üye ekip listesinde etkin görünür.'
+        : ad + ' için OSGB üyeliği pasif olacak; üye ekip listesinde pasif görünür ve ' +
+          'çağıran kapısında etkin sayılmaz. İşlem denetim izine yazılır.',
+      function () { uyeDurumKaydet(hedefId, yeniAktif, ad); },
+      yeniAktif ? 'Aktif et' : 'Pasife al');
+  }
+
+  function uyeDurumKaydet(hedefId, yeniAktif, ad) {
+    if (!pilotEkipGuncellenebilir()) {
+      B.bildir('Üye durumu yalnız pilot modda ve yetkili hesaplarla değiştirilebilir.', 'uyari');
+      return;
+    }
+    var pilot = ISG.bulut.pilot;
+    pilot.ekipUyeGuncelle({ hedefUserId: hedefId, aktif: yeniAktif === true }).then(function (sonuc) {
+      if (!sonuc || sonuc.tamam !== true) {
+        B.bildir('Üye durumu değiştirilemedi; lütfen yeniden deneyin.', 'hata');
+        return null;
+      }
+      B.bildir(ad + (yeniAktif ? ' etkinleştirildi.' : ' pasife alındı.'), 'basari');
+      return pilotEkipListesiYenile(true);
+    }, function (hata) {
+      var metin = (typeof pilot.hataMetni === 'function')
+        ? pilot.hataMetni(hata) : 'Üye durumu değiştirilemedi; lütfen yeniden deneyin.';
+      B.bildir(metin, 'hata');
+      return null;
+    });
+  }
+
   /* Pilot ekip listesini buluttan okur (`ISG.ui.pilotEkip`). Yalnız dar
      ekip kapısı açıkken ve pilot oturumda çalışır; aynı anda tek istek
-     vardır (çift çizim ikinci GET üretmez). Liste değiştiyse ve #ekip
+     vardır (çift çizim ikinci istek üretmez). Liste değiştiyse ve #ekip
      ekranı açıksa bir kez yeniden çizilir.
+
+     KAYNAK (FAZ-4.3): birincil kaynak `ekip-uye-listele` Edge Function'ıdır
+     (`pilot.ekipUyeListele`): ad soyad, e-posta, durum, rol/nitelik/sınıf,
+     belge bitişi, işyeri adları ve ilk/son giriş bilgisi rol/OSGB kapısı ve
+     PII süzgeciyle SUNUCUDAN gelir.
+
+     GÜVENLİ GERİ DÜŞÜŞ: uç yayında değilse (HTTP 404) ya da sunucuya hiç
+     ulaşılamıyorsa (ağ hatası) mevcut ham tablo okuması (`pilot.ekipListele`)
+     kullanılır ve ekranda bilgi notu çizilir (`UI.pilotEkipGeriDusus`).
+     Sunucu kararları (401/403/400/5xx) ve zaman aşımı geri düşüşe YOL AÇMAZ;
+     sabit hata metniyle gösterilir.
 
      HATA DURUMU (sessiz boşluk yasağı): okuma başarısız olursa liste BOŞ
      SAYILMAZ. `UI.pilotEkipHata` güvenli hata metnini taşır, `pilotEkipYuklendi`
@@ -4366,29 +4616,96 @@
      düğmesi gösterir. Metin `pilot.hataMetni`den gelir; sunucu gövdesi ya da
      ham `message` basılmaz. Hata varken çizim başına yeni istek ATILMAZ
      (otomatik yeniden deneme döngüsü yok); kullanıcı `Yenile` ile zorlar. */
+  /* Hedef OSGB (FAZ-4.3): sistem yöneticisi için SEÇİLİ OSGB bağlamı; bağlam
+     yoksa boş döner ve bulut katmanı oturumdaki OSGB kimliğine düşer.
+     osgbMuduru için bağlam zaten yoktur; bulut katmanı gövdeye `osgb_id`
+     KOYMAZ ve sunucu kendi OSGB'sini kullanır. */
+  function pilotEkipHedefOsgbId() {
+    var baglam = null;
+    try {
+      baglam = (ISG.yetki && typeof ISG.yetki.osgbKapsam === 'function')
+        ? ISG.yetki.osgbKapsam() : null;
+    } catch (hata) { baglam = null; }
+    if (!baglam || typeof baglam !== 'object') { return ''; }
+    var kimlik = String(baglam.id || '').trim();
+    return UYE_EKLE_UUID.test(kimlik) ? kimlik : '';
+  }
+
+  /* Geri düşüş kararı: YALNIZ "uç yok / erişilemedi" (HTTP 404 ya da ağ
+     hatası, ya da bu istemci sürümünde uç çağrısı hiç yok). Sunucu kararları
+     (401/403/400/5xx) ve zaman aşımı geri düşüşe yol AÇMAZ. */
+  function pilotEkipGeriDususGerekliMi(hata) {
+    if (!hata || typeof hata !== 'object') { return false; }
+    var tur = String(hata.tur || '');
+    if (tur === 'ag' || tur === 'uc_yok') { return true; }
+    if (tur !== 'http') { return false; }
+    return Number(hata.durum || hata.kod || 0) === 404;
+  }
+
+  function pilotEkipUcYokHatasi() {
+    var hata = new Error('Ekip listesi uç noktası bu istemciyle kullanılamıyor.');
+    hata.tur = 'uc_yok';
+    return hata;
+  }
+
+  /* Başarılı okumayı arayüze yazar (tek yer). `geriDususMu` true ise liste
+     ham tablo okumasından gelmiştir; ekran bilgi notu çizer. */
+  function pilotEkipListesiUygula(sonuc, geriDususMu) {
+    var yeni = (sonuc && Array.isArray(sonuc.uyeler)) ? sonuc.uyeler : [];
+    var geriDusus = geriDususMu === true;
+    var degisti = JSON.stringify(UI.pilotEkip || []) !== JSON.stringify(yeni) ||
+      UI.pilotEkipHata !== '' || UI.pilotEkipGeriDusus !== geriDusus;
+    UI.pilotEkip = yeni;
+    UI.pilotEkipHata = '';
+    UI.pilotEkipGeriDusus = geriDusus;
+    UI.pilotEkipYuklendi = true;
+    if (degisti && aktifSayfa() === 'ekip') { ciz(); }
+    return sonuc;
+  }
+
+  /* Okuma hatasını güvenli metne çevirir (tek yer): sunucu gövdesi ya da ham
+     `message` basılmaz; metin `pilot.hataMetni`den gelir. */
+  function pilotEkipHataUygula(hata) {
+    var metin = (typeof ISG.bulut.pilot.hataMetni === 'function')
+      ? ISG.bulut.pilot.hataMetni(hata)
+      : 'Ekip listesi okunamadı; lütfen yeniden deneyin.';
+    var degisti = UI.pilotEkipHata !== metin || UI.pilotEkipYuklendi !== false;
+    UI.pilotEkipHata = metin;
+    UI.pilotEkipYuklendi = false;
+    if (degisti && aktifSayfa() === 'ekip') { ciz(); }
+  }
+
   function pilotEkipListesiYenile(zorla) {
-    if (!pilotEkipKullanilabilir()) { return Promise.resolve(null); }
+    /* FAZ-4.4: liste yenileme, ekleme kapısı KAPALI olsa bile güncelleme
+       kapısı açıksa çalışır (güncelleme sonrası tazeleme aynı ekranın
+       parçasıdır); iki kapı da kapalıysa istek atılmaz. */
+    if (!pilotEkipKullanilabilir() && !pilotEkipGuncellenebilir()) {
+      return Promise.resolve(null);
+    }
     if (pilotEkipIstegi && !zorla) { return pilotEkipIstegi; }
-    pilotEkipIstegi = ISG.bulut.pilot.ekipListele().then(function (sonuc) {
+    var pilot = ISG.bulut.pilot;
+    var anaOkuma = (typeof pilot.ekipUyeListele === 'function')
+      ? pilot.ekipUyeListele(pilotEkipHedefOsgbId())
+      : Promise.reject(pilotEkipUcYokHatasi());
+    pilotEkipIstegi = anaOkuma.then(function (sonuc) {
       pilotEkipIstegi = null;
-      var yeni = (sonuc && Array.isArray(sonuc.uyeler)) ? sonuc.uyeler : [];
-      var degisti = JSON.stringify(UI.pilotEkip || []) !== JSON.stringify(yeni) ||
-        UI.pilotEkipHata !== '';
-      UI.pilotEkip = yeni;
-      UI.pilotEkipHata = '';
-      UI.pilotEkipYuklendi = true;
-      if (degisti && aktifSayfa() === 'ekip') { ciz(); }
-      return sonuc;
+      return pilotEkipListesiUygula(sonuc, false);
     }, function (hata) {
-      pilotEkipIstegi = null;
-      var metin = (typeof ISG.bulut.pilot.hataMetni === 'function')
-        ? ISG.bulut.pilot.hataMetni(hata)
-        : 'Ekip listesi okunamadı; lütfen yeniden deneyin.';
-      var degisti = UI.pilotEkipHata !== metin || UI.pilotEkipYuklendi !== false;
-      UI.pilotEkipHata = metin;
-      UI.pilotEkipYuklendi = false;
-      if (degisti && aktifSayfa() === 'ekip') { ciz(); }
-      return null;
+      if (!pilotEkipGeriDususGerekliMi(hata) || typeof pilot.ekipListele !== 'function') {
+        pilotEkipIstegi = null;
+        pilotEkipHataUygula(hata);
+        return null;
+      }
+      /* Geri düşüş: ham tablo okuması (ad/e-posta/user_id TAŞIMAZ). Bu okuma
+         da düşerse hata onun hatasıdır ve sabit metinle gösterilir. */
+      return pilot.ekipListele().then(function (sonuc) {
+        pilotEkipIstegi = null;
+        return pilotEkipListesiUygula(sonuc, true);
+      }, function (yedekHata) {
+        pilotEkipIstegi = null;
+        pilotEkipHataUygula(yedekHata);
+        return null;
+      });
     });
     return pilotEkipIstegi;
   }
@@ -4917,6 +5234,20 @@
         });
       }
       uyeEkleForm.addEventListener('input', function (olay) {
+        var hedef = olay.target;
+        if (hedef && hedef.getAttribute && hedef.getAttribute('aria-invalid') === 'true') {
+          hedef.removeAttribute('aria-invalid');
+        }
+      });
+    }
+
+    /* FAZ-4.4: pilot ekip üyesi düzenleme formu. Hedef üye bellekte tutulur
+       (`UI.pilotEkipDuzenle`); düzeltilen alandan `aria-invalid` işareti
+       kaldırılır. */
+    formuBagla('uyeDuzenleForm', uyeDuzenleKaydet);
+    var uyeDuzenleForm = el('uyeDuzenleForm');
+    if (uyeDuzenleForm) {
+      uyeDuzenleForm.addEventListener('input', function (olay) {
         var hedef = olay.target;
         if (hedef && hedef.getAttribute && hedef.getAttribute('aria-invalid') === 'true') {
           hedef.removeAttribute('aria-invalid');
@@ -5848,8 +6179,17 @@
          "oturum gerekli" yazar). Eski modda bu adım HİÇ çalışmaz: kapılar
          yukarıdaki sırayı korur. */
       var kurumDegisti = !!(kapsam && kapsam.kurum && kapsam.kurum.degisti);
+      /* FAZ-4.4 (menü tazeliği): atama/işyeri senkronu tamamlandığında menü
+         düğmelerinin `hidden` durumu ve sayfa izinleri YENİDEN hesaplanır.
+         `girisSonrasi()` içindeki `rolArayuzu()` bulut atamaları gelmeden
+         ÖNCE çalıştığı için `atamaEngeli()` true dönüyor ve yetkili menü
+         düğmeleri gizli kalıyordu; kullanıcı sayfayı (Ctrl+Shift+R)
+         yenilemek zorunda kalıyordu. Bu yüzden `ekDegisim` false olsa bile
+         çağrılır: `dugme.hidden` ile `sayfaIzinli()` hiçbir zaman tutarsız
+         kalmaz. Çizim kararı (`ciz()`) değişmedi. */
       var yenile = function (ekDegisim) {
         var secimTemizlendi = kapsamSeciminiDogrula();
+        rolArayuzu();
         if (kurumDegisti || secimTemizlendi || ekDegisim) { ciz(); }
       };
       /* FAZ-4.1c: sıra garantidir — önce `isg_isyeri` satırları yerel işyeri

@@ -23,6 +23,9 @@
      12 Kendi işlemini onaylama engeli + tek onay mercii korunur
      13 Normal kayıt, düzenleme, toplu personel, toplu plan aynı kuralı uygular
         + toplu işlem düğme etiketi gerçek yazma modunu gösterir
+     14 FAZ-4.2 birincil onay mercii yönlendirmesi (A > B > C)
+     15 ASKİ 1 (8689450 / 85e5123 uyarlaması): sınıfı uygun İKİNCİ uzman da
+        doğrudan yazar; açık `rol` seçimi bu hakkı elinden almaz
 
    Testlerde `yönetici` rolüyle başarı aranmaz: yazma denemeleri `yetkili`
    hesaplarla yapılır. Yönetici hesabı yalnız fikstür bütünlüğü içindir.
@@ -128,7 +131,11 @@ fikstur.isyerleri = [
   isyeri('cok-4b-pasifHesap', 'Çok Tehlikeli A Pasif Hesap', 'cokTehlikeli', 'k1', ['ua5', 'ub4a']),
   isyeri('cok-4b-kapsamdisi', 'Çok Tehlikeli A Kapsam Dışı', 'cokTehlikeli', 'k1', ['ua4', 'ub4a']),
   /* K-4: başka OSGB/kurumdaki çok tehlikeli işyeri (kendi A mercii ile). */
-  isyeri('k2-cok', 'Kurum 2 Çok Tehlikeli', 'cokTehlikeli', 'k2', ['uk2', 'uk2b'])
+  isyeri('k2-cok', 'Kurum 2 Çok Tehlikeli', 'cokTehlikeli', 'k2', ['uk2', 'uk2b']),
+  /* ---- ASKİ 1 (8689450 / 85e5123 uyarlaması): tehlikeli işyerinde A + B
+     birlikte eşiği karşılar, C eşiğin ALTINDADIR. Sınıfı uygun İKİNCİ uzman da
+     doğrudan yazar; birincil onay mercii en yüksek sınıftır (A). ---- */
+  isyeri('teh-2uygun', 'Tehlikeli A+B+C', 'tehlikeli', 'k1', ['ua7', 'ub7', 'uc7'])
 ];
 fikstur.ayarlar.onayModeli = '';
 fikstur.kullanicilar = [
@@ -147,7 +154,11 @@ fikstur.kullanicilar = [
   kullanici('ub4b', 'B', 'k1', ['cok-4b', 'cok-4b-diger']),
   kullanici('ub4c', 'B', 'k1', ['cok-4b']),
   kullanici('ub4d', 'B', 'k1', ['cok-4b']),
-  kullanici('uk2b', 'B', 'k2', ['k2-cok'])
+  kullanici('uk2b', 'B', 'k2', ['k2-cok']),
+  /* ---- ASKİ 1: aynı tehlikeli işyerinde A + B (eşiği karşılar) ve C (altında) ---- */
+  kullanici('ua7', 'A', 'k1', ['teh-2uygun']),
+  kullanici('ub7', 'B', 'k1', ['teh-2uygun']),
+  kullanici('uc7', 'C', 'k1', ['teh-2uygun'])
 ];
 D.yukle(JSON.parse(JSON.stringify(fikstur)));
 D.kaydet();
@@ -578,6 +589,66 @@ ok(!!onayDugmesi(yedekTalepId),
 oturum('ua4');
 Y.talepOnayla(yedekTalepId, 'A sınıfı uzman onayı');
 ok(personelVar('UI yedek onay kaydı'), '14c) birincil onay mercii talebi onayladı');
+
+console.log('\n15) ASKİ 1 (8689450 / 85e5123): sınıfı uygun ikinci uzman doğrudan yazar');
+oturum('ua7');
+const ikiUygun = Y.onayDurumu('teh-2uygun');
+ok(ikiUygun.esik.join(',') === 'A,B', '15) tehlikeli işyeri eşiği A/B', ikiUygun.esik.join(','));
+ok(ikiUygun.yazanIdler.slice().sort().join(',') === 'ua7,ub7',
+  '15) doğrudan yazanlar eşiği karşılayan A ve B', ikiUygun.yazanIdler.join(','));
+ok(ikiUygun.birincilOnaylayanIdler.join(',') === 'ua7',
+  '15) FAZ-4.2 birincil onay mercii en yüksek sınıf (A)', ikiUygun.birincilOnaylayanIdler.join(','));
+ok(Y.yazmaModu('teh-2uygun') === 'dogrudan',
+  '15) A sınıfı uzman doğrudan yazar', Y.yazmaModu('teh-2uygun'));
+
+/* Sınıfı uygun İKİNCİ uzman (B) da doğrudan yazar; tek "onay yetkilisi" mantığı
+   geçerli olsaydı bu yazım gereksiz yere kuyruğa düşerdi. */
+oturum('ub7');
+ok(Y.yazmaModu('teh-2uygun') === 'dogrudan',
+  '15) sınıfı uygun ikinci uzman (B) da doğrudan yazar', Y.yazmaModu('teh-2uygun'));
+yaz('teh-2uygun', 'Sınıfı uygun ikinci uzman kaydı', 'dogrudan');
+
+/* Eşiğin altındaki C sınıfı uzman talebe düşer; talep A sınıfı merciine gider. */
+oturum('uc7');
+ok(Y.yazmaModu('teh-2uygun') === 'talep',
+  '15) eşiğin altındaki C sınıfı uzman talebe düşer', Y.yazmaModu('teh-2uygun'));
+const esikAltiTalep = yaz('teh-2uygun', 'Eşik altı C kaydı', 'talep');
+ok(!!esikAltiTalep && esikAltiTalep.talep.isyeriId === 'teh-2uygun' &&
+  esikAltiTalep.talep.durum === 'bekliyor',
+  '15) C talebi kuyruğa girdi ve bekliyor', esikAltiTalep && esikAltiTalep.talep.id);
+oturum('ua7');
+ok(Y.izin('onayla', 'teh-2uygun') === true, '15) birincil onay mercii A talebi onaylayabilir');
+Y.talepOnayla(esikAltiTalep.talep.id, 'A sınıfı onayı');
+ok(personelVar('Eşik altı C kaydı'), '15) onaylanan C talebi kayda uygulandı');
+
+/* Açık `rol` seçimi (geriye dönük uyum) eşiği karşılayan uzmanı kuyruğa atmaz;
+   yalnız eşik altındaki yazımı talebe düşürür ve "yetkili eksik" üretmez. */
+const ayarVerisi = D.al();
+ayarVerisi.ayarlar.onayModeli = 'rol';
+D.kaydet();
+ok(Y.onayModeli() === 'rol', '15) açık rol seçimi uyum modelini açıyor', Y.onayModeli());
+oturum('ub7');
+ok(Y.yazmaModu('teh-2uygun') === 'dogrudan',
+  '15) rol modeli eşiği karşılayan ikinci uzmanı kuyruğa düşürmüyor', Y.yazmaModu('teh-2uygun'));
+oturum('uc7');
+ok(Y.yazmaModu('teh-2uygun') === 'talep',
+  '15) rol modelinde eşik altı yazım talebe dönüşüyor', Y.yazmaModu('teh-2uygun'));
+yaz('teh-2uygun', 'Rol modeli eşik altı kaydı', 'talep');
+oturum('ub');
+ok(Y.yazmaModu('b-cok-tek') === 'talep',
+  '15) rol modeli "yetkili eksik" üretmez (uygun onaycı yoksa da talep)',
+  Y.yazmaModu('b-cok-tek'));
+
+/* Değer normalizasyonu: büyük harf kabul, boş/tanınmayan değer iş kuralına döner. */
+ayarVerisi.ayarlar.onayModeli = 'ROL';
+D.kaydet();
+ok(Y.onayModeli() === 'rol', '15) büyük harfli ROL de uyum modeli sayılıyor', Y.onayModeli());
+ayarVerisi.ayarlar.onayModeli = 'bilinmeyen';
+D.kaydet();
+ok(Y.onayModeli() === 'isyeri', '15) tanınmayan değer işyeri modeline döner', Y.onayModeli());
+ayarVerisi.ayarlar.onayModeli = '';
+D.kaydet();
+ok(Y.onayModeli() === 'isyeri', '15) boş ayar varsayılan işyeri modelidir', Y.onayModeli());
 
 console.log('\nASKI 1 yetki testi: ' + gecen + ' geçti, ' + kalan + ' başarısız');
 if (ISG.bulut && typeof ISG.bulut.durdur === 'function') { ISG.bulut.durdur(); }
