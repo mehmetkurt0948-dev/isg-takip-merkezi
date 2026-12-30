@@ -119,25 +119,38 @@ const kullanicilar = [
   hesap('u-gor', 'Goruntuleyici', { rol: 'goruntuleyici', isyerleri: ['iy-az'] }),
   hesap('u-atamasiz', 'Atamasiz Yonetici', { isyerleri: [] })
 ];
+/* O-2: hedefli yazma çağrılarında hekim de AKTİF GÖREVLENDİRME arar
+   (sunucudaki `isg_hekim_yazabilir` ile parite). Bu yüzden hekim
+   fikstürlerinin görevlendirmesi vardır; pasif/süresi dolmuş atama
+   senaryoları ayrı `yeni test` dosyasında (yetki_matris_test.js) sınanır. */
 const isyerleri = [
   { id: 'iy-az', ad: 'Az Tehlikeli Isyeri', kurumId: 'kr-1', tehlikeSinifi: 'Az Tehlikeli', aktiv: true,
     uzmanGorevlendirmeleri: [
       { kullaniciId: 'u-uz-a', aktif: true, baslangic: '2026-01-01' },
       { kullaniciId: 'u-uz-c', aktif: true, baslangic: '2026-01-01' },
       { kullaniciId: 'u-uz-pasif', aktif: false, baslangic: '2025-01-01' },
-      { kullaniciId: 'u-yetkili', aktif: true, baslangic: '2026-01-01' }
+      { kullaniciId: 'u-yetkili', aktif: true, baslangic: '2026-01-01' },
+      { kullaniciId: 'u-hekim', aktif: true, baslangic: '2026-01-01' },
+      { kullaniciId: 'u-hekim-dar', aktif: true, baslangic: '2026-01-01' },
+      { kullaniciId: 'u-hekim-suresiz', aktif: true, baslangic: '2026-01-01' },
+      { kullaniciId: 'u-hekim-gecmis', aktif: true, baslangic: '2026-01-01' }
     ] },
   { id: 'iy-tehlike', ad: 'Tehlikeli Isyeri', kurumId: 'kr-1', tehlikeSinifi: 'Tehlikeli', aktiv: true,
     uzmanGorevlendirmeleri: [
       { kullaniciId: 'u-uz-a', aktif: true },
-      { kullaniciId: 'u-uz-erisimsiz', aktif: true }
+      { kullaniciId: 'u-uz-erisimsiz', aktif: true },
+      { kullaniciId: 'u-hekim', aktif: true, baslangic: '2026-01-01' }
     ] },
   { id: 'iy-cok', ad: 'Cok Tehlikeli Isyeri', kurumId: 'kr-1', tehlikeSinifi: 'Cok Tehlikeli', aktiv: true,
     uzmanGorevlendirmeleri: [
       { kullaniciId: 'u-uz-a', aktif: true },
-      { kullaniciId: 'u-uz-c', aktif: true }
+      { kullaniciId: 'u-uz-c', aktif: true },
+      { kullaniciId: 'u-hekim', aktif: true, baslangic: '2026-01-01' }
     ] },
-  { id: 'iy-disi', ad: 'Kapsam Disi Isyeri', kurumId: 'kr-1', tehlikeSinifi: 'Az Tehlikeli', aktiv: true }
+  { id: 'iy-disi', ad: 'Kapsam Disi Isyeri', kurumId: 'kr-1', tehlikeSinifi: 'Az Tehlikeli', aktiv: true,
+    uzmanGorevlendirmeleri: [
+      { kullaniciId: 'u-hekim', aktif: true, baslangic: '2026-01-01' }
+    ] }
 ];
 const baslangic = ISG.BOS_VERI();
 baslangic.anaHat = 'p0b2-test';

@@ -15,6 +15,11 @@
    7) Kartta onay durumu satiri, sayfada onay uyarisi karti; kaydetme sonrasi
       onay uyarisi bildirimi cikar.
    8) Gorevlendirme uzmanin VERI ERISIMINI degistirmez (rol/kapsam ayni kalir).
+   9) Bulut birlestirmesi gorevlendirmeleri ve onay yetkilisini korur.
+  10) Kanonik Isyeri Hekimi (`nitelik: isyeriHekimi`) atama adaylarinda
+      listelenir, aktif gorevlendirmeyle saglik kaydi yazar; IsG onay mercii
+      OLMAZ. Gorevlendirme satirinda gorev bitisi tarihi alani vardir
+      (bos = sinirsiz; bitis < baslangic ya da bozuk tarih hata verir).
    Calistirma: node test/uzmanatama_ui_test.js */
 const fs = require('fs');
 const path = require('path');
@@ -97,7 +102,10 @@ function tohum() {
   ];
   veri.kullanicilar = [yonetici, uzmanA1, uzmanA2, uzmanB1];
   veri.planlar = [];
-  veri.personel = [];
+  /* 10. bolum: atanmis hekimin saglik yazmasini sinamak icin tek personel. */
+  veri.personel = [
+    { id: 'p-1', sicil: '1', adSoyad: 'Test Personel', isyeriId: 'isyeri-A', gorev: 'Operatör', aktif: true }
+  ];
   veri.denetim = [];
   return veri;
 }
@@ -381,6 +389,127 @@ if (ok(duzenleAc('isyeri-B'), 'isyeri B yeniden acildi')) {
       (kayit.uzmanGorevlendirmeleri || []).map((a) => a.kullaniciId).join(', '));
   ok(String(kayit.onayYetkilisiId || '') === String(isyeriKaydi('isyeri-A').onayYetkilisiId || ''),
     'birlestirme onay yetkilisini korudu: ' + kayit.onayYetkilisiId);
+}
+
+/* ---------- 10) Kanonik Isyeri Hekimi atamasi + gorev bitisi (O-1/O-2) ---
+   Kapanan arayuz boslugu: `rol: yetkili` + `nitelik: isyeriHekimi` hesaplari
+   (kanonik hekim; uzman sinifi YOK) isyeri formundan atanamadigi icin O-2
+   sonrasi aktif gorevlendirme alamiyor ve saglik kaydi yazamiyordu.
+   Beklenen: hekim atama adaylarinda listelenir, aktif gorevlendirmeyle
+   saglik kaydi yazar; IsG onay mercii OLMAZ (sinif esigi + K-02=A korunur).
+   Gorevlendirme satirinda bitis tarihi alani vardir; bos = sinirsiz (mevcut
+   davranis), bitis < baslangic ya da bozuk tarih anlasilir hatayla reddedilir. */
+{
+  const hekim = {
+    id: 'u-hekim', adSoyad: 'İşyeri Hekimi Dr. Deniz', eposta: 'hekim@test.local', sifre: '1402',
+    rol: 'yetkili', gorev: 'İşyeri hekimi', nitelik: 'isyeriHekimi', hekimBelge: 'HK-TEST',
+    belgeBitis: '2099-12-31', uzmanSinifi: '', kurumId: 'k-a', isyerleri: ['isyeri-A'],
+    tumIsyerleri: false, aktif: true, sonGiris: ''
+  };
+  D.al().kullanicilar.push(hekim);
+  D.kaydet();
+  ok(Y.uzmanNitelikli(D.kullaniciBul('u-hekim')) === false,
+    '10) kanonik hekim uzman sinifi tasimiyor (atama adayi ayri kapi)');
+
+  if (ok(duzenleAc('isyeri-A'), 'hekim atamasi: isyeri A duzenleme akisi basladi')) {
+    const adaylar = uzmanKutulari().map((k) => k.id);
+    ok(adaylar.indexOf('u-hekim') >= 0,
+      'O-2: kanonik isyeri hekimi atama adaylarinda listelendi: ' + adaylar.join(', '));
+    const yetkiliIdler = Array.prototype.slice.call(yetkiliSecenegi().options).map((o) => o.value);
+    ok(yetkiliIdler.indexOf('u-hekim') < 0,
+      'K-02=A: hekim IsG onay yetkilisi listesine GIRMEDI: ' + yetkiliIdler.join(', '));
+    const bitisAlani = () =>
+      belge.querySelector('#isyeriUzmanListesi .isyeri-uzman-bitis[data-kullanici-id="u-hekim"]');
+    ok(!!bitisAlani(), 'O-1: hekim satirinda gorev bitisi tarih alani var');
+    ok(kutuSec('u-hekim', true), 'hekim isaretlendi');
+    bitisAlani().value = '2099-12-31';
+    const bildirim = formuGonder();
+    ok(!diyalogAcik(), 'hekim atamasi kaydedildi, diyalog kapandi');
+    const kayit = isyeriKaydi('isyeri-A');
+    const atama = (kayit.uzmanGorevlendirmeleri || [])
+      .filter((a) => a.kullaniciId === 'u-hekim')[0];
+    ok(!!atama && atama.aktif !== false && atama.bitis === '2099-12-31',
+      'O-1: bitis tarihi gorevlendirmeye yazildi: ' + JSON.stringify(atama));
+    ok(bildirim.toLocaleLowerCase('tr-TR').indexOf('onay uyarısı') < 0,
+      'O-2: hekim atamasi sahte "onay uyarisi" uretmedi: ' + bildirim.slice(0, 160));
+    const durum = Y.onayDurumu('isyeri-A');
+    ok(durum.onaylayanIdler.indexOf('u-hekim') < 0,
+      'K-02=A: hekim onaylayan listesinde YOK: ' + durum.onaylayanIdler.join(', '));
+    ok(durum.gecersizAtamalar.length === 0,
+      'O-2: hekim gorevlendirmesi gecersiz atama sayilmadi: ' +
+        JSON.stringify(durum.gecersizAtamalar));
+    ok((durum.hekimler || []).some((h) => String(h.id) === 'u-hekim'),
+      'O-2: hekim ayri kovada gorunuyor (onay mercii degil)');
+
+    /* Hekim atandiktan sonra saglik kaydi YAZABILIYOR (O-2 kapisi acildi). */
+    girisYap(hekim, 'saglik');
+    ok(Y.saglikKarar('ekle', 'isyeri-A') === true,
+      'O-2: aktif gorevlendirmeli kanonik hekim saglik kaydi yazabiliyor');
+    let yazmaHata = '';
+    try {
+      D.saglikTakipKaydet({
+        id: 'sk-hekim-1', personelId: 'p-1', isyeriId: 'isyeri-A',
+        tarih: '2026-12-30', doktor: 'Dr. Deniz', sonMuayene: 'Elverişli'
+      });
+    } catch (hata) { yazmaHata = (hata && hata.message) || String(hata); }
+    ok(yazmaHata === '', 'O-2: saglik kaydi yazma kapisi gecti: ' + yazmaHata);
+    ok(Y.izin('onayla', 'isyeri-A') === false,
+      'K-02=A: hekim modul onay karari veremiyor');
+
+    /* O-1: baslangic > bitis anlasilir hatayla reddedilir (kayit degismez). */
+    girisYap(yonetici, 'isyerleri');
+    D.isyeriKaydet(Object.assign({}, isyeriKaydi('isyeri-A'), {
+      uzmanGorevlendirmeleri: [
+        { kullaniciId: 'u-uzman-a1', aktif: true, baslangic: '2026-01-01', bitis: '2099-12-31' },
+        { kullaniciId: 'u-hekim', aktif: true, baslangic: '2026-01-01', bitis: '2099-12-31' }
+      ],
+      onayYetkilisiId: 'u-uzman-a1'
+    }));
+    if (ok(duzenleAc('isyeri-A'), 'gorev bitisi: isyeri A yeniden duzenlendi')) {
+      const alan = (id) => belge.querySelector(
+        '#isyeriUzmanListesi .isyeri-uzman-bitis[data-kullanici-id="' + id + '"]');
+      ok(!!alan('u-uzman-a1') && alan('u-uzman-a1').value === '2099-12-31',
+        'O-1: kayitli bitis tarihi formda dolduruldu: ' +
+          (alan('u-uzman-a1') && alan('u-uzman-a1').value));
+      alan('u-uzman-a1').value = '2025-12-31';
+      formuGonder();
+      const uyari = belge.getElementById('isyeriUyari');
+      ok(diyalogAcik() && !!uyari && !uyari.hidden &&
+        /başlangıç tarihinden/.test(uyari.textContent || ''),
+        'O-1: bitis < baslangic anlasilir hatayla reddedildi: ' +
+          ((uyari && uyari.textContent) || '').slice(0, 140));
+      const korunan = (isyeriKaydi('isyeri-A').uzmanGorevlendirmeleri || [])
+        .filter((a) => a.kullaniciId === 'u-uzman-a1')[0];
+      ok(!!korunan && korunan.bitis === '2099-12-31',
+        'O-1: gecersiz tarihte kayit degismedi: ' + JSON.stringify(korunan));
+
+      /* Bozuk bicimli tarih de fail-closed reddedilir (tarih alani metin
+         moduna alinip bicim denetimi sinanir). */
+      alan('u-uzman-a1').type = 'text';
+      alan('u-uzman-a1').value = '2026-13-01';
+      formuGonder();
+      ok(/bitiş tarihi geçersiz/.test((uyari && uyari.textContent) || ''),
+        'O-1: bozuk bicimli bitis tarihi reddedildi: ' +
+          ((uyari && uyari.textContent) || '').slice(0, 140));
+
+      /* Bos bitis = sinirsiz (mevcut davranis degismedi); diger satirin
+         bitisi korunur. */
+      alan('u-uzman-a1').type = 'date';
+      alan('u-uzman-a1').value = '';
+      formuGonder();
+      ok(!diyalogAcik(), 'O-1: bos bitisle kayit tamamlandi');
+      const yeni = isyeriKaydi('isyeri-A').uzmanGorevlendirmeleri || [];
+      const a1Yeni = yeni.filter((a) => a.kullaniciId === 'u-uzman-a1')[0];
+      const hekimYeni = yeni.filter((a) => a.kullaniciId === 'u-hekim')[0];
+      ok(!!a1Yeni && a1Yeni.bitis === '' && a1Yeni.aktif !== false,
+        'O-1: bos bitis sinirsiz olarak kaydedildi: ' + JSON.stringify(a1Yeni));
+      ok(!!hekimYeni && hekimYeni.bitis === '2099-12-31',
+        'O-1: satir bazli bitis korundu (hekim): ' + JSON.stringify(hekimYeni));
+      ok((Y.onayDurumu('isyeri-A').uyarilar || []).length === 0,
+        'O-2: hekim + uzman atamasi uyari uretmedi: ' +
+          JSON.stringify((Y.onayDurumu('isyeri-A').uyarilar || []).map((u) => u.kod)));
+    }
+  }
 }
 
 console.log('\nuzmanatama_ui_test: ' + (toplam - basarisiz) + '/' + toplam + ' gecti');

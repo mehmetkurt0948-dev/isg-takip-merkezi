@@ -98,8 +98,11 @@ function baslangicVerisi() {
   const veri = ISG.BOS_VERI();
   veri.ayarlar.kurum = 'Test OSGB';
   veri.kurumlar = [{ id: 'kr-1', ad: 'Birinci OSGB' }];
+  /* O-2: hedefli sağlık yazmasında hekim de aktif görevlendirme arar
+     (sunucudaki `isg_hekim_yazabilir` paritesi); fikstürde atama açıktır. */
   veri.isyerleri = [
-    { id: 'isyeri-1', ad: 'Isyeri Bir', kurumId: 'kr-1', tehlikeSinifi: 'az', calisanSayisi: 1 },
+    { id: 'isyeri-1', ad: 'Isyeri Bir', kurumId: 'kr-1', tehlikeSinifi: 'az', calisanSayisi: 1,
+      uzmanGorevlendirmeleri: [{ kullaniciId: 'u-hekim', aktif: true, baslangic: '2026-01-01' }] },
     { id: 'isyeri-2', ad: 'Isyeri Iki', kurumId: 'kr-1', tehlikeSinifi: 'tehlikeli', calisanSayisi: 1 }
   ];
   veri.personel = [

@@ -2293,8 +2293,11 @@
        · AKTİF kayıt her zaman PASİF kaydı ezer (yeniden yetkilendirme),
        · iki aktif kayıt varsa listede SONRA gelen geçerlidir (yeni atama),
        · hiç aktif yoksa son pasif kayıt korunur (geçmiş/denetim izi silinmez),
-       · `gorevSinifi` / `baslangic` kazanan kayıttan; kazananda boşsa diğer
-         kayıttaki dolu değer korunur (bilgi kaybı olmaz).
+       · `gorevSinifi` / `baslangic` / `bitis` kazanan kayıttan; kazananda
+         boşsa diğer kayıttaki dolu değer korunur (bilgi kaybı olmaz).
+       · `baslangic` / `bitis` ISO `YYYY-AA-GG` tarihidir; boş `''` o uçta
+         SINIRSIZ demektir (K-4 tarih penceresi, O-1). Eski kayıtlarda `bitis`
+         alanı hiç yoktur; `''` olarak normalize edilir.
      Çıktı: hesap başına TEK kayıt, liste sırası ilk görülme sırasıdır. */
   function gorevlendirmeBirlestir(liste) {
     var sira = {};
@@ -2308,7 +2311,9 @@
         /* Pasiflik bilinçli bir karardır (ayrılan uzman); silinmez, korunur. */
         aktif: atama.aktif !== false,
         gorevSinifi: String(atama.gorevSinifi || '').trim(),
-        baslangic: String(atama.baslangic || '').slice(0, 10)
+        baslangic: String(atama.baslangic || '').slice(0, 10),
+        /* O-1: K-4 tarih penceresinin üst ucu; boş = sınırsız. */
+        bitis: String(atama.bitis || '').slice(0, 10)
       };
       var mevcutSira = sira[kullaniciId];
       if (mevcutSira === undefined) {
@@ -2322,6 +2327,7 @@
       hedef.aktif = !!(kayit.aktif || hedef.aktif);
       hedef.gorevSinifi = kazanan.gorevSinifi || digeri.gorevSinifi;
       hedef.baslangic = kazanan.baslangic || digeri.baslangic;
+      hedef.bitis = kazanan.bitis || digeri.bitis;
     });
     return sonuc;
   }
@@ -3957,9 +3963,12 @@
        - `belgeBitis` boş bırakılabilir; doluysa gerçek takvime uyan ISO tarih
          (YYYY-AA-GG) olmalıdır, değilse hata verir. */
     if (kayit.nitelik === undefined) {
-      kayit.nitelik = mevcutHesap ? mevcutHesap.nitelik : '';
+      /* Eski/yansıma kayıtlarda alan HİÇ bulunmayabilir; devralınan değer de
+         tanımsızsa boş kabul edilir. `String(undefined)` metni ("undefined")
+         geçerli bir nitelikmiş gibi reddedilmesin. */
+      kayit.nitelik = (mevcutHesap && mevcutHesap.nitelik) || '';
     }
-    var hamNitelik = String(kayit.nitelik === null ? '' : kayit.nitelik).trim();
+    var hamNitelik = String(kayit.nitelik === null || kayit.nitelik === undefined ? '' : kayit.nitelik).trim();
     var nitelikKodu = ISG.nitelikKodu(hamNitelik);
     if (hamNitelik && !nitelikKodu) {
       throw new Error('Nitelik İSG Uzmanı, İşyeri Hekimi ya da Diğer Sağlık Personeli (DSP) olmalıdır. Girilen değer: ' + hamNitelik);
@@ -3967,20 +3976,20 @@
     kayit.nitelik = nitelikKodu;
 
     if (kayit.hekimBelge === undefined) {
-      kayit.hekimBelge = mevcutHesap ? mevcutHesap.hekimBelge : '';
+      kayit.hekimBelge = (mevcutHesap && mevcutHesap.hekimBelge) || '';
     }
     if (kayit.dspBelge === undefined) {
-      kayit.dspBelge = mevcutHesap ? mevcutHesap.dspBelge : '';
+      kayit.dspBelge = (mevcutHesap && mevcutHesap.dspBelge) || '';
     }
     kayit.hekimBelge = nitelikKodu === 'isyeriHekimi'
-      ? String(kayit.hekimBelge === null ? '' : kayit.hekimBelge).trim() : '';
+      ? String(kayit.hekimBelge === null || kayit.hekimBelge === undefined ? '' : kayit.hekimBelge).trim() : '';
     kayit.dspBelge = nitelikKodu === 'dsp'
-      ? String(kayit.dspBelge === null ? '' : kayit.dspBelge).trim() : '';
+      ? String(kayit.dspBelge === null || kayit.dspBelge === undefined ? '' : kayit.dspBelge).trim() : '';
 
     if (kayit.belgeBitis === undefined) {
-      kayit.belgeBitis = mevcutHesap ? mevcutHesap.belgeBitis : '';
+      kayit.belgeBitis = (mevcutHesap && mevcutHesap.belgeBitis) || '';
     }
-    var hamBitis = String(kayit.belgeBitis === null ? '' : kayit.belgeBitis).trim();
+    var hamBitis = String(kayit.belgeBitis === null || kayit.belgeBitis === undefined ? '' : kayit.belgeBitis).trim();
     if (!ISG.belgeBitisGecerliMi(hamBitis)) {
       throw new Error('Belge bitiş tarihi YYYY-AA-GG biçiminde geçerli bir tarih olmalıdır. Girilen değer: ' + hamBitis);
     }

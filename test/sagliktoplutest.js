@@ -60,7 +60,10 @@ const hekim = {
 const baslangic = ISG.BOS_VERI();
 baslangic.anaHat = 'saglik-toplu-test';
 baslangic.ayarlar.kurum = 'Test Kurumu';
-baslangic.isyerleri = [{ id: 'iy1', ad: 'Test Tesisi', kod: 'T', tehlikeSinifi: 'Tehlikeli', aktiv: true }];
+/* O-2: hedefli yazmada hekim de aktif görevlendirme arar (sunucu
+   `isg_hekim_yazabilir` paritesi); hekim fikstürünün görevlendirmesi açıktır. */
+baslangic.isyerleri = [{ id: 'iy1', ad: 'Test Tesisi', kod: 'T', tehlikeSinifi: 'Tehlikeli', aktiv: true,
+  uzmanGorevlendirmeleri: [{ kullaniciId: 'u-hekim', aktif: true, baslangic: '2026-01-01' }] }];
 baslangic.personel = [
   { id: 'p1', sicil: '1', adSoyad: 'Ayşe Demir', isyeriId: 'iy1', gorev: 'Operatör', aktiv: true },
   { id: 'p2', sicil: '2', adSoyad: 'Fatma Şeker', isyeriId: 'iy1', gorev: 'Kalite kontrol', aktiv: true },

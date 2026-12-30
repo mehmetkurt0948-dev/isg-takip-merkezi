@@ -83,9 +83,13 @@ const osgbMudur = {
 const baslangic = ISG.BOS_VERI();
 baslangic.anaHat = 'test';
 baslangic.ayarlar.kurum = 'Test Kurumu';
+/* O-2: hedefli yazmada hekim de aktif görevlendirme arar (sunucu
+   `isg_hekim_yazabilir` paritesi); hekim fikstürünün görevlendirmesi açıktır. */
 baslangic.isyerleri = [
-  { id: 'isyeri-A', ad: 'A Tesisi', kod: 'A', tehlikeSinifi: 'Tehlikeli', kurumId: 'kur-test', aktiv: true },
-  { id: 'isyeri-B', ad: 'B Tesisi', kod: 'B', tehlikeSinifi: 'Az Tehlikeli', kurumId: 'kur-test', aktiv: true }
+  { id: 'isyeri-A', ad: 'A Tesisi', kod: 'A', tehlikeSinifi: 'Tehlikeli', kurumId: 'kur-test', aktiv: true,
+    uzmanGorevlendirmeleri: [{ kullaniciId: 'u-hekim', aktif: true, baslangic: '2026-01-01' }] },
+  { id: 'isyeri-B', ad: 'B Tesisi', kod: 'B', tehlikeSinifi: 'Az Tehlikeli', kurumId: 'kur-test', aktiv: true,
+    uzmanGorevlendirmeleri: [{ kullaniciId: 'u-hekim', aktif: true, baslangic: '2026-01-01' }] }
 ];
 baslangic.personel = [
   { id: 'p1', sicil: 'S-001', adSoyad: 'Ayşe Demir', isyeriId: 'isyeri-A', gorev: 'Operatör', aktiv: true },

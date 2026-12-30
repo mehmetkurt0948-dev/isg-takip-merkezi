@@ -88,12 +88,21 @@
     diyalogAc(el('onayDiyalog'));
   }
 
-  /* FAZ-4.2: onaya düşen yazımın BİRİNCİL ONAY MERcii kullanıcıya söylenir.
+  /* FAZ-4.2: onaya düşen yazımın BİRİNCİL ONAY MERCii kullanıcıya söylenir.
      Çok tehlikeli işyerinde mercii o işyerindeki A sınıfı uzmandır; sistem
      yöneticisi birincil onaylayıcı değildir. Geçerli onay mercii yoksa talep
-     fail-closed biçimde karar bekler. Tek kaynak: `yetki.onayDurumu()`. */
-  function onayMerciiMetni(isyeriId) {
-    if (!isyeriId || !ISG.yetki || typeof ISG.yetki.onayDurumu !== 'function') { return ''; }
+     fail-closed biçimde karar bekler. Tek kaynak: `yetki.onayMerciiDurumu()`
+     (B3/A-02 — gösterim ayrıştırması: birincil mercii / yedek-Sistem Sahibi
+     Onayı / onay yetkilisi eksik). `sahipId` talep sahibidir; kendi talebini
+     onaylayamayacağı için mercii listesinde gösterilmez. Eski sürüm korumaları
+     için `onayDurumu()` yedeği bırakılmıştır. */
+  function onayMerciiMetni(isyeriId, sahipId) {
+    if (!isyeriId || !ISG.yetki) { return ''; }
+    if (typeof ISG.yetki.onayMerciiDurumu === 'function') {
+      var cozum = ISG.yetki.onayMerciiDurumu(isyeriId, sahipId || '');
+      return cozum.uyari ? ' ' + cozum.uyari : '';
+    }
+    if (typeof ISG.yetki.onayDurumu !== 'function') { return ''; }
     var durum = ISG.yetki.onayDurumu(isyeriId);
     var birincil = durum.birincilOnaylayanlar || durum.onaylayanlar || [];
     var adlar = birincil.map(function (uzman) {
@@ -113,11 +122,12 @@
      yalnız geçerli mercii yoksa yedek/denetim onaylayıcısıdır. */
   function onayBildir(etiket, sonuc) {
     if (sonuc && sonuc.bekliyor) {
-      var isyeriId = sonuc.talep && sonuc.talep.isyeriId ? sonuc.talep.isyeriId : '';
+      var talep = (sonuc.talep && typeof sonuc.talep === 'object') ? sonuc.talep : null;
+      var isyeriId = talep && talep.isyeriId ? talep.isyeriId : '';
       var kalan = (isyeriId && typeof D.talepBekleyenSayisi === 'function') ?
         Math.max(D.talepBekleyenSayisi(isyeriId) - 1, 0) : 0;
       return etiket + ' talebi onay kuyruğuna gönderildi; onaylanınca ekrana yansır.' +
-        onayMerciiMetni(isyeriId) +
+        onayMerciiMetni(isyeriId, talep ? talep.kullaniciId : '') +
         (kalan ? ' Bu işyerinde bekleyen ' + kalan + ' talep daha var.' : '');
     }
     return etiket + ' kaydedildi.' + (sonuc && sonuc.id ? ' Kayıt kimliği: ' + sonuc.id + '.' : '');
@@ -586,15 +596,21 @@
      Liste, işyerinin kurumundaki uzman NİTELİĞİ taşıyan aktif hesaplardır:
      rolü `yetkili` olanlar ve rolü yönetici olup uzman sınıfı (A/B/C) dolu
      olanlar. Yönetici rolü tek başına uzmanlık vermez (P0-A/B); kurum dışı
-     hesap atanamaz (depo katmanı da aynı kuralı uygular). */
-  function isyeriUzmanHesaplari(kurumId) {
+     hesap atanamaz (depo katmanı da aynı kuralı uygular).
+     `hekimDahil` true iken ATAMA ADAYI olarak kanonik İşyeri Hekimi hesapları
+     (`nitelik === 'isyeriHekimi'`) da listelenir: hekim uzman sınıfı (A/B/C)
+     şartı aranmadan aktif görevlendirme alıp sağlık kaydı yazar (K-02=A, O-2).
+     Hekim İSG ONAY MERCİİ DEĞİLDİR: onay yetkilisi listesi bu fonksiyonu
+     `hekimDahil` OLMADAN çağırır; sınıf eşiği ve K-02=A korunur. */
+  function isyeriUzmanHesaplari(kurumId, hekimDahil) {
     var kullanicilar = (ISG.depo.al().kullanicilar || []);
     var liste = kullanicilar.filter(function (kullanici) {
       if (!kullanici || kullanici.aktif === false) { return false; }
       var uzmanMi = ISG.yetki && typeof ISG.yetki.uzmanNitelikli === 'function'
         ? ISG.yetki.uzmanNitelikli(kullanici)
         : !!(ISG.yetki && ISG.yetki.rolCoz && ISG.yetki.rolCoz(kullanici.rol) === 'yetkili');
-      if (!uzmanMi) { return false; }
+      var hekimMi = hekimDahil === true && isyeriHekimiAdayiMi(kullanici);
+      if (!uzmanMi && !hekimMi) { return false; }
       var hesapKurum = String(kullanici.kurumId || '');
       if (kurumId && hesapKurum && hesapKurum !== String(kurumId)) { return false; }
       return true;
@@ -615,23 +631,54 @@
     });
   }
 
-  function isyeriUzmanKutulari(kurumId, seciliIdler) {
-    var liste = isyeriUzmanHesaplari(kurumId);
+  /* Kanonik İşyeri Hekimi ATAMA ADAYI: aktif, rolü atanabilir (yetkili /
+     yönetici) ve mesleki niteliği `isyeriHekimi`. Uzman sınıfı (A/B/C) ŞART
+     DEĞİLDİR (hekim uzman sınıfı taşımaz). Bu kontrol yalnız aday listesini
+     besler; yetki kararı vermez — hekim onay mercii sayılmaz (yetki.js
+     `hekimNitelikli` + `saglikKarar`). */
+  function isyeriHekimiAdayiMi(kullanici) {
+    if (!kullanici || kullanici.aktif === false) { return false; }
+    var rol = (ISG.yetki && typeof ISG.yetki.rolCoz === 'function')
+      ? ISG.yetki.rolCoz(kullanici.rol) : String(kullanici.rol || '');
+    if (rol !== 'yetkili' && rol !== 'yonetici') { return false; }
+    var kod = typeof ISG.nitelikKodu === 'function'
+      ? ISG.nitelikKodu(kullanici.nitelik) : String(kullanici.nitelik || '');
+    return kod === 'isyeriHekimi';
+  }
+
+  function isyeriUzmanKutulari(kurumId, seciliIdler, bitisHaritasi) {
+    var liste = isyeriUzmanHesaplari(kurumId, true);
+    var harita = (bitisHaritasi && typeof bitisHaritasi === 'object') ? bitisHaritasi : {};
     if (!liste.length) {
       return '<p class="form-uyari" role="alert">Bu kurumda uzman niteliği taşıyan aktif hesap yok. ' +
-        'Kullanıcılar ekranından rolü <strong>İSG uzmanı (yetkili)</strong> olan ya da ' +
-        '<strong>yönetici + uzman sınıfı (A/B/C)</strong> girilmiş bir hesap ekleyin.</p>';
+        'Kullanıcılar ekranından rolü <strong>İSG uzmanı (yetkili)</strong> olan, ' +
+        '<strong>yönetici + uzman sınıfı (A/B/C)</strong> girilmiş ya da ' +
+        '<strong>İşyeri Hekimi</strong> niteliği taşıyan bir hesap ekleyin.</p>';
     }
     return liste.map(function (kullanici) {
-      var sinif = kullanici.uzmanSinifi ? (kullanici.uzmanSinifi + ' sınıfı') : 'uzman sınıfı belirtilmedi';
-      return '<label><input type="checkbox" class="isyeri-uzman" value="' + B.kacis(kullanici.id) + '"' +
-        (seciliIdler.indexOf(kullanici.id) >= 0 ? ' checked' : '') + '>' +
-        '<span><strong>' + B.kacis(kullanici.adSoyad || kullanici.eposta) + '</strong>' +
-        '<small>' + B.kacis(sinif) + '</small></span></label>';
+      var uzmanMi = (ISG.yetki && typeof ISG.yetki.uzmanNitelikli === 'function')
+        ? ISG.yetki.uzmanNitelikli(kullanici) : true;
+      var sinif = uzmanMi
+        ? (kullanici.uzmanSinifi ? (kullanici.uzmanSinifi + ' sınıfı') : 'uzman sınıfı belirtilmedi')
+        : 'İşyeri hekimi — onay mercii değil, sağlık kaydı yazar';
+      var ad = String(kullanici.adSoyad || kullanici.eposta || '');
+      var bitis = String(harita[String(kullanici.id)] || '');
+      return '<div class="isyeri-uzman-satiri">' +
+        '<label><input type="checkbox" class="isyeri-uzman" value="' + B.kacis(kullanici.id) + '"' +
+        (seciliIdler.indexOf(String(kullanici.id)) >= 0 ? ' checked' : '') + '>' +
+        '<span><strong>' + B.kacis(ad) + '</strong>' +
+        '<small>' + B.kacis(sinif) + '</small></span></label>' +
+        '<label class="isyeri-uzman-bitis-alani"><small>Görev bitişi (boş = sınırsız)</small>' +
+        '<input type="date" class="isyeri-uzman-bitis" data-kullanici-id="' + B.kacis(kullanici.id) + '"' +
+        ' value="' + B.kacis(bitis) + '" aria-label="' + B.kacis(ad) +
+        ' görevlendirme bitiş tarihi (boş = sınırsız)"></label>' +
+        '</div>';
     }).join('');
   }
 
   function isyeriOnaySecenekleri(kurumId, seciliId) {
+    /* Onay mercii listesi `hekimDahil` OLMADAN çağrılır: kanonik İşyeri Hekimi
+       atama adayı olabilir ama İSG onay mercii olamaz (K-02=A, sınıf eşiği). */
     var liste = isyeriUzmanHesaplari(kurumId);
     var secenekler = '<option value="">Görevlendirilmiş uzmanlar (otomatik)</option>';
     var bulundu = false;
@@ -655,26 +702,105 @@
     return secenekler;
   }
 
+  /* Kayıttaki (birleştirilmiş) görevlendirmelerden bitiş tarihi haritası:
+     hesap kimliği → ISO tarih ('' = sınırsız). Form satırlarını doldurmak için. */
+  function isyeriKayitBitisHaritasi(kayit) {
+    var ham = (kayit && Array.isArray(kayit.uzmanGorevlendirmeleri))
+      ? kayit.uzmanGorevlendirmeleri : [];
+    var birlesik = (ISG.depo && typeof ISG.depo.gorevlendirmeBirlestir === 'function')
+      ? ISG.depo.gorevlendirmeBirlestir(ham) : ham;
+    var harita = {};
+    birlesik.forEach(function (atama) {
+      if (!atama || !atama.kullaniciId) { return; }
+      harita[String(atama.kullaniciId)] = String(atama.bitis || '').slice(0, 10);
+    });
+    return harita;
+  }
+
+  /* Formdaki görevlendirme bitiş alanları: hesap kimliği → girilen tarih
+     ('' boş = sınırsız). Satırı olmayan hesap haritada yer almaz. */
+  function isyeriBitisHaritasi() {
+    var harita = {};
+    Array.prototype.forEach.call(
+      document.querySelectorAll('#isyeriUzmanListesi .isyeri-uzman-bitis'),
+      function (girdi) {
+        var id = String(girdi.getAttribute('data-kullanici-id') || '').trim();
+        if (!id) { return; }
+        harita[id] = String(girdi.value || '').trim().slice(0, 10);
+      }
+    );
+    return harita;
+  }
+
+  /* O-1: formdaki görevlendirme bitiş tarihlerini doğrular. Boş bitiş sınırsız
+     demektir (mevcut davranış değişmez). Biçimi bozuk tarih ya da bitiş <
+     başlangıç anlaşılır hata metniyle reddedilir; kayıt yazılmaz. Kural
+     yetki.js `gorevlendirmeTarihiGecerliMi` ile aynı takvim denetimini kullanır
+     (fail-closed). */
+  function isyeriAtamaTarihHatasi(mevcutKayit) {
+    var bitisler = isyeriBitisHaritasi();
+    var baslangiclar = {};
+    var ham = (mevcutKayit && Array.isArray(mevcutKayit.uzmanGorevlendirmeleri))
+      ? mevcutKayit.uzmanGorevlendirmeleri : [];
+    var birlesik = (ISG.depo && typeof ISG.depo.gorevlendirmeBirlestir === 'function')
+      ? ISG.depo.gorevlendirmeBirlestir(ham) : ham;
+    birlesik.forEach(function (atama) {
+      if (!atama || !atama.kullaniciId) { return; }
+      baslangiclar[String(atama.kullaniciId)] = String(atama.baslangic || '').slice(0, 10);
+    });
+    var gecerliTarih = function (metin) {
+      if (typeof ISG.belgeBitisGecerliMi === 'function') { return ISG.belgeBitisGecerliMi(metin); }
+      return /^\d{4}-\d{2}-\d{2}$/.test(metin);
+    };
+    var hata = '';
+    Object.keys(bitisler).forEach(function (kullaniciId) {
+      if (hata) { return; }
+      var bitis = bitisler[kullaniciId];
+      if (!bitis) { return; }
+      if (!gecerliTarih(bitis)) {
+        hata = 'Görevlendirme bitiş tarihi geçersiz: ' + bitis +
+          '. YYYY-AA-GG biçiminde geçerli bir tarih girin ya da alanı boş bırakın.';
+        return;
+      }
+      var baslangic = baslangiclar[kullaniciId] || '';
+      if (baslangic && gecerliTarih(baslangic) && bitis < baslangic) {
+        hata = 'Görevlendirme bitiş tarihi (' + bitis +
+          ') başlangıç tarihinden (' + baslangic + ') önce olamaz.';
+      }
+    });
+    return hata;
+  }
+
   /* Formdaki işaretli uzmanları görevlendirme listesine çevirir. Var olan
      atamaların kimliği korunur: işareti kaldırılan atama SİLİNMEZ, `aktif`
-     alanı false olur (denetim izi ve geçmiş kaybolmasın). */
+     alanı false olur (denetim izi ve geçmiş kaybolmasın). O-1: satırı olan
+     hesabın bitiş tarihi formdan okunur ('' = sınırsız); satırı olmayan hesapta
+     (ör. hesap artık listede değil) kayıttaki değer korunur. */
   function isyeriUzmanAtamalari(mevcutKayit) {
     var seciliIdler = Array.prototype.map.call(
       document.querySelectorAll('#isyeriUzmanListesi .isyeri-uzman'),
       function (kutu) { return kutu.checked ? kutu.value : ''; }
     ).filter(function (deger) { return !!deger; });
+    var bitisler = isyeriBitisHaritasi();
     var atamalar = (mevcutKayit && Array.isArray(mevcutKayit.uzmanGorevlendirmeleri)
       ? mevcutKayit.uzmanGorevlendirmeleri : []).filter(function (atama) {
         return atama && atama.kullaniciId;
       }).map(function (atama) {
         var kopya = {};
         Object.keys(atama).forEach(function (alan) { kopya[alan] = atama[alan]; });
-        kopya.aktif = seciliIdler.indexOf(String(atama.kullaniciId)) >= 0;
+        var id = String(atama.kullaniciId);
+        kopya.aktif = seciliIdler.indexOf(id) >= 0;
+        if (Object.prototype.hasOwnProperty.call(bitisler, id)) { kopya.bitis = bitisler[id]; }
         return kopya;
       });
     seciliIdler.forEach(function (kullaniciId) {
       var varMi = atamalar.some(function (atama) { return String(atama.kullaniciId) === kullaniciId; });
-      if (!varMi) { atamalar.push({ kullaniciId: kullaniciId, aktif: true }); }
+      if (!varMi) {
+        atamalar.push({
+          kullaniciId: kullaniciId, aktif: true,
+          bitis: Object.prototype.hasOwnProperty.call(bitisler, kullaniciId) ? bitisler[kullaniciId] : ''
+        });
+      }
     });
     /* 2.30.0: aynı hesap için yinelenen satırlar (bulut birleşimi / içe aktarma)
        forma yansısa bile kayda TEK satır yazılır; aktif kayıt kazanır. */
@@ -683,7 +809,8 @@
   }
 
   /* Kurum değişince görevlendirme listesi yenilenir: kurum dışı hesap
-     görünmez, seçili olmayan atamalar düşer. */
+     görünmez, seçili olmayan atamalar düşer. Girilmiş bitiş tarihleri
+     yenileme sırasında korunur. */
   function isyeriUzmanListesiniYenile() {
     var kurumSecimi = el('isyeriKurum');
     var kurumId = kurumSecimi ? String(kurumSecimi.value || '') : '';
@@ -692,7 +819,7 @@
       function (kutu) { return kutu.checked ? kutu.value : ''; }
     ).filter(function (deger) { return !!deger; });
     if (el('isyeriUzmanListesi')) {
-      el('isyeriUzmanListesi').innerHTML = isyeriUzmanKutulari(kurumId, seciliIdler);
+      el('isyeriUzmanListesi').innerHTML = isyeriUzmanKutulari(kurumId, seciliIdler, isyeriBitisHaritasi());
     }
     if (el('isyeriOnayYetkilisi')) {
       var seciliYetkili = String(el('isyeriOnayYetkilisi').value || '');
@@ -772,7 +899,7 @@
       var seciliAtamalar = (kayit && Array.isArray(kayit.uzmanGorevlendirmeleri) ? kayit.uzmanGorevlendirmeleri : [])
         .filter(function (atama) { return atama && atama.kullaniciId && atama.aktif !== false; })
         .map(function (atama) { return String(atama.kullaniciId); });
-      el('isyeriUzmanListesi').innerHTML = isyeriUzmanKutulari(varsayilanKurum, seciliAtamalar);
+      el('isyeriUzmanListesi').innerHTML = isyeriUzmanKutulari(varsayilanKurum, seciliAtamalar, isyeriKayitBitisHaritasi(kayit));
     }
     if (el('isyeriOnayYetkilisi')) {
       el('isyeriOnayYetkilisi').innerHTML = isyeriOnaySecenekleri(varsayilanKurum, String((kayit && kayit.onayYetkilisiId) || ''));
@@ -1170,7 +1297,7 @@
         metin += ' Bu işyerinde uygun onay yetkilisi yok; talep karar bekleyecek. ' +
           'Yönetici işyeri kartından uzman görevlendirmesini tamamlamalı.';
       } else {
-        metin += onayMerciiMetni(talep ? talep.isyeriId : '');
+        metin += onayMerciiMetni(talep ? talep.isyeriId : '', talep ? talep.kullaniciId : '');
       }
       B.bildir(metin, 'uyari');
       return false;
@@ -3098,6 +3225,11 @@
       if (kapanan && kapanan.id === 'saglikTopluDiyalog') { UI.saglikToplu = null; }
       /* FAZ-4.4: kapatılan düzenleme diyaloğunun hedefi bellekte tutulmaz. */
       if (kapanan && kapanan.id === 'uyeDuzenleDiyalog') { UI.pilotEkipDuzenle = null; }
+      /* B3: onay sorusu "Vazgeç" ile kapatılırsa bekletilen yıkıcı eylem
+         DÜŞÜRÜLÜR. Aksi hâlâ yarım kalan onay (arşivleme, kalıcı silme, rol
+         değişikliği) bellekte kalır ve sonraki bir onay sorusunda yanlışlıkla
+         çalışabilirdi. */
+      if (kapanan && kapanan.id === 'onayDiyalog') { bekleyenOnay = null; }
       diyalogKapat(kapanan);
       return;
     }
@@ -3466,9 +3598,32 @@
         break;
       }
       case 'saglik-duzenle': {
-        if (!ISG.yetki.rolTanimi(ISG.yetki.oturum().rol).yonetir) { B.bildir('Sağlık kayıtlarını yalnızca yönetici düzenleyebilir.', 'hata'); break; }
-        var kayit = ISG.saglikTakip.listele('', '').filter(function (k) { return k.id === id; })[0];
-        if (kayit) { UI.acikSaglik = id; UI.duzenleSaglik = id; UI.saglikFormuAc = true; UI.saglikKisi = ''; ciz(); }
+        /* K-1: karar TEK kaynaktan (`saglikKarar`) ve HEDEFLİ sorulur; eski
+           `rolTanimi(rol).yonetir` rol kontrolü kaldırıldı. Kural,
+           `sayfalar.js` `saglikKayitIzinleri` (buton görünürlüğü) ile
+           birebir aynıdır: hedef işyeri kayıttan, işyeri boşsa personelden
+           çözülür. Böylece nitelikli hekim düzenleyebilir, niteliksiz
+           yönetici düzenleyemez. */
+        var duzenleKaydi = null;
+        try {
+          duzenleKaydi = ISG.saglikTakip.listele('', '').filter(function (k) { return k.id === id; })[0] || null;
+        } catch (hata) { duzenleKaydi = null; }
+        var duzenleHedefi = '';
+        if (duzenleKaydi) {
+          duzenleHedefi = String(duzenleKaydi.isyeriId || '');
+          if (!duzenleHedefi && duzenleKaydi.personelId) {
+            var duzenleKisi = (D.al().personel || []).filter(function (p) {
+              return p && p.id === duzenleKaydi.personelId;
+            })[0];
+            duzenleHedefi = String((duzenleKisi && duzenleKisi.isyeriId) || '');
+          }
+        }
+        if (!duzenleKaydi || !ISG.yetki.saglikKarar('duzenle', duzenleHedefi)) {
+          ISG.yetki.saglikDenetim('Yetkisiz sağlık kaydı düzenleme denemesi reddedildi', duzenleHedefi);
+          B.bildir('Bu sağlık kaydını düzenleme yetkiniz yok. Sağlık kaydını geçerli belgeli işyeri hekimi ya da görevlendirilmiş İSG uzmanı düzenleyebilir.', 'hata');
+          break;
+        }
+        UI.acikSaglik = id; UI.duzenleSaglik = id; UI.saglikFormuAc = true; UI.saglikKisi = ''; ciz();
         break;
       }
       case 'saglik-kapat': {
@@ -3846,26 +4001,72 @@
         kullaniciAc(id, true);
         break;
       case 'kullanici-sil': {
-        var silinecekKullanici = (D.al().kullanicilar || []).filter(function (k) { return k.id === id; })[0];
-        if (!silinecekKullanici) { break; }
-        var aktifOturum = ISG.yetki ? ISG.yetki.oturum() : null;
-        if (aktifOturum && aktifOturum.kullaniciId === id) {
+        /* B3 / A-01: hedef hesap, kimliğin HER gösterimiyle çözülür (pilot
+           yansimasında yerel kimlik `pilot-<uid>`, işyeri kayıtları bulut
+           `user_id` taşır). Çözümlenemezse kullanıcıya söylenir; sessiz no-op
+           bırakılmaz. */
+        var silinecekKullanici = (ISG.yetki && typeof ISG.yetki.kimlikleHesapBul === 'function')
+          ? ISG.yetki.kimlikleHesapBul(id)
+          : (D.al().kullanicilar || []).filter(function (k) { return k.id === id; })[0];
+        if (!silinecekKullanici) {
+          B.bildir('Kullanıcı bulunamadı; listeyi yenileyip yeniden deneyin.', 'hata');
+          break;
+        }
+        if (ISG.yetki && ISG.yetki.kimlikOturumaAitMi(silinecekKullanici.id)) {
           B.bildir('Kendi hesabınızı silemezsiniz.', 'hata');
           break;
         }
+        /* FAZ-4.5 · A-03: yıkıcı işlemde varsayılan "Pasife al / Arşivle". Canlı
+           bağı (işyeri görevlendirmesi, onay yetkililiği, bekleyen talep, sağlık
+           erişim onayı) olan hesap KALICI SİLİNMEZ: silinirse atama zinciri, onay
+           izi ve triage kararının gerekçesi havada kalır. Bağı olan arşivlenir —
+           giriş yapamaz, yetkisi kalmaz; geçmiş kayıtları ve denetim izi korunur. */
+        var bagliDurum = (ISG.yetki && typeof ISG.yetki.kullaniciBagliKayitlar === 'function')
+          ? ISG.yetki.kullaniciBagliKayitlar(silinecekKullanici)
+          : { varMi: false, adet: 0, ozet: '', saglikBilinmiyor: false };
+        /* K-03: sağlık kasa listesi bu oturumda okunamıyorsa "bağlı kayıt yok"
+           kanıtı üretilemez; kalıcı silme seçeneğinde kullanıcı uyarılır ve
+           arşivlemeye yönlendirilir (yeni kasa okuma yolu açılmaz). */
+        var saglikNotu = bagliDurum.saglikBilinmiyor
+          ? ' Sağlık erişim izinleri bu oturumda görüntülenemiyor; hesabın onaylı sağlık '
+            + 'erişimi olabileceğini düşünüyorsanız arşivlemeyi tercih edin.'
+          : '';
+        if (bagliDurum.varMi) {
+          onayIste(silinecekKullanici.adSoyad + ' kullanıcısı arşivlensin mi?',
+            'Hesabın bağlı kayıtları var (' + bagliDurum.ozet + '); kalıcı silme kapalıdır. Kullanıcı '
+            + 'arşivlenir: giriş yapamaz, görevlendirme/onay yetkisi kalmaz; geçmiş kayıtları ve '
+            + 'denetim izi korunur.', function () {
+              try {
+                D.kullaniciKaydet(Object.assign({}, silinecekKullanici, { aktif: false }));
+                B.bildir(silinecekKullanici.adSoyad + ' arşivlendi; giriş yapamaz, geçmiş kayıtlar korunuyor.', 'basari');
+                hesapBulutaGonder('Hesap arşivleme');
+                ciz();
+              } catch (hata) {
+                B.bildir(hata.message, 'hata');
+              }
+            }, 'Arşivle');
+          break;
+        }
         onayIste(silinecekKullanici.adSoyad + ' kullanıcısı silinsin mi?',
-          'Giriş bilgileri silinecek; personel kayıtları ve işlemleri korunur.', function () {
+          'Bağlı kayıt bulunmadı; giriş bilgileri silinecek, personel kayıtları ve işlemleri korunur.'
+          + saglikNotu, function () {
             try {
-              D.kullaniciSil(id);
+              D.kullaniciSil(silinecekKullanici.id);
               B.bildir('Kullanıcı silindi.', 'basari');
               /* Silme diğer cihazlarda da geçerli olmalı: gönderilmezse hesap
                  orada giriş yapılmaya devam eder. */
               hesapBulutaGonder('Hesap silme');
               ciz();
             } catch (hata) {
-              B.bildir(hata.message, 'hata');
+              /* Bu arada bağlı kayıt oluştuysa kalıcı silme reddedilir. */
+              if (hata && hata.kod === 'bagli_kayit_var') {
+                B.bildir('Bağlı kayıt oluştu; kullanıcı kalıcı silinemez — arşivlemeyi kullanın. '
+                  + hata.message, 'hata');
+              } else {
+                B.bildir(hata.message, 'hata');
+              }
             }
-          });
+          }, 'Kalıcı olarak sil');
         break;
       }
       default:
@@ -3937,6 +4138,11 @@
 
   /* Kullanıcı dialogunu açar. mod: '' yeni/düzenleme, 'sifre' yalnızca şifre değişimi. */
   var kullaniciSifreModu = false;
+  /* FAZ-4.5 · A-03: nitelikli hesapta rol değişikliği tek kullanımlıktır —
+   * yönetici onay metnini gördükten sonra "Onaylayarak kaydet" derse true olur,
+   * yazma denemesinden sonra (başarılı ya da hatalı) sıfırlanır. Bir sonraki
+   * kayda ya da başka hesaba taşınmaz. */
+  var kullaniciRolOnayi = false;
 
   /* P0-B.1: niteliğe bağlı belge alanları. İlgisiz alan hem gizlenir (`hidden`:
      sekme sırasına ve erişilebilirlik ağacına girmez) hem pasifleşir
@@ -3990,6 +4196,7 @@
       ? (D.al().kullanicilar || []).filter(function (k) { return k.id === kullaniciId; })[0]
       : null;
     kullaniciSifreModu = !!mod && !!mevcut;
+    kullaniciRolOnayi = false;
     var alanlar = ['adSoyad', 'eposta', 'gorev', 'rol', 'aktif', 'nitelik'];
 
     el('kullaniciBaslik').textContent = kullaniciSifreModu
@@ -4144,6 +4351,36 @@
       alanHata(form, 'belgeBitis', 'Belge bitiş tarihi YYYY-AA-GG biçiminde geçerli bir tarih olmalıdır.');
       return;
     }
+
+    /* FAZ-4.5 · A-03: NİTELİKLİ HESAPTA ROL DEĞİŞİKLİĞİ AÇIK ONAYSIZ YAPILMAZ.
+       Nitelik (işyeri hekimi / İSG uzmanı / DSP) rol kadar yetki doğurur: rol
+       değişince nitelik silinir ya da yeniden atanır, uzman sınıfı ve belge
+       bilgisi değişebilir, onay yetkisi ile sağlık verisi yetkisi bu bilgilere
+       bağlıdır. Bu yüzden tek bir "rolü düşür" uyarısı yetmez; sonucu açıkça
+       yazan onay istenir ve onay `rolDegisimiOnay` alanıyla deponun zorunlu
+       kapısına taşınır (depot onayı görmeden yazmaz). */
+    var eskiNitelik = mevcut
+      ? (typeof ISG.nitelikKodu === 'function' ? ISG.nitelikKodu(mevcut.nitelik) : String(mevcut.nitelik || ''))
+      : '';
+    var eskiRol = mevcut ? ISG.yetki.rolCoz(mevcut.rol) : '';
+    if (eskiNitelik && eskiRol && eskiRol !== kayit.rol) {
+      if (!kullaniciRolOnayi) {
+        var eskiNitelikAdi = typeof ISG.nitelikAdi === 'function' ? ISG.nitelikAdi(eskiNitelik) : eskiNitelik;
+        onayIste('Rol değişikliğinin sonucunu onaylayın',
+          (kayit.adSoyad || 'Hesap') + ' hesabının mesleki niteliği tanımlıdır (' + eskiNitelikAdi
+          + '). Rolü "' + eskiRol + '" → "' + kayit.rol + '" yapmak bu hesabın niteliğini, uzman sınıfını ve '
+          + 'belge bilgilerini siler ya da yeniden atar; onay yetkisi ile sağlık verisi yetkisi bu bilgilere '
+          + 'bağlıdır. Bu sonucu kabul ediyor musunuz?', function () {
+            kullaniciRolOnayi = true;
+            kullaniciKaydetIsle(form);
+          }, 'Onaylayarak kaydet');
+        return;
+      }
+      kayit.rolDegisimiOnay = true;
+    }
+    /* Onay tek kullanımlıktır: yazma denemesi yapılır yapılmaz düşürülür, böylece
+       sonraki bir kayıt (ya da aynı kaydın ikinci denemesi) sessizce onaylı sayılmaz. */
+    kullaniciRolOnayi = false;
 
     try {
       var kullanici = D.kullaniciKaydet(kayit);
@@ -5511,6 +5748,10 @@
       if (!veriForm.ad) { uyariGoster('isyeriUyari', 'İşyeri adı zorunlu.'); return; }
       var calisan = Number(veriForm.calisanSayisi);
       var mevcutKayit = veriForm.id ? (veri().isyerleri || []).filter(function (isyeri) { return isyeri.id === veriForm.id; })[0] : null;
+      /* O-1: görevlendirme bitiş tarihi doğrulaması kayıttan ÖNCE gelir; hata
+         varsa kayıt yazılmaz ve diyalog açık kalır. */
+      var atamaHatasi = isyeriAtamaTarihHatasi(mevcutKayit);
+      if (atamaHatasi) { uyariGoster('isyeriUyari', atamaHatasi); return; }
       var kaydedilen = D.isyeriKaydet({
         id: veriForm.id || '',
         ad: veriForm.ad,
@@ -5786,7 +6027,8 @@
       diyalogKapat(el('planHazirDiyalog'));
       if (sonuc && sonuc.bekliyor) {
         B.bildir('Hazır çalışma planı talebi onay kuyruğuna gönderildi.' +
-          onayMerciiMetni(veriForm.isyeriId), 'uyari');
+          onayMerciiMetni(veriForm.isyeriId,
+            sonuc.talep && sonuc.talep.kullaniciId ? sonuc.talep.kullaniciId : ''), 'uyari');
         ciz();
         return;
       }

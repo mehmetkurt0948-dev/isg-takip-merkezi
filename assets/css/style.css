@@ -200,8 +200,8 @@ body.menu-kapali .kullanici { justify-content: center; }
   backdrop-filter: blur(10px);
 }
 .ustbar-dugme { display: none; }
-.kirinti { display: flex; align-items: center; gap: 8px; color: var(--ink-mute); font-size: 13px; }
-.kirinti strong { color: var(--ink); font-weight: 600; }
+.kirinti { display: flex; align-items: center; gap: 8px; color: var(--ink-mute); font-size: 13px; min-width: 0; }
+.kirinti strong { color: var(--ink); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .kirinti-ayrac { width: 12px; height: 12px; transform: rotate(45deg); opacity: .55; }
 .ustbar-sag { margin-left: auto; display: flex; align-items: center; gap: 8px; }
 
@@ -215,12 +215,14 @@ body.menu-kapali .kullanici { justify-content: center; }
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+  flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
   padding: 4px 8px 4px 11px;
   border: 1px solid var(--line);
   border-radius: 999px;
   background: var(--card);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .05);
 }
 .osgb-baglam[hidden] { display: none; }
 /* Seçili OSGB varken sakin marka vurgusu: kenarlık ve zemin hafifçe
@@ -249,6 +251,10 @@ body.menu-kapali .kullanici { justify-content: center; }
   color: var(--ink);
   font-size: 12.5px;
 }
+/* Şerit içindeki seçici ve sıfırlama düğmesi aynı yükseklikte durur (dikey
+   hiza); mobildeki 44px dokunma hedefi kuralı (max-width: 760px) bunu ezer. */
+.osgb-baglam select,
+.osgb-baglam .dugme { min-height: 32px; }
 /* `.dugme` display:inline-flex `hidden` özniteliğini ezer; sıfırlama düğmesi
    gerçekten gizlenebilsin diye açık kural. */
 .osgb-baglam .dugme[hidden] { display: none; }
@@ -947,7 +953,10 @@ button.kpi:focus-visible { outline: 2px solid rgba(20, 121, 108, .5); outline-of
 .akis:hover { color: var(--brand-2); }
 
 /* ---------- Ekip / mevzuat ---------- */
-.ekip-kart { max-width: 880px; }
+/* `#ekip` (Kullanıcılar ve yetkiler) kartları sayfa kabıyla (`.gorunum`)
+   aynı hizada, tam genişlikte oturur; dar 880px sütun kullanıcı satırlarının
+   sağ bloklarını alt satıra kırıyordu. */
+.ekip-kart { max-width: none; width: 100%; }
 /* Ekip listesi tablo olarak çizildiğinde 5 sütun 880px'e sığmaz; sarmalayıcı
    yatay kaydırmayı yine üstlenir (`.tablo-kap`), kart yalnız genişler. */
 .ekip-kart.ekip-kart-genis { max-width: 1180px; }
@@ -957,7 +966,16 @@ button.kpi:focus-visible { outline: 2px solid rgba(20, 121, 108, .5); outline-of
 .kullanici-list { display: grid; }
 .kullanici-satir { display: flex; align-items: center; gap: 12px; padding: 13px 22px; border-top: 1px solid var(--line); font-size: 12.5px; flex-wrap: wrap; }
 .kullanici-satir strong { font-weight: 600; }
-.kullanici-satir .sag { margin-left: auto; display: flex; align-items: center; gap: 8px; }
+.kullanici-satir .sag { margin-left: auto; display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+/* Kullanıcı satırı iki bloktan oluşur: solda ad/e-posta/rol/kapsam (`.kullanici-bilgi`),
+   sağda son giriş + işlem düğmeleri (`.sag`). Sol blok kalan genişliği kullanır,
+   dar ekranda sağ blok kendi satırına iner (taşma yok). */
+.kullanici-satir .kullanici-bilgi { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; flex: 1 1 320px; min-width: 0; }
+.kullanici-satir .kullanici-bilgi > * { min-width: 0; }
+.kullanici-satir .kullanici-bilgi .muted { overflow-wrap: anywhere; }
+/* "Onay yetkilisi eksik" satırları: işyeri bilgisi solda, uyarı rozeti sağda. */
+.ekip-eksik-satir { justify-content: space-between; }
+.ekip-eksik-satir > b { flex: 0 0 auto; margin-left: auto; }
 .mevzuat-list { display: grid; }
 .mevzuat-satir { display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; gap: 12px; padding: 13px 22px; border-top: 1px solid var(--line); align-items: start; }
 .mevzuat-no { color: var(--ink-mute); font-size: 11.5px; font-weight: 700; padding-top: 2px; }
@@ -1046,6 +1064,14 @@ button.kpi:focus-visible { outline: 2px solid rgba(20, 121, 108, .5); outline-of
 .secim-listesi label > span { display: grid; gap: 2px; min-width: 0; }
 .secim-listesi label strong { font-size: 12.5px; font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
 .secim-listesi label small { color: var(--ink-mute); font-size: 11px; font-weight: 400; }
+/* Görevlendirme satırı (O-1): seçim kutusu + görev bitiş tarihi aynı satırda
+   durur, dar ekranda alt alta sarar. Tarih alanı `.alan input` genişliğini
+   devralmaz (kutu sabit kalır); etiket yalnız kendi alanına bağlıdır. */
+.isyeri-uzman-satiri { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.isyeri-uzman-satiri > label:first-child { flex: 1 1 160px; min-width: 0; }
+.alan .secim-listesi .isyeri-uzman-bitis-alani,
+.secim-listesi .isyeri-uzman-bitis-alani { align-items: center; gap: 6px; cursor: default; }
+.isyeri-uzman-bitis-alani input[type="date"] { width: auto; max-width: 160px; padding: 5px 8px; font-size: 12px; }
 .onay-alani { display: flex; align-items: center; gap: 9px; font-size: 12.5px; }
 .onay-alani input { width: 17px; height: 17px; accent-color: var(--brand); }
 .onay-alani span { color: var(--ink-soft); font-weight: 500; }
@@ -1451,7 +1477,9 @@ button.kpi { width: 100%; font: inherit; }
   .diyalog { padding: 20px 16px; }
   .tespit-satir { grid-template-columns: minmax(0, 1fr); }
   .tespit-sag { justify-items: start; }
-  .kullanici-satir .sag { margin-left: 0; }
+  .kullanici-satir { padding-left: 14px; padding-right: 14px; }
+  .kullanici-satir .kullanici-bilgi { flex: 1 1 100%; }
+  .kullanici-satir .sag { margin-left: 0; flex-wrap: wrap; }
   .isyeri-izgara { grid-template-columns: 1fr; }
   .personel-tablo .islem-sutun { min-width: 120px; width: 120px; }
 }

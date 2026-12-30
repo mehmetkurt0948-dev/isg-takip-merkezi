@@ -3502,17 +3502,27 @@ function bekle(ms) {
   kontrol('Yetkisiz rol yükseltme denemesi veriye yazılmadı',
     !ISG.depo.al().kullanicilar.some((k) => k.eposta === 'yukselt@deneme.local'));
 
-  /* Temizlik: test hesapları, işyeri ve kurumları geri alınır. */
+  /* Temizlik: test hesapları, işyeri ve kurumları geri alınır.
+     B3 / A-03: kalıcı silme yalnız hesabın canlı bağı kalmamışsa açıktır.
+     Uzman görevlendirmesi ve atanmış onay yetkililiği İŞYERİ kaydında yaşadığı
+     için ÖNCE işyeri ve kurumlar kaldırılır, SONRA hesaplar silinir. Sıra
+     tersine çevrilirse silme reddedilir (bagli_kayit_var) — bu sessizce
+     yutulmaz, aşağıdaki kontrol ile başarısız sayılır. */
   ISG.yetki.oturumKapat();
   await girisYap('yonetici@ornek.invalid', '1234');
   const onayliKisi = ISG.depo.al().personel.filter((p) => p.adSoyad === 'Panel Onay Testi')[0];
   if (onayliKisi) { ISG.depo.personelSil(onayliKisi.id); }
-  [sistemDeneme, panelKullanici, sinirMudur].forEach((kisi) => {
-    if (kisi && kisi.id) { ISG.depo.kullaniciSil(kisi.id); }
-  });
   ISG.depo.isyeriSil(panelIsyeri.id);
   if (panelKurum) { ISG.depo.kurumSil(panelKurum.id); }
   ISG.depo.kurumSil(sinirKurum.id);
+  const kalanHesapBaglari = [];
+  [sistemDeneme, panelKullanici, sinirMudur].forEach((kisi) => {
+    if (!kisi || !kisi.id) { return; }
+    try { ISG.depo.kullaniciSil(kisi.id); }
+    catch (hata) { kalanHesapBaglari.push(kisi.eposta + ': ' + hata.message); }
+  });
+  kontrol('Test hesapları bağlı kayıt bırakmadan silindi', kalanHesapBaglari.length === 0,
+    kalanHesapBaglari.join(' | '));
   const testKimlikleri = [sistemDeneme.id, panelKullanici.id, sinirMudur.id];
   kontrol('Sistem yöneticisi test verisi temizlendi',
     ISG.depo.al().kullanicilar.every((k) => testKimlikleri.indexOf(k.id) < 0) &&
@@ -3589,9 +3599,12 @@ function bekle(ms) {
   await girisYap('yonetici@ornek.invalid', '1234');
   ISG.depo.ayarKaydet({ onayModeli: 'rol' });
   kontrol('Rol modeli geri yüklendi', ISG.yetki.onayModeli() === 'rol', ISG.yetki.onayModeli());
-  ISG.depo.kullaniciSil(cUzman.id);
+  /* B3 / A-03: iy1 görevlendirme zinciri geri yüklenmeden C sınıfı uzman
+     hesabının canlı bağı kalkmaz; kalıcı silme reddedilir. Bu yüzden ÖNCE
+     işyeri eski görevlendirmelerine döndürülür, SONRA geçici hesap silinir. */
   ISG.depo.isyeriKaydet(Object.assign({}, ISG.depo.al().isyerleri.filter((i) => i.id === 'iy1')[0],
     { tehlikeSinifi: ilkTehlike, uzmanGorevlendirmeleri: iy1IlkAtamalar }));
+  ISG.depo.kullaniciSil(cUzman.id);
   const eksikKayit = ISG.depo.al().personel.filter((p) => p.adSoyad === 'Eksik Yetki Testi')[0];
   if (!eksikKayit) {
     const bekleyen = ISG.depo.al().talepler.filter((t) => t.yetkiDurumu === 'eksik');

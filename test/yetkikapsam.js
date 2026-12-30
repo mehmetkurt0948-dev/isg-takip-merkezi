@@ -123,11 +123,17 @@ baslangic.kurumlar = [
   { id: 'kr-aski', ad: 'ASKI OSGB' },
   { id: 'kr-baska', ad: 'Baska OSGB' }
 ];
+/* O-2: hedefli yazma çağrılarında hekim de aktif görevlendirme arar
+   (sunucudaki `isg_hekim_yazabilir` paritesi). Hekim fikstürlerinin
+   görevlendirmesi bu yüzden açıkça yazılır. */
 baslangic.isyerleri = [
   { id: 'isyeri-1', ad: 'ASKI - 1', kurumId: 'kr-aski', tehlikeSinifi: 'Az Tehlikeli',
-    uzmanGorevlendirmeleri: [{ kullaniciId: 'u-uz', aktif: true }, { kullaniciId: 'u-uz-k01', aktif: true }] },
-  { id: 'isyeri-2', ad: 'ASKI - 2', kurumId: 'kr-aski', tehlikeSinifi: 'Az Tehlikeli' },
-  { id: 'isyeri-9', ad: 'Diger Kurum Isyeri', kurumId: 'kr-baska', tehlikeSinifi: 'Cok Tehlikeli' }
+    uzmanGorevlendirmeleri: [{ kullaniciId: 'u-uz', aktif: true }, { kullaniciId: 'u-uz-k01', aktif: true },
+      { kullaniciId: 'u-hekim', aktif: true }, { kullaniciId: 'u-hekim-k', aktif: true }] },
+  { id: 'isyeri-2', ad: 'ASKI - 2', kurumId: 'kr-aski', tehlikeSinifi: 'Az Tehlikeli',
+    uzmanGorevlendirmeleri: [{ kullaniciId: 'u-hekim', aktif: true }] },
+  { id: 'isyeri-9', ad: 'Diger Kurum Isyeri', kurumId: 'kr-baska', tehlikeSinifi: 'Cok Tehlikeli',
+    uzmanGorevlendirmeleri: [{ kullaniciId: 'u-hekim', aktif: true }] }
 ];
 baslangic.personel = [
   { id: 'p1', sicil: 'S-1', adSoyad: 'Birinci Kisi', isyeriId: 'isyeri-1', gorev: 'Operator', aktif: true },
