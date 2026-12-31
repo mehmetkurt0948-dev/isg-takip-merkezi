@@ -4189,6 +4189,34 @@
     });
   }
 
+  /* B3 / A-04: pilot/bulut modunda "Şifre ver" YALNIZ bu tarayıcıdaki yerel
+     kayıt şifresini değiştirir; bulut (OSGB) giriş şifresi Supabase Auth'ta
+     yönetilir ve pilot girişte yerel parola HİÇ kullanılmaz (giris.js).
+     Şerit yalnız pilot mod + şifre modunda görünür; `aria-describedby`
+     bağlantısı da yalnız şerit görünürken kurulur (gizli metin ekran
+     okuyucuda erken okunmaz). Dönüş: şerit gösterildi mi. */
+  function kullaniciSifreUyarisiniAyarla() {
+    var serit = el('kullaniciSifreUyari');
+    var form = el('kullaniciForm');
+    var alan = (form && form.elements) ? form.elements.sifre : null;
+    var goster = !!(kullaniciSifreModu && bulutPilotModu());
+    if (serit) { serit.hidden = !goster; }
+    if (alan) {
+      if (goster) { alan.setAttribute('aria-describedby', 'kullaniciSifreUyari'); }
+      else { alan.removeAttribute('aria-describedby'); }
+    }
+    return goster;
+  }
+
+  /* Pilot/bulut modunda bu ekrandan şifre YAZILMAZ. Yerel parola pilot girişte
+     kullanılmadığı için yazmak ölü bir düz metin parola bırakır ve "şifre
+     verildi" izlenimi yanlış olur; kullanıcı doğru yola yönlendirilir. */
+  var KULLANICI_PILOT_SIFRE_MESAJI =
+    'Pilot/bulut modunda bu ekrandan bulut (OSGB) giriş şifresi değiştirilemez; ' +
+    'buradaki şifre yalnız bu tarayıcıdaki yerel kaydı etkiler ve pilot girişte kullanılmaz. ' +
+    'Üye, şifresini e-posta ile gelen şifre belirleme/sıfırlama bağlantısıyla kendisi belirler ' +
+    '(Supabase Auth).';
+
   function kullaniciAc(kullaniciId, mod) {
     var form = el('kullaniciForm');
     if (!form) { return; }
@@ -4253,6 +4281,7 @@
       kutu.disabled = kullaniciSifreModu || kutu.disabled;
     });
 
+    kullaniciSifreUyarisiniAyarla();
     uyariGoster('kullaniciUyari', '');
     diyalogAc(el('kullaniciDiyalog'), kullaniciSifreModu ? form.elements.sifre : form.elements.adSoyad);
   }
@@ -4260,6 +4289,14 @@
   function kullaniciKaydetIsle(form) {
     var data = formVerisi(form);
     alanUyariTemizle(form);
+    /* B3 / A-04: pilot/bulut modunda "Şifre ver" YAZMAZ. Pilot giriş yerel
+       parolayı hiç kullanmadığı için kaydetmek ölü bir düz metin parola
+       bırakır ve kullanıcıya yanlış "şifre verildi" izlenimi verir. Ekranda
+       sabit uyarı gösterilir, başarı bildirimi ÜRETİLMEZ. */
+    if (kullaniciSifreModu && bulutPilotModu()) {
+      uyariGoster('kullaniciUyari', KULLANICI_PILOT_SIFRE_MESAJI);
+      return;
+    }
     var sifre = String(form.elements.sifre.value || '');
     var mevcut = data.id ? (D.al().kullanicilar || []).filter(function (k) { return k.id === data.id; })[0] : null;
 
@@ -4728,8 +4765,9 @@
   }
 
   /* Diyalog alanlarını satıra göre açar/kilitler. Uzman sınıfı yalnız
-     `nitelik === isgUzmani` üyede açıktır; niteliği tanımlı üyenin rolü bu
-     ekrandan DEĞİŞTİRİLEMEZ (sunucu `rol_degistirilemez` der), alan kilitlenir. */
+     `nitelik === isgUzmani` üyede açıktır. B3 / A-03: nitelikli üyenin rolü
+     artık AÇIK ONAYLA değiştirilebilir; rol alanı kilitlenmez, ancak rol
+     gerçekten değişirken onay kutusu görünür ve işaretlenmesi zorunludur. */
   function uyeDuzenleAlanlari(uye) {
     var form = el('uyeDuzenleForm');
     if (!form || !form.elements) { return; }
@@ -4741,7 +4779,32 @@
       form.elements.uzmanSinifi.disabled = !sinifAcik;
       if (!sinifAcik) { form.elements.uzmanSinifi.value = ''; }
     }
-    if (form.elements.rol) { form.elements.rol.disabled = nitelik !== ''; }
+    if (form.elements.rol) { form.elements.rol.disabled = false; }
+    uyeDuzenleRolOnayAlaniniGuncelle();
+  }
+
+  /* Onay kutusu YALNIZ şu koşulda gerekir: üyede meslek niteliği var VE
+     seçili rol kayıtlı rolden farklı. Gizliyken kutu hem `hidden` hem
+     `disabled` olur (FormData'ya girmez) ve işareti temizlenir: gizli bir
+     onay sonraki bir role taşınmaz. */
+  function uyeDuzenleRolOnayiGerekliMi() {
+    var form = el('uyeDuzenleForm');
+    var duzenle = UI.pilotEkipDuzenle;
+    if (!form || !form.elements || !duzenle) { return false; }
+    if (String(duzenle.nitelik || '') === '') { return false; }
+    var secili = String(form.elements.rol ? form.elements.rol.value : '');
+    return !!secili && secili !== String(duzenle.rol || '');
+  }
+
+  function uyeDuzenleRolOnayAlaniniGuncelle() {
+    var alan = el('uyeDuzenleRolOnayAlani');
+    var kutu = el('uyeDuzenleRolOnay');
+    var gerekli = uyeDuzenleRolOnayiGerekliMi();
+    if (alan) { alan.hidden = !gerekli; }
+    if (kutu) {
+      kutu.disabled = !gerekli;
+      if (!gerekli) { kutu.checked = false; }
+    }
   }
 
   function uyeDuzenleAlanHata(form, alanAdi, mesaj) {
@@ -4820,11 +4883,25 @@
     var govde = { hedefUserId: duzenle.userId };
     var degisti = false;
     if (adSoyad !== duzenle.adSoyad) { govde.adSoyad = adSoyad; degisti = true; }
-    /* Niteliği tanımlı üyenin rolü kilitlidir; form değeri yok sayılır. */
-    var rol = (duzenle.nitelik === '')
-      ? String(form.elements.rol ? form.elements.rol.value : '')
-      : duzenle.rol;
-    if (rol && rol !== duzenle.rol) { govde.rol = rol; degisti = true; }
+    /* B3 / A-03: nitelikli üyenin rolü ancak AÇIK ONAYLA değişir. Onay
+       kutusu işaretlenmeden istek ATILMAZ; sunucu da onaysız isteği
+       `rol_degisimi_onay_gerekli` (409) ile reddeder. Onay işaretliyse
+       gövdeye `rolDegisimiOnay: true` eklenir → sunucu nitelik türevi
+       alanları kontrollü olarak sıfırlar. */
+    var rol = String(form.elements.rol ? form.elements.rol.value : '');
+    if (rol && rol !== duzenle.rol) {
+      if (String(duzenle.nitelik || '') !== '') {
+        var rolOnayKutusu = form.elements.rolDegisimiOnay || el('uyeDuzenleRolOnay');
+        if (!rolOnayKutusu || rolOnayKutusu.checked !== true) {
+          uyeDuzenleAlanHata(form, 'rolDegisimiOnay',
+            'Bu üyenin mesleki niteliği tanımlı. Rolü değiştirmek için rol değişikliği onay kutusunu işaretleyin.');
+          return;
+        }
+        govde.rolDegisimiOnay = true;
+      }
+      govde.rol = rol;
+      degisti = true;
+    }
     if (duzenle.nitelik === 'isgUzmani') {
       var sinif = String(form.elements.uzmanSinifi ? form.elements.uzmanSinifi.value : '')
         .trim().toUpperCase();
@@ -4849,9 +4926,12 @@
         uyariGoster('uyeDuzenleUyari', 'Üye güncellenemedi; lütfen yeniden deneyin.');
         return null;
       }
+      var rolDegisti = !!govde.rol;
       UI.pilotEkipDuzenle = null;
       diyalogKapat(el('uyeDuzenleDiyalog'));
-      B.bildir('Üye güncellendi: ' + adSoyad + '.', 'basari');
+      B.bildir('Üye güncellendi: ' + adSoyad + '.' + (rolDegisti && String(duzenle.nitelik || '') !== ''
+        ? ' Rol değişti; mesleki nitelik, uzman sınıfı ve belge bilgisi sıfırlandı.'
+        : ''), 'basari');
       return pilotEkipListesiYenile(true);
     }, function (hata) {
       bitir();
@@ -5697,6 +5777,17 @@
           hedef.removeAttribute('aria-invalid');
         }
       });
+      /* B3 / A-03: rol seçimi değişince onay kutusunun görünürlüğü ve
+         pasifliği güncellenir (nitelikli üyede rol değişimi açık onay ister). */
+      if (uyeDuzenleForm.elements.rol) {
+        uyeDuzenleForm.elements.rol.addEventListener('change', function () {
+          uyeDuzenleRolOnayAlaniniGuncelle();
+          var kutu = uyeDuzenleForm.elements.rolDegisimiOnay;
+          if (kutu && kutu.getAttribute('aria-invalid') === 'true') {
+            kutu.removeAttribute('aria-invalid');
+          }
+        });
+      }
     }
 
     /* P0-B.1: nitelik değişince belge alanlarının görünürlüğü ve pasifliği

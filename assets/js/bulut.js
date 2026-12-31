@@ -2506,11 +2506,13 @@
 
   /* FAZ-4.4: güncelleme gövdesi — YALNIZ beyaz listedeki alanlar, 02 şemasına
      uygun adlarla: `hedef_user_id`, `ad_soyad`, `rol`, `uzman_sinifi`,
-     `aktif`, `isyeri_idleri`. Parola, e-posta, `nitelik`, `belge_bitis` ve
-     `osgb_id` bu gövdeye HİÇ girmez: hedef OSGB çağıranın JWT'sinden
-     sunucuda belirlenir (istemci OSGB dayatamaz). Gönderilmeyen alan
-     "değişmiyor" demektir; boş paket (`hedef_user_id` dışında alan yok) `null`
-     döner ve istek HİÇ atılmaz. */
+     `aktif`, `isyeri_idleri` ve (yalnız açık onayda) `rol_degisimi_onay`.
+     Parola, e-posta, `nitelik`, `belge_bitis` ve `osgb_id` bu gövdeye HİÇ
+     girmez: hedef OSGB çağıranın JWT'sinden sunucuda belirlenir (istemci OSGB
+     dayatamaz). Gönderilmeyen alan "değişmiyor" demektir; boş paket
+     (`hedef_user_id` dışında alan yok) `null` döner ve istek HİÇ atılmaz.
+     B3 / A-03: `rolDegisimiOnay` bir DEĞİŞİKLİK DEĞİLDİR — yalnız `true`
+     iken pakete girer ve tek başına paket üretmez. */
   function pilotEkipGuncelleGovde(govde) {
     if (!govde || typeof govde !== 'object' || Array.isArray(govde)) { return null; }
     var hedef = String(govde.hedefUserId || '').trim().toLowerCase();
@@ -2559,6 +2561,12 @@
       if (!isyeriIds.length || isyeriIds.length > 50) { return null; }
       paket.isyeri_idleri = isyeriIds;
       alanSayisi += 1;
+    }
+    /* B3 / A-03: nitelikli üyenin rolü AÇIK ONAYLA değişir. Bayrak yalnız
+       gerçek `true` iken pakete girer; `alanSayisi`na eklenmez (tek başına
+       istek üretmez) ve başka hiçbir koşulda gövdeye yazılmaz. */
+    if (govde.rolDegisimiOnay === true) {
+      paket.rol_degisimi_onay = true;
     }
     if (alanSayisi < 1) { return null; }
     return paket;

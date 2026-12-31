@@ -701,12 +701,16 @@
           '<button type="button" class="dugme kucuk" data-islem="kullanici-sifre" data-id="' + kacis(kullanici.id) + '">Şifre ver</button>' +
           (kendiHesabi ? '' : '<button type="button" class="dugme kucuk tehlike-dugme" data-islem="kullanici-sil" data-id="' + kacis(kullanici.id) + '">Sil</button>')
         : '';
+      var epostaSatiri = String(kullanici.eposta || '') !== String(kullanici.adSoyad || '')
+        ? '<span class="muted">' + kacis(kullanici.eposta) + '</span>' : '';
       return '<div class="kullanici-satir">' +
-        '<strong>' + kacis(kullanici.adSoyad) + '</strong>' +
-        '<span class="muted">' + kacis(kullanici.eposta) + '</span>' +
-        B.rozet(tanim.ad, ROL_ROZET[tanim.id] || 'bilgi') +
-        '<span class="muted">' + kacis(kapsamMetni) + '</span>' +
-        (ekBilgi ? '<span class="muted kucuk">' + kacis(ekBilgi) + '</span>' : '') +
+        '<span class="kullanici-bilgi">' +
+          '<strong>' + kacis(kullanici.adSoyad) + '</strong>' +
+          epostaSatiri +
+          B.rozet(tanim.ad, ROL_ROZET[tanim.id] || 'bilgi') +
+          '<span class="muted">' + kacis(kapsamMetni) + '</span>' +
+          (ekBilgi ? '<span class="muted kucuk">' + kacis(ekBilgi) + '</span>' : '') +
+        '</span>' +
         '<span class="sag">' +
           '<span class="muted kucuk">' + (kullanici.sonGiris ? 'Son giriş ' + B.tarih(String(kullanici.sonGiris).slice(0, 10)) : 'Henüz giriş yapmadı') + '</span>' +
           islemler +
@@ -720,13 +724,13 @@
     var eksikYetkili = (yonetici && typeof ISG.yetki.yetkiliEksikListe === 'function')
       ? ISG.yetki.yetkiliEksikListe() : [];
     var eksikBlok = eksikYetkili.length
-      ? '<section class="kart"><div class="kart-baslik" style="flex-direction:column;align-items:flex-start">' +
+      ? '<section class="kart ekip-kart"><div class="kart-baslik" style="flex-direction:column;align-items:flex-start">' +
           '<h2>Onay yetkilisi eksik</h2>' +
           '<p>İşyeri onay modeli açık. Bu işyerlerinde onay verecek uzman yok; ' +
           'gönderilen değişiklikler karar bekler.</p></div>' +
           '<div class="kart-ic">' + eksikYetkili.map(function (durum) {
             var esikMetni = (durum.esik || []).map(function (kod) { return kod + ' sınıfı'; }).join(' / ') || 'tanımsız';
-            return '<div class="rol-satir">' +
+            return '<div class="rol-satir ekip-eksik-satir">' +
               '<span>' + kacis(durum.isyeriAd || durum.isyeriId || '') +
                 '<small class="muted"> · eşik: ' + kacis(esikMetni) +
                 ' · uzman: ' + B.sayi(durum.uzmanSayisi) + '</small></span>' +
@@ -2458,14 +2462,22 @@
       '<tbody>' + satirlar.join('') + '</tbody></table></details>';
   }
 
-  /* FAZ-4.2: talebin onay mercii satırı. Birincil onay mercii işyerinin tehlike
-     sınıfı eşiğini karşılayan görevlendirilmiş uzmandır (A > B > C). Çok
+  /* FAZ-4.2 · B3/A-02: talebin onay mercii satırı. Birincil onay mercii işyerinin
+     tehlike sınıfı eşiğini karşılayan görevlendirilmiş uzmandır (A > B > C). Çok
      tehlikeli işyerinde yalnız A sınıfı uzman merciidir; sistem yöneticisi
-     birincil onaylayıcı DEĞİLDİR. Geçerli mercii yoksa talep fail-closed
-     biçimde karar bekler ve uyarı satırda görünür. Tek kaynak:
-     `yetki.onayDurumu()`. */
+     birincil onaylayıcı DEĞİLDİR (kararı yedek / Sistem Sahibi Onayı'dır). Geçerli
+     mercii yoksa talep fail-closed biçimde karar bekler ve uyarı satırda görünür.
+     Gösterimin TEK kaynağı `yetki.onayMerciiDurumu()`; talebin sahibi kendi
+     talebini onaylayamayacağı için mercii listesinden düşürülür. */
   function onayMerciiSatiri(talep) {
-    if (!ISG.yetki || typeof ISG.yetki.onayDurumu !== 'function' || !talep || !talep.isyeriId) { return ''; }
+    if (!talep || !talep.isyeriId || !ISG.yetki) { return ''; }
+    if (typeof ISG.yetki.onayMerciiDurumu === 'function') {
+      var cozum = ISG.yetki.onayMerciiDurumu(talep.isyeriId, talep.kullaniciId || '');
+      if (cozum.varMi) { return '<span class="kucuk">' + kacis(cozum.uyari) + '</span>'; }
+      return '<span class="kucuk">' + B.rozet('Onay mercii yok', 'tehlike') + ' ' +
+        kacis(cozum.uyari) + '</span>';
+    }
+    if (typeof ISG.yetki.onayDurumu !== 'function') { return ''; }
     var durum = ISG.yetki.onayDurumu(talep.isyeriId);
     var birincil = durum.birincilOnaylayanlar || durum.onaylayanlar || [];
     var adlar = birincil.map(function (uzman) {

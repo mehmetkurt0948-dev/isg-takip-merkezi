@@ -14,7 +14,7 @@
   <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="assets/css/style.css?v=663d1ca9">
+  <link rel="stylesheet" href="assets/css/style.css?v=6ceef15e">
 </head>
 <body class="oturum-yok">
   <svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
@@ -37,6 +37,7 @@
     <symbol id="i-upload" viewBox="0 0 24 24"><path d="M11 16h2V7l3.5 3.5 1.4-1.4L12 3 6.1 9.1 7.5 10.5 11 7v9ZM4 18h16v3H4v-3Z"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><path d="M10 3a7 7 0 1 0 4.2 12.6l4.6 4.6 1.4-1.4-4.6-4.6A7 7 0 0 0 10 3Zm0 2a5 5 0 1 1 0 10 5 5 0 0 1 0-10Z"/></symbol>
     <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 2 1 21h22L12 2Zm1 15h-2v-2h2v2Zm0-4h-2V8h2v5Z"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-1 5h2v2h-2V7Zm0 4h2v6h-2v-6Z"/></symbol>
     <symbol id="i-clock" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm1 5h-2v6l4.7 2.8 1-1.7-3.7-2.2V7Z"/></symbol>
     <symbol id="i-calendar" viewBox="0 0 24 24"><path d="M7 2v2H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2h-3V2h-2v2H9V2H7Zm13 8v10H4V10h16Z"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="m9.5 17.6-5-5 1.4-1.4 3.6 3.6 8.6-8.6 1.4 1.4-10 10Z"/></symbol>
@@ -392,6 +393,14 @@
       <p class="ustyazi">SİSTEM KULLANICISI</p>
       <h2 id="kullaniciBaslik">Yeni kullanıcı</h2>
       <input type="hidden" name="id">
+      <!-- B3 / A-04: pilot/bulut modunda "Şifre ver" YALNIZ bu tarayıcıdaki
+           yerel kayıt şifresini değiştirir; bulut (OSGB) giriş şifresi Supabase
+           Auth'tadır. Şerit yalnız pilot mod + şifre modunda görünür ve metni
+           SABİTTİR (hata değil, sakin bilgi notu). -->
+      <div class="uyari-serit uyari" id="kullaniciSifreUyari" hidden>
+        <svg class="ikon" aria-hidden="true"><use href="#i-info"></use></svg>
+        <span>Pilot/bulut modu: bu ekrandaki şifre alanı yalnızca <strong>bu tarayıcıdaki yerel kaydın</strong> şifresini değiştirir ve bulut girişinde kullanılmaz. Bulut (OSGB) giriş şifresi Supabase Auth üzerinden yönetilir; üye şifresini e-posta ile gelen sıfırlama bağlantısıyla kendisi belirler. Buradan bulut şifresi değiştirilemez.</span>
+      </div>
       <div class="form-izgara">
         <label class="alan">
           <span>Adı soyadı *</span>
@@ -573,7 +582,7 @@
             <option value="yetkili">Yetkili</option>
             <option value="goruntuleyici">Görüntüleyici</option>
           </select>
-          <small class="alan-ipucu" id="uyeDuzenleRolIpucu">Yetkili ve görüntüleyici rolleri sınırlı erişimlidir. Niteliği (İSG uzmanı, işyeri hekimi, DSP) tanımlı üyenin rolü bu ekrandan değiştirilemez.</small>
+          <small class="alan-ipucu" id="uyeDuzenleRolIpucu">Yetkili ve görüntüleyici rolleri sınırlı erişimlidir. Niteliği (İSG uzmanı, işyeri hekimi, DSP) tanımlı üyenin rolü değiştirilirse nitelik, uzman sınıfı ve belge bilgisi sıfırlanır; bu değişiklik ayrıca onaylanmalıdır.</small>
         </label>
         <div id="uyeDuzenleSinifAlani" hidden>
           <label class="alan">
@@ -585,6 +594,16 @@
               <option value="C">C sınıfı</option>
             </select>
           </label>
+        </div>
+        <!-- B3 / A-03: nitelikli üyenin rolü ancak AÇIK ONAYLA değişir. Kutu
+             yalnız nitelik tanımlı üyede ve rol gerçekten değişirken görünür;
+             gizliyken `hidden` + `disabled` olur (FormData'ya girmez). -->
+        <div class="genis" id="uyeDuzenleRolOnayAlani" hidden>
+          <label class="alan onay-alani" for="uyeDuzenleRolOnay">
+            <input type="checkbox" name="rolDegisimiOnay" id="uyeDuzenleRolOnay" disabled aria-describedby="uyeDuzenleRolOnayIpucu">
+            <span>Rol değişikliğinin sonucunu anladım, onaylıyorum</span>
+          </label>
+          <small class="alan-ipucu" id="uyeDuzenleRolOnayIpucu">Rol değişince bu üyenin mesleki niteliği (İSG uzmanı / işyeri hekimi / DSP), uzman sınıfı ve belge bitişi sıfırlanır; onay yetkisi ve sağlık verisi yetkisi yeni role göre yeniden değerlendirilir. Yeni nitelik ataması ayrı bir işlemdir.</small>
         </div>
       </div>
       <p class="form-ipucu" id="uyeDuzenleBilgi">Bu ekranda yalnız ad soyad, rol ve uzman sınıfı güncellenir. E-posta, parola, nitelik, belge bitişi ve işyeri erişimi buradan değiştirilmez; durum değişikliği listedeki “Pasife al / Aktif et” düğmesiyle yapılır.</p>
@@ -1436,8 +1455,8 @@
   <script src="assets/js/depo.js?v=5bed2a5b"></script>
   <script src="assets/js/bicim.js?v=df2337ea"></script>
   <script src="assets/js/bulut-kimlik.js?v=711254ae"></script>
-  <script src="assets/js/bulut.js?v=ec5303b3"></script>
-  <script src="assets/js/yetki.js?v=9deea23b"></script>
+  <script src="assets/js/bulut.js?v=f5bf09de"></script>
+  <script src="assets/js/yetki.js?v=ce15098b"></script>
   <script src="assets/js/saglik-takip.js?v=a950fcf8"></script>
   <script src="assets/js/saglik-toplu.js?v=b1ebc366"></script>
   <script src="assets/js/saglik-calisma-kitabi.js?v=6ec1066d"></script>
@@ -1448,7 +1467,7 @@
   <script src="assets/js/sayfalar-kayit.js?v=a2fdd442"></script>
   <script src="assets/js/sayfalar-rapor.js?v=dea01d9f"></script>
   <script src="assets/js/giris.js?v=ce9d737d"></script>
-  <script src="assets/js/uygulama.js?v=5807e944"></script>
+  <script src="assets/js/uygulama.js?v=9622922e"></script>
 </body>
 </html>
 

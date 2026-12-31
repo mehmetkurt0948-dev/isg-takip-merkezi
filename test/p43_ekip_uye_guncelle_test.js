@@ -10,8 +10,11 @@
          NODE'DA AYNI dosyadan çalıştırılır (tip soyma): gövde beyaz listesi
          (parola/e-posta/nitelik/belge alanları `gecersiz_istek`), alan
          kuralları, `degisiklik_yok`, hedef koruması (`hedef_kilitli`,
-         `kendi_kayit`, `rol_degistirilemez`, `gecersiz_sinif`), işyeri kapsamı
-         (`kapsam_disi`), atama farkı, PII'siz denetim izi, CORS (joker yok).
+         `kendi_kayit`, `gecersiz_sinif`) ve B3/A-03 onay akışı: nitelikli
+         üyenin rolü onaysız `rol_degisimi_onay_gerekli`, onayla
+         `rolDegisimiSifirlamasi` (nitelik/uzman_sınıfı/belge bitişi sıfırlanır),
+         işyeri kapsamı (`kapsam_disi`), atama farkı, PII'siz denetim izi,
+         CORS (joker yok).
      K1) İstemci uç fonksiyonu `pilot.ekipUyeGuncelle`: geçersiz paket ve
          pilot dışı mod istek ATMAZ; gövde/yanıt beyaz listesi; bozuk gövde
          fail-closed; 401/403 için AYRI sabit metinler.
@@ -317,10 +320,10 @@ function gecerliGuncelleGovde() {
     dogrulama.AD_SOYAD_MAKS === 120 && dogrulama.EN_FAZLA_ISYERI === 50,
     'S1a: denetim etiketleri ve boyut sınırları sabit');
   ok(dogrulama.IZINLI_ALANLAR.join(',') ===
-    'hedef_user_id,ad_soyad,rol,uzman_sinifi,aktif,isyeri_idleri,osgb_id' &&
+    'hedef_user_id,ad_soyad,rol,uzman_sinifi,aktif,isyeri_idleri,osgb_id,rol_degisimi_onay' &&
     ['nitelik', 'belge_bitis', 'eposta', 'gecici_sifre', 'user_id'].every(
       (alan) => dogrulama.IZINLI_ALANLAR.indexOf(alan) < 0),
-    'S1a: gövde beyaz listesi parola/e-posta/nitelik/belge alanlarını İÇERMEZ',
+    'S1a: gövde beyaz listesi parola/e-posta/nitelik/belge alanlarını İÇERMEZ; rol_degisimi_onay onay bayrağıdır',
     dogrulama.IZINLI_ALANLAR.join(','));
   ok(dogrulama.uuidGecerliMi(UYE_AKTIF) === true &&
     dogrulama.uuidGecerliMi(' ' + UYE_AKTIF + ' ') === true &&
@@ -473,6 +476,31 @@ function gecerliGuncelleGovde() {
     dogrula({ hedef_user_id: UYE_AKTIF, aktif: true }).istek.aktif === true,
     'S1d: aktif metin/sayı kabul etmez; yalnız gerçek boolean (gecersiz_istek)');
 
+  /* B3 / A-03: rol_degisimi_onay AÇIK ONAY bayrağı. Yalnız gerçek boolean
+     kabul edilir; tek başına gönderilirse değişiklik yoktur. */
+  const onayliIstek = dogrula({
+    hedef_user_id: UYE_AKTIF, rol: 'goruntuleyici', rol_degisimi_onay: true
+  });
+  ok(onayliIstek.gecerli === true && onayliIstek.istek.rolDegisimiOnay === true &&
+    onayliIstek.istek.rol === 'goruntuleyici',
+    'S1d: rol_degisimi_onay:true gövdeye kabul edilir ve istekte taşınır',
+    JSON.stringify(onayliIstek.istek));
+  ok(dogrula({ hedef_user_id: UYE_AKTIF, rol: 'goruntuleyici' }).istek.rolDegisimiOnay === false &&
+    dogrula({ hedef_user_id: UYE_AKTIF, rol: 'goruntuleyici', rol_degisimi_onay: false })
+      .istek.rolDegisimiOnay === false &&
+    dogrula({ hedef_user_id: UYE_AKTIF, rol: 'goruntuleyici', rol_degisimi_onay: null })
+      .istek.rolDegisimiOnay === false,
+    'S1d: onay bayrağı gönderilmediğinde/`false`/`null` onay SAYILMAZ (fail-closed)');
+  ok(redKodu({ hedef_user_id: UYE_AKTIF, rol: 'goruntuleyici', rol_degisimi_onay: 'evet' }) ===
+      'gecersiz_istek' &&
+    redAlani({ hedef_user_id: UYE_AKTIF, rol: 'goruntuleyici', rol_degisimi_onay: 'evet' }) ===
+      'rol_degisimi_onay' &&
+    redKodu({ hedef_user_id: UYE_AKTIF, rol: 'goruntuleyici', rol_degisimi_onay: 1 }) ===
+      'gecersiz_istek',
+    'S1d: onay bayrağı metin/sayı olamaz (gecersiz_istek → 400)');
+  ok(redKodu({ hedef_user_id: UYE_AKTIF, rol_degisimi_onay: true }) === 'degisiklik_yok',
+    'S1d: onay bayrağı TEK BAŞINA değişiklik sayılmaz (degisiklik_yok → 400)');
+
   /* isyeri_idleri: 1–50 benzersiz uuid. */
   const elliBirId = [];
   for (let i = 0; i < 51; i += 1) {
@@ -506,7 +534,8 @@ function gecerliGuncelleGovde() {
 
   /* S1e) Hedef koruması: yönetim rolü kilidi, kendi kaydı, nitelik kuralları. */
   const bosIstek = (ek) => Object.assign({
-    hedefUserId: UYE_DUZ, adSoyad: null, rol: null, uzmanSinifi: null, aktif: null, isyeriIds: null
+    hedefUserId: UYE_DUZ, adSoyad: null, rol: null, uzmanSinifi: null, aktif: null,
+    isyeriIds: null, rolDegisimiOnay: false
   }, ek || {});
   const yonetimHedefi = { user_id: UYE_MUDUR, rol: 'osgbMuduru', nitelik: null };
   ok(dogrulama.hedefKorumasi(AUTH_UID, 'osgbMuduru', yonetimHedefi, bosIstek({ aktif: false })) ===
@@ -531,13 +560,34 @@ function gecerliGuncelleGovde() {
     { user_id: AUTH_UID, rol: 'osgbMuduru', nitelik: null },
     bosIstek({ isyeriIds: [ISYERI_UUID] })) === '',
     'S1e: osgbMuduru kendi kaydında YALNIZ isyeri_idleri değiştirebilir (izinli)');
-  ok(dogrulama.hedefKorumasi(AUTH_UID, 'osgbMuduru',
-    { user_id: UYE_DUZ, rol: 'yetkili', nitelik: 'isgUzmani' },
-    bosIstek({ rol: 'goruntuleyici' })) === 'rol_degistirilemez' &&
-    dogrulama.hedefKorumasi(AUTH_UID, 'osgbMuduru',
-      { user_id: UYE_DUZ, rol: 'yetkili', nitelik: 'isgUzmani' },
+  /* B3 / A-03: nitelikli üyenin rolü ONAYSIZ değişmez; onayla değişir. Onay
+     hiçbir kilidi açmaz (yönetim rolü / kendi kaydı / kapsam aynen aranır). */
+  const nitelikliHedef = { user_id: UYE_DUZ, rol: 'yetkili', nitelik: 'isgUzmani' };
+  ok(dogrulama.hedefKorumasi(AUTH_UID, 'osgbMuduru', nitelikliHedef,
+    bosIstek({ rol: 'goruntuleyici' })) === 'rol_degisimi_onay_gerekli' &&
+    dogrulama.hedefKorumasi(AUTH_UID, 'osgbMuduru', nitelikliHedef,
+      bosIstek({ rol: 'goruntuleyici', rolDegisimiOnay: false })) === 'rol_degisimi_onay_gerekli' &&
+    dogrulama.hedefKorumasi(AUTH_UID, 'osgbMuduru', nitelikliHedef,
       bosIstek({ rol: 'yetkili' })) === '',
-    'S1e: meslek niteliği taşıyan üyenin rolü DEĞİŞTİRİLEMEZ (rol_degistirilemez); aynı rol izinli');
+    'S1e: meslek niteliği taşıyan üyenin rolü ONAYSIZ değişmez (rol_degisimi_onay_gerekli); aynı rol izinli');
+  ok(dogrulama.hedefKorumasi(AUTH_UID, 'osgbMuduru', nitelikliHedef,
+    bosIstek({ rol: 'goruntuleyici', rolDegisimiOnay: true })) === '' &&
+    dogrulama.hedefKorumasi(AUTH_UID, 'osgbMuduru',
+      { user_id: UYE_DUZ, rol: 'yetkili', nitelik: 'isyeriHekimi' },
+      bosIstek({ rol: 'yonetici', rolDegisimiOnay: true })) === '',
+    'S1e: açık onayla (rolDegisimiOnay) nitelikli üyenin rolü değiştirilebilir');
+  ok(dogrulama.hedefKorumasi(AUTH_UID, 'osgbMuduru', yonetimHedefi,
+      bosIstek({ rol: 'goruntuleyici', rolDegisimiOnay: true })) === 'hedef_kilitli' &&
+    dogrulama.hedefKorumasi(AUTH_UID, 'sistemYoneticisi', yonetimHedefi,
+      bosIstek({ rol: 'goruntuleyici', rolDegisimiOnay: true })) === 'hedef_kilitli' &&
+    dogrulama.hedefKorumasi(AUTH_UID, 'osgbMuduru',
+      { user_id: AUTH_UID, rol: 'yetkili', nitelik: 'isgUzmani' },
+      bosIstek({ rol: 'yonetici', rolDegisimiOnay: true })) === 'kendi_kayit',
+    'S1e: onay bayrağı yönetim rolü kilidini ve kendi kaydı kilidini AÇMAZ (yetki yükseltme yok)');
+  ok(dogrulama.hedefKorumasi(AUTH_UID, 'osgbMuduru',
+    { user_id: UYE_DUZ, rol: 'yetkili', nitelik: null },
+    bosIstek({ rol: 'yonetici', rolDegisimiOnay: true })) === '',
+    'S1e: niteliksiz üyede onay bayrağı gerekmez/zarar vermez');
   ok(dogrulama.hedefKorumasi(AUTH_UID, 'osgbMuduru',
     { user_id: UYE_DUZ, rol: 'yetkili', nitelik: 'isyeriHekimi' },
     bosIstek({ uzmanSinifi: 'A' })) === 'gecersiz_sinif' &&
@@ -554,6 +604,35 @@ function gecerliGuncelleGovde() {
     dogrulama.hedefKorumasi(AUTH_UID, 'osgbMuduru',
       { user_id: UYE_DUZ, rol: 'yetkili' }, null) === 'uye_yok',
     'S1e: çağıran kendi (yönetim dışı) kaydını değiştiremez; hedef/istek yoksa uye_yok');
+
+  /* S1e-2) B3 / A-03: onaylı rol değişiminde nitelik türevi alanların
+     KONTROLLÜ SIFIRLANMASI (saf fonksiyon; index.ts aynı sonucu yamaya yazar). */
+  ok(typeof dogrulama.rolDegisimiSifirlamasi === 'function',
+    'S1e-2: rolDegisimiSifirlamasi saf katmanda dışa açık');
+  const sifirlama = dogrulama.rolDegisimiSifirlamasi(
+    { user_id: UYE_DUZ, rol: 'yetkili', nitelik: 'isgUzmani', uzman_sinifi: 'B', belge_bitis: null },
+    bosIstek({ rol: 'goruntuleyici', rolDegisimiOnay: true }));
+  ok(!!sifirlama && sifirlama.nitelik === null && sifirlama.uzman_sinifi === null &&
+    sifirlama.belge_bitis === null,
+    'S1e-2: onaylı rol değişiminde nitelik + uzman_sinifi + belge_bitis sıfırlanır',
+    JSON.stringify(sifirlama));
+  ok(dogrulama.rolDegisimiSifirlamasi(
+      { user_id: UYE_DUZ, rol: 'yetkili', nitelik: 'isgUzmani' },
+      bosIstek({ rol: 'goruntuleyici' })) === null &&
+    dogrulama.rolDegisimiSifirlamasi(
+      { user_id: UYE_DUZ, rol: 'yetkili', nitelik: 'isgUzmani' },
+      bosIstek({ rol: 'yetkili', rolDegisimiOnay: true })) === null &&
+    dogrulama.rolDegisimiSifirlamasi(
+      { user_id: UYE_DUZ, rol: 'yetkili', nitelik: null },
+      bosIstek({ rol: 'goruntuleyici', rolDegisimiOnay: true })) === null &&
+    dogrulama.rolDegisimiSifirlamasi(
+      { user_id: UYE_DUZ, rol: 'yetkili', nitelik: 'isgUzmani' },
+      bosIstek({ rolDegisimiOnay: true })) === null,
+    'S1e-2: onaysız / rol değişmeyen / niteliksiz / rolsüz durumda SIFIRLAMA YOK (fail-closed)');
+  ok(dogrulama.rolDegisimiSifirlamasi(null, bosIstek({ rol: 'goruntuleyici', rolDegisimiOnay: true })) === null &&
+    dogrulama.rolDegisimiSifirlamasi(
+      { user_id: UYE_DUZ, rol: 'yetkili', nitelik: 'isgUzmani' }, null) === null,
+    'S1e-2: hedef/istek yoksa sıfırlama üretilmez');
 
   /* S1f) Gerçekten değişen alanlar (aynı değer → değişiklik sayılmaz). */
   const hedefSatir = { user_id: UYE_DUZ, rol: 'yetkili', uzman_sinifi: null, aktif: true };
@@ -842,11 +921,13 @@ function gecerliGuncelleGovde() {
     'K3: “Düzenle” diyaloğu açtı; hedef üye BELLEKTE tutuldu (userId DOM’da değil)',
     JSON.stringify(a.ISG.ui.pilotEkipDuzenle));
   ok(duzenleForm.elements.rol.value === 'yetkili' &&
-    duzenleForm.elements.rol.disabled === true &&
+    duzenleForm.elements.rol.disabled === false &&
     duzenleForm.elements.uzmanSinifi.disabled === false &&
     duzenleForm.elements.uzmanSinifi.value === 'B' &&
-    sinifAlani.hidden === false && duzenleUyari.hidden === true,
-    'K3: nitelikli (isgUzmani) üyede ROL KİLİTLİ, uzman sınıfı alanı açık ve mevcut sınıf seçili');
+    sinifAlani.hidden === false && duzenleUyari.hidden === true &&
+    a.doc.getElementById('uyeDuzenleRolOnayAlani').hidden === true &&
+    duzenleForm.elements.rolDegisimiOnay.disabled === true,
+    'K3: nitelikli (isgUzmani) üyede rol alanı AÇIK, uzman sınıfı alanı açık ve mevcut sınıf seçili; onay kutusu rol değişmeden GİZLİ/PASİF');
 
   const g3 = guncelleSayaci();
   duzenleForm.elements.adSoyad.value = 'A';
@@ -903,6 +984,56 @@ function gecerliGuncelleGovde() {
     'K4: başarıda diyalog kapandı, hedef bellekten silindi, bildirim çıktı ve liste tazelendi',
     sonBildirim(a) + ' | listele=' + a.durum.listeleIstekleri.length);
 
+  /* ===== K4b: B3/A-03 — nitelikli üyede rol değişimi AÇIK ONAY ister ===== */
+  ekipDugmesi(a, 'ekip-uyesi-duzenle', 2).click();
+  await bekle(60);
+  const rolOnayAlani = a.doc.getElementById('uyeDuzenleRolOnayAlani');
+  const rolOnayKutusu = duzenleForm.elements.rolDegisimiOnay;
+  ok(duzenleDiyalog.open === true &&
+    a.ISG.ui.pilotEkipDuzenle.userId === UYE_PASIF &&
+    a.ISG.ui.pilotEkipDuzenle.nitelik === 'isyeriHekimi' &&
+    duzenleForm.elements.rol.disabled === false &&
+    duzenleForm.elements.rol.value === 'yetkili' &&
+    rolOnayAlani.hidden === true && rolOnayKutusu.disabled === true &&
+    rolOnayKutusu.checked === false,
+    'K4b: pasif hekimde rol alanı açık; onay kutusu rol değişmeden GİZLİ/PASİF',
+    JSON.stringify(a.ISG.ui.pilotEkipDuzenle));
+
+  duzenleForm.elements.rol.value = 'goruntuleyici';
+  duzenleForm.elements.rol.dispatchEvent(new a.pencere.Event('change', { bubbles: true }));
+  ok(rolOnayAlani.hidden === false && rolOnayKutusu.disabled === false &&
+    rolOnayKutusu.checked === false && duzenleForm.elements.rol.value === 'goruntuleyici',
+    'K4b: rol değiştirilince onay kutusu GÖRÜNÜR ve etkin olur (varsayılan işaretsiz)');
+
+  const g4b = guncelleSayaci();
+  duzenleGonder(a, duzenleForm);
+  await bekle(80);
+  ok(guncelleSayaci() === g4b && duzenleDiyalog.open === true &&
+    duzenleUyari.hidden === false &&
+    duzenleUyari.textContent ===
+      'Bu üyenin mesleki niteliği tanımlı. Rolü değiştirmek için rol değişikliği onay kutusunu işaretleyin.' &&
+    rolOnayKutusu.getAttribute('aria-invalid') === 'true',
+    'K4b: onay kutusu işaretlenmeden istek ATILMAZ (istemci kapısı + aria-invalid)',
+    duzenleUyari.textContent);
+
+  rolOnayKutusu.checked = true;
+  duzenleGonder(a, duzenleForm);
+  await bekle(320);
+  const k4bIstekleri = a.durum.guncelleIstekleri;
+  const k4bIstek = k4bIstekleri[k4bIstekleri.length - 1] || { govde: null };
+  ok(guncelleSayaci() === g4b + 1 && !!k4bIstek.govde &&
+    Object.keys(k4bIstek.govde).sort().join(',') === 'hedef_user_id,rol,rol_degisimi_onay' &&
+    k4bIstek.govde.hedef_user_id === UYE_PASIF &&
+    k4bIstek.govde.rol === 'goruntuleyici' &&
+    k4bIstek.govde.rol_degisimi_onay === true,
+    'K4b: onaylı rol değişimi gövdesi YALNIZ rol + rol_degisimi_onay taşır',
+    JSON.stringify(k4bIstek.govde));
+  ok(duzenleDiyalog.open === false && a.ISG.ui.pilotEkipDuzenle === null &&
+    sonBildirim(a) === 'Üye güncellendi: Pasif Hekim. Rol değişti; mesleki nitelik, ' +
+      'uzman sınıfı ve belge bilgisi sıfırlandı.',
+    'K4b: başarıda nitelik sıfırlaması açıkça bildirilir; hedef bellekten silinir',
+    sonBildirim(a));
+
   /* ================= K5: hata yolları (bozuk gövde / 403 / 401) =========== */
   ekipDugmesi(a, 'ekip-uyesi-duzenle', 3).click();
   await bekle(60);
@@ -910,8 +1041,10 @@ function gecerliGuncelleGovde() {
     a.ISG.ui.pilotEkipDuzenle && a.ISG.ui.pilotEkipDuzenle.userId === UYE_DUZ &&
     duzenleForm.elements.rol.disabled === false &&
     duzenleForm.elements.rol.value === 'yetkili' &&
-    duzenleForm.elements.uzmanSinifi.disabled === true && sinifAlani.hidden === true,
-    'K5: niteliksiz üyede rol alanı AÇIK, uzman sınıfı alanı kapalı/pasif');
+    duzenleForm.elements.uzmanSinifi.disabled === true && sinifAlani.hidden === true &&
+    a.doc.getElementById('uyeDuzenleRolOnayAlani').hidden === true &&
+    duzenleForm.elements.rolDegisimiOnay.disabled === true,
+    'K5: niteliksiz üyede rol alanı AÇIK, uzman sınıfı alanı kapalı/pasif, onay kutusu GİZLİ');
 
   const g5 = guncelleSayaci();
   const yenileSayaci = () => uclari(a.gunluk, 'grant_type=refresh_token').length;
@@ -1138,7 +1271,8 @@ function gecerliGuncelleGovde() {
     /case 'ekip-uyesi-duzenle':/.test(uygulamaKaynak) &&
     /case 'ekip-uyesi-durum':/.test(uygulamaKaynak) &&
     /typeof pilot\.ekipUyeGuncelle !== 'function'/.test(uygulamaKaynak) &&
-    /B\.bildir\('Üye güncellendi: ' \+ adSoyad \+ '\.', 'basari'\);/.test(uygulamaKaynak),
+    /B\.bildir\('Üye güncellendi: ' \+ adSoyad \+ '\.'/.test(uygulamaKaynak) &&
+    /Rol değişti; mesleki nitelik, uzman sınıfı ve belge bilgisi sıfırlandı/.test(uygulamaKaynak),
     'K9: uygulama.js düzenleme formunu, satır işlemlerini ve güncelleme kapısını bağladı');
 
   const indexTs = dosyaOku('supabase/functions/ekip-uye-guncelle/index.ts');
@@ -1153,7 +1287,7 @@ function gecerliGuncelleGovde() {
     /rol_yok: \{ durum: 403/.test(indexTs) && /osgb_yok: \{ durum: 403/.test(indexTs) &&
     /kapsam_disi: \{ durum: 403/.test(indexTs) && /rol_secilemez: \{ durum: 403/.test(indexTs) &&
     /hedef_kilitli: \{ durum: 403/.test(indexTs) && /kendi_kayit: \{ durum: 403/.test(indexTs) &&
-    /rol_degistirilemez: \{ durum: 403/.test(indexTs) &&
+    /rol_degisimi_onay_gerekli: \{ durum: 409/.test(indexTs) &&
     /uye_yok: \{ durum: 404/.test(indexTs) && /degisiklik_yok: \{ durum: 400/.test(indexTs) &&
     /gecersiz_sinif: \{ durum: 400/.test(indexTs) && /yontem_yok: \{ durum: 405/.test(indexTs),
     'K9: JWT yoksa/geçersizse 401; hata tablosu sabit kodlarla (403/404/400/405) tanımlı');
@@ -1161,7 +1295,7 @@ function gecerliGuncelleGovde() {
     indexTs.indexOf(".from('isg_isyeri')") > 0 && indexTs.indexOf(".from('isg_osgb')") > 0 &&
     indexTs.indexOf(".from('isg_denetim_iz')") > 0 &&
     indexTs.indexOf(".select('user_id, osgb_id, rol, aktif')") > 0 &&
-    indexTs.indexOf(".select('user_id, osgb_id, rol, nitelik, uzman_sinifi, aktif')") > 0 &&
+    indexTs.indexOf(".select('user_id, osgb_id, rol, nitelik, uzman_sinifi, belge_bitis, aktif')") > 0 &&
     indexTs.indexOf('cagiranKapisi(') > 0 &&
     indexTs.indexOf('hedefOsgbBelirle(kapi.rol, kapi.osgbId, istekGovdesi.osgb_id)') > 0 &&
     indexTs.indexOf('uyeGuncellemeDogrula(govde)') > 0 &&
@@ -1227,7 +1361,38 @@ function gecerliGuncelleGovde() {
     /id="uyeDuzenleUyari"/.test(duzenleHtml) && /role="alert"/.test(duzenleHtml) &&
     /id="uyeDuzenleGonder"/.test(duzenleHtml) &&
     (duzenleHtml.match(/data-kapat/g) || []).length >= 2,
-    'K9: #uyeDuzenleDiyalog formu anlamsal alanlarla (ad soyad, rol, uzman sınıfı, uyarı) ve iki kapatma düğmesiyle tanımlı');
+    'K9: #uyeDuzenleDiyalog formu anlamsal alanlarla (ad soyad, rol, uzman sınıfı, onay kutusu, uyarı) ve iki kapatma düğmesiyle tanımlı');
+  ok(/id="uyeDuzenleRolOnayAlani"/.test(duzenleHtml) &&
+    /name="rolDegisimiOnay"/.test(duzenleHtml) && /id="uyeDuzenleRolOnay"/.test(duzenleHtml) &&
+    /aria-describedby="uyeDuzenleRolOnayIpucu"/.test(duzenleHtml) &&
+    /id="uyeDuzenleRolOnayIpucu"/.test(duzenleHtml) &&
+    /<label[^>]*>\s*<input type="checkbox" name="rolDegisimiOnay"/.test(duzenleHtml) &&
+    !/rol_degistirilemez/.test(duzenleHtml) && !/değiştirilemez/.test(duzenleHtml),
+    'K9: B3/A-03 onay kutusu etiket içinde (label) + açıklamasıyla (aria-describedby) tanımlı; eski “rol değiştirilemez” metni kaldırıldı');
+
+  /* B3 / A-03: sunucu + istemci onay akışının kaynak bağları. */
+  ok(indexTs.indexOf('rolDegisimiSifirlamasi(hedefSatir, istek)') > 0 &&
+    /if \(rolSifirlamasi\) \{\s*yama\.nitelik = rolSifirlamasi\.nitelik;/.test(indexTs) &&
+    /yama\.belge_bitis = rolSifirlamasi\.belge_bitis;/.test(indexTs) &&
+    /if \(rolDegisiyor \|\| sinifDegisiyor \|\| aktifDegisiyor \|\| rolSifirlamasi\)/.test(indexTs) &&
+    /if \(rolSifirlamasi\) \{ degisenAlanlar\.push\('nitelik'\); \}/.test(indexTs) &&
+    /if \(adDegisiyor \|\| rolSifirlamasi\) \{/.test(indexTs) &&
+    /const etiketNitelik = rolSifirlamasi \? null : hedefNitelik;/.test(indexTs),
+    'K9: onaylı rol değişimi nitelik türevi alanları sıfırlar; denetim izi ve gorev etiketi tazelenir');
+  ok(/nitelik: onceki\.nitelik/.test(indexTs) && /belge_bitis: onceki\.belge_bitis/.test(indexTs) &&
+    /nitelik: hedefNitelik,/.test(indexTs) &&
+    /belge_bitis: hedefSatir\.belge_bitis \? String\(hedefSatir\.belge_bitis\) : null/.test(indexTs),
+    'K9: geriAl() sıfırlanan nitelik/belge_bitis alanlarını da geri yazar (atomiklik korunur)');
+  ok(/if \(govde\.rolDegisimiOnay === true\) \{\s*paket\.rol_degisimi_onay = true;/.test(govdeBlok) &&
+    !/rolDegisimiOnay[\s\S]{0,80}alanSayisi \+= 1/.test(govdeBlok),
+    'K9: istemci onay bayrağını YALNIZ `true` iken gönderir; bayrak tek başına istek üretmez');
+  ok(/function uyeDuzenleRolOnayiGerekliMi/.test(uygulamaKaynak) &&
+    /function uyeDuzenleRolOnayAlaniniGuncelle/.test(uygulamaKaynak) &&
+    /form\.elements\.rolDegisimiOnay/.test(uygulamaKaynak) &&
+    /govde\.rolDegisimiOnay = true;/.test(uygulamaKaynak) &&
+    /elements\.rol\.addEventListener\('change'/.test(uygulamaKaynak) &&
+    /form\.elements\.rol\.disabled = false;/.test(uygulamaKaynak),
+    'K9: #uyeDuzenleDiyalog rol değişiminde onay kutusunu açar ve bayrağı gövdeye ekler (rol alanı kilitli değil)');
 
   hepsiniKapat();
   console.log('SONUC: ' + (process.exitCode ? 'FAIL' : 'PASS'));

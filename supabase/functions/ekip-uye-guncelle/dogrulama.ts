@@ -19,10 +19,11 @@
        `isg_uyelik` içinde VAR olmalıdır (yoksa 404 `uye_yok`). Başka OSGB'nin
        üyesi bu uçtan hiç görünmez/değiştirilemez.
      · Beyaz liste gövde: `hedef_user_id`, `ad_soyad`, `rol`, `uzman_sinifi`,
-       `aktif`, `isyeri_idleri`, `osgb_id`. BİLİNMEYEN ALAN → 400
-       (`gecersiz_istek`); gövdeye `nitelik`/`belge_bitis`/`eposta`/
+       `aktif`, `isyeri_idleri`, `osgb_id`, `rol_degisimi_onay`. BİLİNMEYEN ALAN
+       → 400 (`gecersiz_istek`); gövdeye `nitelik`/`belge_bitis`/`eposta`/
        `gecici_sifre` gibi alanlar eklenemez.
-     · En az bir değişiklik alanı zorunludur (`degisiklik_yok`).
+     · En az bir değişiklik alanı zorunludur (`degisiklik_yok`); onay bayrağı
+       tek başına "değişiklik" SAYILMAZ.
      · `rol` yalnız yonetici | yetkili | goruntuleyici olabilir; yönetim
        rolleri (sistemYoneticisi/osgbMuduru) bu uçtan ATANAMAZ.
      · KORUMA (hedefKorumasi):
@@ -31,9 +32,12 @@
            KENDİ kaydında YALNIZ `isyeri_idleri` alanını değiştirebilir
            (aksi hâlde `kendi_kayit`).
          – Çağıran kendi kaydını değiştiremez (`kendi_kayit`).
-         – Meslek niteliği taşıyan (nitelik ≠ null) üyenin rolü bu uçtan
-           DEĞİŞTİRİLEMEZ (`rol_degistirilemez`): nitelik/belge alanları bu
-           uçta düzenlenemediği için rol değişimi sessiz veri kaybı olurdu.
+         – Meslek niteliği taşıyan (nitelik ≠ null) üyenin rolü SESSİZCE
+           DEĞİŞMEZ: çağıran `rol_degisimi_onay: true` göndermek zorundadır;
+           göndermezse istek `rol_degisimi_onay_gerekli` ile reddedilir ve
+           hiçbir şey yazılmaz. Onay verildiğinde nitelik türevi alanlar
+           KONTROLLÜ OLARAK SIFIRLANIR (`rolDegisimiSifirlamasi`: nitelik,
+           uzman_sınıfı, belge bitişi) — bu uç nitelik/belge TANIMLAYAMAZ.
          – `uzman_sinifi` yalnız nitelik = isgUzmani olan üyede değiştirilebilir
            (`gecersiz_sinif`).
      · `isyeri_idleri`: 1–50 benzersiz uuid; her biri hedef OSGB'de ve
@@ -67,9 +71,13 @@ export const EN_FAZLA_ISYERI = 50;
 export const EN_FAZLA_GOVDE_BAYT = 8192;
 
 /* Gövdede kabul edilen alanlar (BEYAZ LİSTE). Başka bir alan gelirse istek
-   reddedilir: yetki yükseltme denemeleri sessizce yutulmaz. */
+   reddedilir: yetki yükseltme denemeleri sessizce yutulmaz.
+   `rol_degisimi_onay` bir DEĞİŞİKLİK ALANI DEĞİLDİR: yalnız nitelikli üyenin
+   rolü değiştirilirken açık onayı taşır (yerel akıştaki `rolDegisimiOnay`
+   alanının sunucu karşılığı). */
 export const IZINLI_ALANLAR: string[] = [
-  'hedef_user_id', 'ad_soyad', 'rol', 'uzman_sinifi', 'aktif', 'isyeri_idleri', 'osgb_id'
+  'hedef_user_id', 'ad_soyad', 'rol', 'uzman_sinifi', 'aktif', 'isyeri_idleri', 'osgb_id',
+  'rol_degisimi_onay'
 ];
 
 export interface UyelikSatiri {
@@ -104,6 +112,7 @@ export interface HedefSatiri {
   rol?: string | null;
   nitelik?: string | null;
   uzman_sinifi?: string | null;
+  belge_bitis?: string | null;
   aktif?: boolean | null;
 }
 
@@ -122,7 +131,8 @@ export interface AtamaFarki {
   kaldirilacak: string[];
 }
 
-/* `null` = "bu alan gönderilmedi / değiştirilmeyecek". */
+/* `null` = "bu alan gönderilmedi / değiştirilmeyecek". `rolDegisimiOnay`
+   yalnız `true` iken etkindir ve tek başına değişiklik sayılmaz. */
 export interface UyeGuncellemeIstegi {
   hedefUserId: string;
   adSoyad: string | null;
@@ -130,6 +140,7 @@ export interface UyeGuncellemeIstegi {
   uzmanSinifi: string | null;
   aktif: boolean | null;
   isyeriIds: string[] | null;
+  rolDegisimiOnay: boolean;
 }
 
 export interface GuncellemeSonucu {
@@ -277,6 +288,17 @@ export function uyeGuncellemeDogrula(govde: unknown): GuncellemeSonucu {
     aktif = kaynak.aktif;
   }
 
+  /* rol_degisimi_onay: AÇIK ONAY bayrağı. Yalnız gerçek `true` onay sayılır;
+     metin/sayı gelirse gövde geçersizdir (fail-closed). Bayrak tek başına
+     "değişiklik" değildir: aşağıdaki `degisiklik_yok` denetimine girmez. */
+  let rolDegisimiOnay = false;
+  if (kaynak.rol_degisimi_onay !== undefined && kaynak.rol_degisimi_onay !== null) {
+    if (typeof kaynak.rol_degisimi_onay !== 'boolean') {
+      return red('gecersiz_istek', 'rol_degisimi_onay');
+    }
+    rolDegisimiOnay = kaynak.rol_degisimi_onay === true;
+  }
+
   /* isyeri_idleri: 1–50 benzersiz uuid; kapsam denetimi index.ts'te
      `isyeriKapsamiDogrula` ile yapılır (hedef OSGB + aktif). */
   let isyeriIds: string[] | null = null;
@@ -307,7 +329,8 @@ export function uyeGuncellemeDogrula(govde: unknown): GuncellemeSonucu {
       rol: rol,
       uzmanSinifi: uzmanSinifi,
       aktif: aktif,
-      isyeriIds: isyeriIds
+      isyeriIds: isyeriIds,
+      rolDegisimiOnay: rolDegisimiOnay
     }
   };
 }
@@ -338,15 +361,46 @@ export function hedefKorumasi(
   }
   if (hedefId === cagiran) { return 'kendi_kayit'; }
   const hedefNitelik = hedef.nitelik ? String(hedef.nitelik) : null;
-  /* Nitelikli (yetkili) üyenin rolü bu uçtan değişmez: nitelik/belge alanları
-     bu uçta düzenlenemediği için rol değişimi sessiz veri kaybı olurdu. */
+  /* B3 / A-03: NİTELİKLİ ÜYENİN ROLÜ ANCAK AÇIK ONAYLA DEĞİŞİR.
+     Nitelik (İSG uzmanı / işyeri hekimi / DSP) rol kadar yetki doğurur:
+     onay yetkisi ve sağlık verisi yetkisi bu alanlara bağlıdır. Rol
+     değişimi sessizce gerçekleşmez; çağıran `rol_degisimi_onay: true`
+     göndermezse istek `rol_degisimi_onay_gerekli` ile reddedilir ve depoya
+     HİÇBİR ŞEY yazılmaz (fail-closed). Onay verildiğinde nitelik türevi
+     alanlar `rolDegisimiSifirlamasi` ile sıfırlanır. Onay yetkiyi
+     GENİŞLETMEZ: yönetim rolü kilidi, kendi kaydı ve işyeri kapsamı
+     kuralları yukarıda/aşağıda aynen aranır. */
   if (istek.rol !== null && istek.rol !== hedefRol && hedefNitelik !== null) {
-    return 'rol_degistirilemez';
+    if (istek.rolDegisimiOnay !== true) { return 'rol_degisimi_onay_gerekli'; }
   }
   if (istek.uzmanSinifi !== null && hedefNitelik !== UZMAN_NITELIGI) {
     return 'gecersiz_sinif';
   }
   return '';
+}
+
+/* Rol değişimi onaylandığında `isg_uyelik` satırında SIFIRLANACAK nitelik
+   türevi alanlar; sıfırlama yoksa `null`.
+
+   · Yalnız rol GERÇEKTEN değişiyor, hedefte nitelik dolu ve açık onay
+     verilmişse döner.
+   · Bu uç `nitelik`/`belge_bitis` TANIMLAYAMAZ (beyaz liste dışıdır). Bu
+     yüzden rolü değişen nitelikli üyenin niteliği, uzman sınıfı ve belge
+     bitişi TEMİZLENİR: eski niteliğe bağlı onay/sağlık yetkisi yeni rolde
+     sessizce yaşamaya devam edemez. Yeni nitelik ataması ayrı akışın işidir.
+   · Onay yoksa zaten `hedefKorumasi` reddeder; bu fonksiyon ikinci kapıdır
+     (fail-closed: onaysız sıfırlama da dönmez). */
+export function rolDegisimiSifirlamasi(
+  hedef: HedefSatiri | null | undefined,
+  istek: UyeGuncellemeIstegi | null | undefined
+): { nitelik: null; uzman_sinifi: null; belge_bitis: null } | null {
+  if (!hedef || typeof hedef !== 'object' || !istek) { return null; }
+  const hedefRol = String(hedef.rol || '');
+  const hedefNitelik = hedef.nitelik ? String(hedef.nitelik) : null;
+  if (hedefNitelik === null) { return null; }
+  if (istek.rol === null || istek.rol === hedefRol) { return null; }
+  if (istek.rolDegisimiOnay !== true) { return null; }
+  return { nitelik: null, uzman_sinifi: null, belge_bitis: null };
 }
 
 /* Hedef satırla karşılaştırıldığında GERÇEKTEN değişen alanlar. İstemci aynı

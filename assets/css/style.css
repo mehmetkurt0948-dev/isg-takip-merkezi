@@ -754,6 +754,9 @@ button.kpi:focus-visible { outline: 2px solid rgba(20, 121, 108, .5); outline-of
   line-height: 1.5;
 }
 .uyari-serit .ikon { width: 16px; height: 16px; margin-top: 1px; }
+/* `display: flex` tarayıcının `[hidden] { display: none }` varsayılanını ezer:
+   gizli bilgi şeritleri için açık kural (`.osgb-baglam-not[hidden]` deseni). */
+.uyari-serit[hidden] { display: none; }
 
 /* ---------- Personel blokları ---------- */
 .personel-blok { display: grid; gap: 0; }

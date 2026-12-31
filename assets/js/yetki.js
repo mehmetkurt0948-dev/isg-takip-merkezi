@@ -1863,7 +1863,8 @@
   /* ---------- Sağlık verisi yetkisi (görüntüleme ≠ yazma) ---------- */
   /* Sağlık verisi özel nitelikli kişisel veridir; bu yüzden görüntüleme izni
      ile kayıt değiştirme izni ayrı ayrı sorulur:
-       görüntüle → yönetim yetkisi ya da yönetici onaylı açık erişim talebi
+       görüntüle → yönetim yetkisi, geçerli belgeli kanonik İşyeri Hekimi
+       (kapsam + aktif görevlendirme) ya da yönetici onaylı açık erişim talebi
        ekle / düzenle / sil / dışa aktar → yalnız yönetim yetkisi (salt okunur
        roller, ör. OSGB Müdürü ve Görüntüleyici, hiçbirini yapamaz)
      `listele`, `kaydet`, `sil`, Excel çıktısı ve ekran bu tek kaynağı kullanır. */
@@ -1883,8 +1884,11 @@
        2) K-03: Sistem Yöneticisi ve OSGB Müdürü → false (her eylemde; yönetim
           ve onay dallarından ÖNCE gelir, onaylı erişim talebi de açmaz)
        3) `goruntule` dışındaki eylemlerde salt okunur rol → false
-       4) `goruntule`: yönetim rolünde kapsam (ataması yoksa göremez); diğer
-          rollerde yönetici onaylı açık erişim talebi + işyeri kapsamı
+       4) `goruntule`: yönetim rolünde kapsam (ataması yoksa göremez); İŞYERİ
+          HEKİMİ (K-02 okuma) geçerli belge + kapsam + aktif görevlendirme
+          (hedefli çağrıda hedef işyeri, hedefsizde en az bir kapsam işyeri)
+          ile onaysız okur; diğer rollerde yönetici onaylı açık erişim talebi
+          + işyeri kapsamı
        5) `ekle / duzenle / sil / disaAktar / karar`:
           a) İŞYERİ HEKİMİ (K-02=A): belgesi geçerli (bitiş tarihi boş ya da
              bugünden önce değil) ve işyeri kapsamındaysa; HEDEFLİ çağrıda
@@ -1981,6 +1985,23 @@
          boş) hesap sağlık verisi göremez. Görüntüleyici ve yetkili gibi
          roller yönetici onaylı açık erişim talebini ve kapsamı birlikte arar. */
       if (rol.yonetir) { return idler.length > 0; }
+      /* K-02 OKUMA (hekim görüntüleme kilidi): geçerli belgeli kanonik İşyeri
+         Hekimi, YÖNETİCİ ONAYLI AÇIK ERİŞİM TALEBİ (`saglikYetkiliMi`)
+         BEKLEMEDEN kapsamındaki sağlık kayıtlarını görebilir. Nitelik tek
+         başına yetki BÜYÜTMEZ: kapsam (`kapsam()`) ve AKTİF GÖREVLENDİRME
+         (K-4 tarih penceresi dâhil) birlikte aranır. Hedefli çağrıda hedef
+         işyerindeki aktif görevlendirme şarttır (yazma dalındaki O-2 kuralının
+         okuma karşılığı); hedefsiz çağrıda kapsamda EN AZ BİR aktif
+         görevlendirme aranır (fail-closed). Belgesi süresi geçmiş ya da
+         biçimi bozuk hekim bu daldan GEÇEMEZ; ona yalnız onaylı açık erişim
+         talebi yolu açıktır. Yönetim rolündeki (yonetici) hekim yukarıdaki
+         dalda kalır: onun okuması kapsam işidir (mevcut davranış korunur). */
+      if (hekimNitelikli(o) && hekimBelgesiGecerliMi(o.belgeBitis)) {
+        if (hedefVar) { return aktifGorevlendirmeVarMi(hedef, o.kullaniciId); }
+        return idler.some(function (isyeriId) {
+          return aktifGorevlendirmeVarMi(isyeriId, o.kullaniciId);
+        });
+      }
       return !!D.saglikYetkiliMi(o.kullaniciId) && idler.length > 0;
     }
     var nitelik = typeof ISG.nitelikKodu === 'function'

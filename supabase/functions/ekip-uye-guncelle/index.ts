@@ -28,9 +28,15 @@
              `user_id` yoktur ve satır güncelleme anahtarı üretilemez.
          (b) `osgbMuduru` KENDİ kaydında YALNIZ `isyeri_idleri` alanını
              değiştirebilir (ad/rol/sınıf/aktif → `kendi_kayit`).
-       Meslek niteliği taşıyan (nitelik ≠ null) üyenin rolü bu uçtan
-       DEĞİŞTİRİLEMEZ (`rol_degistirilemez`): nitelik/belge alanları bu uçta
-       düzenlenemediği için rol değişimi sessiz veri kaybı olurdu.
+       Meslek niteliği taşıyan (nitelik ≠ null) üyenin rolü SESSİZCE DEĞİŞMEZ:
+       çağıran `rol_degisimi_onay: true` göndermek zorundadır; göndermezse
+       istek `rol_degisimi_onay_gerekli` (409) ile reddedilir ve hiçbir şey
+       yazılmaz. Onay verildiğinde nitelik türevi alanlar (nitelik,
+       uzman_sinifi, belge_bitis) KONTROLLÜ OLARAK SIFIRLANIR: bu uç
+       nitelik/belge TANIMLAYAMAZ, eski niteliğe bağlı onay/sağlık yetkisi
+       yeni rolde sessizce yaşamaya devam edemez. Sıfırlama denetim izine
+       `nitelik` etiketiyle yazılır ve auth `gorev` etiketi yeni role göre
+       tazelenir.
      · `isyeri_idleri` listesinin TAMAMI `isg_isyeri` içinde `osgb_id = hedef`
        ve `aktif = true` olmalıdır; tek bir yabancı/bulunamayan işyeri tüm
        isteği 403 (`kapsam_disi`) ile reddeder — KISMİ YAZMA YOKTUR.
@@ -61,6 +67,7 @@ import {
   hedefOsgbBelirle,
   uyeGuncellemeDogrula,
   hedefKorumasi,
+  rolDegisimiSifirlamasi,
   etkinDegisiklikler,
   isyeriKapsamiDogrula,
   atamaFarki,
@@ -82,7 +89,7 @@ const MESAJLAR: Record<string, { durum: number; mesaj: string }> = {
   rol_secilemez: { durum: 403, mesaj: 'Bu rol bu ekrandan atanamaz.' },
   hedef_kilitli: { durum: 403, mesaj: 'Yönetim rolündeki bir üyenin kaydı bu ekrandan değiştirilemez.' },
   kendi_kayit: { durum: 403, mesaj: 'Kendi kaydınızı bu ekrandan değiştiremezsiniz.' },
-  rol_degistirilemez: { durum: 403, mesaj: 'Meslek niteliği taşıyan üyenin rolü bu ekrandan değiştirilemez.' },
+  rol_degisimi_onay_gerekli: { durum: 409, mesaj: 'Meslek niteliği taşıyan üyenin rolü ancak açık onayla değiştirilir. Değişikliği onaylayıp yeniden deneyin.' },
   uye_yok: { durum: 404, mesaj: 'Ekip üyesi bu OSGB içinde bulunamadı.' },
   gecersiz_istek: { durum: 400, mesaj: 'İstek gövdesi geçersiz.' },
   gecersiz_ad: { durum: 400, mesaj: 'Ad soyad 2–120 karakter olmalı.' },
@@ -117,7 +124,13 @@ function hataCevabi(kod: string, origin: string | null): Response {
    değiştirilmemiştir. */
 interface GeriAlimDurumu {
   metaOnceki: Record<string, unknown> | null;
-  uyelikOnceki: { rol: string; uzman_sinifi: string | null; aktif: boolean } | null;
+  uyelikOnceki: {
+    rol: string;
+    nitelik: string | null;
+    uzman_sinifi: string | null;
+    belge_bitis: string | null;
+    aktif: boolean;
+  } | null;
   silinenAtamalar: Array<Record<string, unknown>>;
   eklenenAtamaIdleri: string[];
 }
@@ -147,7 +160,10 @@ async function geriAl(
     const onceki = durum.uyelikOnceki;
     try {
       await admin.from('isg_uyelik')
-        .update({ rol: onceki.rol, uzman_sinifi: onceki.uzman_sinifi, aktif: onceki.aktif })
+        .update({
+          rol: onceki.rol, nitelik: onceki.nitelik, uzman_sinifi: onceki.uzman_sinifi,
+          belge_bitis: onceki.belge_bitis, aktif: onceki.aktif
+        })
         .eq('user_id', hedefUserId).eq('osgb_id', osgbId);
     } catch (_hata) { console.error('ekip-uye-guncelle: geri alma (uyelik) basarisiz'); }
   }
@@ -239,7 +255,7 @@ async function isle(req: Request): Promise<Response> {
      Satır yoksa 404: başka OSGB'nin üyesi bu uçtan hiç görünmez. */
   const uyeSonucu = await admin
     .from('isg_uyelik')
-    .select('user_id, osgb_id, rol, nitelik, uzman_sinifi, aktif')
+    .select('user_id, osgb_id, rol, nitelik, uzman_sinifi, belge_bitis, aktif')
     .eq('user_id', istek.hedefUserId)
     .eq('osgb_id', hedef.osgbId)
     .limit(1);
@@ -258,6 +274,10 @@ async function isle(req: Request): Promise<Response> {
   const rolDegisiyor = degisenAlanlar.indexOf('rol') >= 0;
   const sinifDegisiyor = degisenAlanlar.indexOf('uzman_sinifi') >= 0;
   const aktifDegisiyor = degisenAlanlar.indexOf('aktif') >= 0;
+  /* B3 / A-03: onaylı rol değişiminde nitelik türevi alanlar sıfırlanır.
+     Sıfırlama denetim izinde ve yanıtta `nitelik` etiketiyle görünür. */
+  const rolSifirlamasi = rolDegisimiSifirlamasi(hedefSatir, istek);
+  if (rolSifirlamasi) { degisenAlanlar.push('nitelik'); }
 
   /* 11) İşyeri kapsamı + atama farkı. Kapsam dışı TEK işyeri tüm isteği
       reddeder; kısmi yazma yapılmaz. */
@@ -315,8 +335,9 @@ async function isle(req: Request): Promise<Response> {
      loglanmaz (message/details PII taşıyabilir). */
 
   /* 12) Auth meta verisi (ad soyad + görev etiketi). Mevcut anahtarlar korunur;
-      parola alanı hiç yazılmaz. */
-  if (adDegisiyor) {
+      parola alanı hiç yazılmaz. Onaylı rol değişiminde nitelik sıfırlandığı
+      için `gorev` etiketi de tazelenir (ad gönderilmediyse mevcut ad korunur). */
+  if (adDegisiyor || rolSifirlamasi) {
     const authSonucu = await admin.auth.admin.getUserById(istek.hedefUserId)
       .catch(() => ({ data: null, error: true }));
     const authKullanici = authSonucu && authSonucu.data ? authSonucu.data.user : null;
@@ -326,26 +347,49 @@ async function isle(req: Request): Promise<Response> {
     const mevcutMeta = (authKullanici.user_metadata && typeof authKullanici.user_metadata === 'object'
       && !Array.isArray(authKullanici.user_metadata))
       ? authKullanici.user_metadata as Record<string, unknown> : {};
-    geriAlim.metaOnceki = mevcutMeta;
-    const yeniMeta = metaVerisiGuncelle(mevcutMeta, String(istek.adSoyad), yeniRol, hedefNitelik);
-    const metaYazimi = await admin.auth.admin
-      .updateUserById(istek.hedefUserId, { user_metadata: yeniMeta })
-      .catch(() => ({ data: null, error: true }));
-    if (!metaYazimi || metaYazimi.error) {
-      await geriAl(admin, istek.hedefUserId, hedef.osgbId, geriAlim);
-      return hataCevabi('kayit_yapilamadi', izinliOrigin);
+    const yeniAdSoyad = istek.adSoyad !== null
+      ? String(istek.adSoyad) : String(mevcutMeta.ad_soyad || '');
+    /* Ad bilinmiyor ve ad DEĞİŞMİYORSA meta hiç yazılmaz: boş `ad_soyad`
+       yazmak mevcut etiketi bozardı. Ad değişiyorsa doğrulama zaten en az
+       2 karakter garantiler. */
+    if (yeniAdSoyad) {
+      geriAlim.metaOnceki = mevcutMeta;
+      /* Sıfırlama varsa nitelik yeni rolde YOKTUR: görev etiketi de niteliksiz
+         hesaplanır (eski "İşyeri hekimi" etiketi yeni rolde kalmaz). */
+      const etiketNitelik = rolSifirlamasi ? null : hedefNitelik;
+      const yeniMeta = metaVerisiGuncelle(mevcutMeta, yeniAdSoyad, yeniRol, etiketNitelik);
+      const metaYazimi = await admin.auth.admin
+        .updateUserById(istek.hedefUserId, { user_metadata: yeniMeta })
+        .catch(() => ({ data: null, error: true }));
+      if (!metaYazimi || metaYazimi.error) {
+        await geriAl(admin, istek.hedefUserId, hedef.osgbId, geriAlim);
+        return hataCevabi('kayit_yapilamadi', izinliOrigin);
+      }
     }
   }
 
   /* 13) Üyelik satırı (`isg_uyelik`): rol / uzman sınıfı / aktif. service_role
       oturumunda auth.uid() boştur: 02'deki `isg_uyelik_yetki_kilit` trigger'ı
       bu yolu muaf tutar (yetki kararı 5–11 adımlarında verilmiştir). */
-  if (rolDegisiyor || sinifDegisiyor || aktifDegisiyor) {
+  if (rolDegisiyor || sinifDegisiyor || aktifDegisiyor || rolSifirlamasi) {
     const yama: Record<string, unknown> = {};
     if (rolDegisiyor) { yama.rol = yeniRol; }
     if (sinifDegisiyor) { yama.uzman_sinifi = yeniSinif; }
     if (aktifDegisiyor) { yama.aktif = yeniAktif; }
-    geriAlim.uyelikOnceki = { rol: eskiRol, uzman_sinifi: eskiSinif, aktif: eskiAktif };
+    /* B3 / A-03: onaylı rol değişiminde nitelik türevi alanlar sıfırlanır
+       (temizleme yaması en sonda: yukarıdaki sınıf yamasını da ezer). */
+    if (rolSifirlamasi) {
+      yama.nitelik = rolSifirlamasi.nitelik;
+      yama.uzman_sinifi = rolSifirlamasi.uzman_sinifi;
+      yama.belge_bitis = rolSifirlamasi.belge_bitis;
+    }
+    geriAlim.uyelikOnceki = {
+      rol: eskiRol,
+      nitelik: hedefNitelik,
+      uzman_sinifi: eskiSinif,
+      belge_bitis: hedefSatir.belge_bitis ? String(hedefSatir.belge_bitis) : null,
+      aktif: eskiAktif
+    };
     let uyelikGuncelleme: { error?: unknown };
     try {
       uyelikGuncelleme = await admin.from('isg_uyelik').update(yama)

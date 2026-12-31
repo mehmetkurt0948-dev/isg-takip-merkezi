@@ -50,18 +50,24 @@ istemci **404** görür; `#ekip` ekranı düzenleme/pasife alma düğmelerini gi
   satır yoksa **404** `uye_yok` — başka OSGB'nin üyesi bu uçtan hiç
   görünmez/değiştirilemez (OSGB veri izolasyonu).
 - Gövde **beyaz liste** ile okunur (`hedef_user_id`, `ad_soyad`, `rol`,
-  `uzman_sinifi`, `aktif`, `isyeri_idleri`, `osgb_id`). Bilinmeyen alan
-  (ör. `nitelik`, `eposta`, `gecici_sifre`) → **400** `gecersiz_istek`.
-  Parola/e-posta bu ucun konusu değildir; parola hiçbir yolda yanıta, denetim
-  izine ve loga yazılmaz.
+  `uzman_sinifi`, `aktif`, `isyeri_idleri`, `osgb_id`, `rol_degisimi_onay`).
+  Bilinmeyen alan (ör. `nitelik`, `eposta`, `gecici_sifre`) → **400**
+  `gecersiz_istek`. Parola/e-posta bu ucun konusu değildir; parola hiçbir
+  yolda yanıta, denetim izine ve loga yazılmaz. `rol_degisimi_onay` bir
+  değişiklik alanı değildir (tek başına gönderilirse `degisiklik_yok`).
 - Yönetim rolleri (`sistemYoneticisi`, `osgbMuduru`) bu uçtan **atanamaz**
   (`rol_secilemez`). Yönetim rolündeki bir satıra dokunmak `hedef_kilitli`,
   kendi kaydını değiştirmek `kendi_kayit` ile reddedilir; tek istisna
   `osgbMuduru`'nün kendi kaydında **yalnız** `isyeri_idleri` alanını
   değiştirebilmesidir.
-- Meslek niteliği taşıyan (`nitelik` ≠ `null`) üyenin rolü bu uçtan
-  değiştirilemez (`rol_degistirilemez`); uzman sınıfı yalnız
-  `nitelik = 'isgUzmani'` olan üyeye yazılabilir.
+- Meslek niteliği taşıyan (`nitelik` ≠ `null`) üyenin rolü **sessizce
+  değişmez**: çağıran `rol_degisimi_onay: true` göndermek zorundadır; yoksa
+  **409** `rol_degisimi_onay_gerekli` döner ve hiçbir şey yazılmaz. Onay
+  verildiğinde nitelik türevi alanlar **kontrollü olarak sıfırlanır**
+  (`nitelik`, `uzman_sinifi`, `belge_bitis` → `null`; auth `gorev` etiketi
+  yeni role göre tazelenir; denetim izine `nitelik` etiketi düşer) — bu uç
+  nitelik/belge tanımlayamaz. Uzman sınıfı yalnız `nitelik = 'isgUzmani'`
+  olan üyeye yazılabilir.
 - `isyeri_idleri` 1–50 benzersiz uuid olmalıdır ve **tamamı** `isg_isyeri`
   içinde `osgb_id = hedef` + `aktif = true` olmalıdır; tek bir kapsam dışı
   işyeri tüm isteği **403** `kapsam_disi` ile reddeder — **kısmi yazma yoktur**.

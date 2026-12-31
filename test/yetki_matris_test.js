@@ -95,6 +95,10 @@ const kullanicilar = [
     rol: 'yetkili', nitelik: 'isyeriHekimi', hekimBelge: 'HK-3', belgeBitis: '2099-12-31',
     isyerleri: ['iy-az']
   }),
+  hesap('u-hekim-belgesi-gecmis', 'Belgesi Gecmis Hekim', {
+    rol: 'yetkili', nitelik: 'isyeriHekimi', hekimBelge: 'HK-4', belgeBitis: '2020-01-01',
+    isyerleri: ['iy-az']
+  }),
   hesap('u-uz-a', 'Uzman A', {
     rol: 'yetkili', uzmanSinifi: 'A', nitelik: 'isgUzmani', isyerleri: YETKILI_ISYERLERI
   }),
@@ -122,6 +126,7 @@ const isyerleri = [
       { kullaniciId: 'u-hekim', aktif: true, baslangic: '2026-01-01' },
       { kullaniciId: 'u-hekim-pasif', aktif: false, baslangic: '2026-01-01' },
       { kullaniciId: 'u-hekim-bitmis', aktif: true, baslangic: '2020-01-01', bitis: '2021-12-31' },
+      { kullaniciId: 'u-hekim-belgesi-gecmis', aktif: true, baslangic: '2026-01-01' },
       { kullaniciId: 'u-uz-a', aktif: true, baslangic: '2026-01-01' },
       { kullaniciId: 'u-uz-c', aktif: true, baslangic: '2026-01-01' },
       { kullaniciId: 'u-uz-bitmis', aktif: true, baslangic: '2020-01-01', bitis: '2021-01-01' },
@@ -208,6 +213,35 @@ ok(yonIzin.goruntule === true && yonIzin.ekle === false && yonIzin.duzenle === f
   'K-02=A: niteliksiz yonetici yalniz goruntule iznine sahip', JSON.stringify(yonIzin));
 ok(Y.saglikKarar('duzenle', 'iy-az') === false,
   'K-1: niteliksiz yonetici saglik kaydi DUZENLEME kapisini acamaz');
+
+/* ---------- 2b) K-02 OKUMA: hekim onaysız görüntüleme ---------- */
+console.log('\n2b) K-02 okuma: gecerli belgeli isyeri hekimi onaysiz goruntuler');
+girisYap('u-hekim');
+ok(Y.saglikKarar('goruntule', 'iy-az') === true &&
+  Y.saglikIzin('goruntule', 'iy-az') === true,
+  'K-02 okuma: aktif gorevlendirmeli hekim hedef isyerinde onaysiz goruntuler');
+ok(Y.saglikGoruntule() === true,
+  'K-02 okuma: hekim hedefsiz goruntuleme sorusunda acik (kapsamda aktif gorevlendirme var)');
+ok(Y.saglikKarar('goruntule', 'iy-cok') === false,
+  'K-02 okuma: kapsam disi isyerini hekim goremez (kapsam sarti korunur)');
+var hekimListeHatasi = hataMetni(function () { ISG.saglikTakip.listele('', ''); });
+ok(hekimListeHatasi === '',
+  'K-02 okuma: hekim saglik listesini okuyabiliyor (yonetici onayi beklemeden)',
+  hekimListeHatasi);
+girisYap('u-hekim-pasif');
+ok(Y.saglikKarar('goruntule', 'iy-az') === false && Y.saglikGoruntule() === false,
+  'K-02 okuma: pasif gorevlendirmeli hekim onaysiz goremez (fail-closed)');
+girisYap('u-hekim-bitmis');
+ok(Y.saglikKarar('goruntule', 'iy-az') === false && Y.saglikGoruntule() === false,
+  'K-02 okuma: suresi dolmus gorevlendirmeli hekim onaysiz goremez (K-4 penceresi)');
+girisYap('u-hekim-belgesi-gecmis');
+ok(Y.saglikKarar('goruntule', 'iy-az') === false && Y.saglikGoruntule() === false &&
+  Y.saglikKarar('ekle', 'iy-az') === false,
+  'K-02 okuma: belgesi gecmis hekim okuma/yazma alamaz (fail-closed)');
+girisYap('u-yetkili');
+ok(Y.saglikGoruntule() === false && Y.saglikKarar('goruntule', 'iy-az') === false,
+  'K-01/okuma: niteliksiz yetkili onaysiz okuyamaz (hekim dali nitelik ister)');
+
 
 /* ---------- 3) K-01=C: isgUzmani sınırlı yazma ---------- */
 console.log('\n3) K-01=C: isgUzmani yalniz ekle/duzenle yapar');
