@@ -806,6 +806,14 @@
       : !!(pilotModu && ekipKapisi && ISG.bulut && ISG.bulut.pilot &&
         typeof ISG.bulut.pilot.ekipUyeGuncelle === 'function');
     var EKIP_ISLENEBILIR_ROLLER = ['yonetici', 'yetkili', 'goruntuleyici'];
+    /* FAZ-4.5: "Şifre yenile" düğmesi AYRI bir uca (`ekip-sifre-yenile`) dayanır;
+       `ekip-uye-guncelle` yayında değilken de çizilebilir. Kapı: pilot mod +
+       dar ekip kapısı + `ekipUyeSifreYenile` istemcide var + liste güvenli geri
+       düşüş okumasından GELMEDİ (orada `user_id` yok). Düğme de yalnız satır
+       sırası taşır; hedef kimlik DOM'a yazılmaz. */
+    var ekipSifreAcik = (ISG.ui && ISG.ui.pilotEkipGeriDusus === true) ? false
+      : !!(pilotModu && ekipKapisi && ISG.bulut && ISG.bulut.pilot &&
+        typeof ISG.bulut.pilot.ekipUyeSifreYenile === 'function');
     var ekipSatirlari = ekipListe.map(function (uye, sira) {
       if (!uye || typeof uye !== 'object') { return ''; }
       var tanim = ISG.yetki.rolTanimi(uye.rol);
@@ -853,14 +861,24 @@
       var girisMetni = girisParcalari.length
         ? kacis(girisParcalari.join(' · '))
         : '<span class="muted">—</span>';
-      var islemler = (ekipIslemAcik && EKIP_ISLENEBILIR_ROLLER.indexOf(String(uye.rol || '')) >= 0)
-        ? '<span class="ekip-uye-islem">' +
+      var islemParcalari = '';
+      if (EKIP_ISLENEBILIR_ROLLER.indexOf(String(uye.rol || '')) >= 0) {
+        if (ekipIslemAcik) {
+          islemParcalari +=
             '<button type="button" class="dugme kucuk" data-islem="ekip-uyesi-duzenle" data-ekip-sira="' +
               kacis(String(sira)) + '">Düzenle</button>' +
             '<button type="button" class="dugme kucuk' + (aktif ? ' tehlike-dugme' : '') +
               '" data-islem="ekip-uyesi-durum" data-ekip-sira="' + kacis(String(sira)) + '">' +
-              (aktif ? 'Pasife al' : 'Aktif et') + '</button>' +
-          '</span>'
+              (aktif ? 'Pasife al' : 'Aktif et') + '</button>';
+        }
+        if (ekipSifreAcik) {
+          islemParcalari +=
+            '<button type="button" class="dugme kucuk" data-islem="ekip-uyesi-sifre-yenile" data-ekip-sira="' +
+              kacis(String(sira)) + '">Şifre yenile</button>';
+        }
+      }
+      var islemler = islemParcalari
+        ? '<span class="ekip-uye-islem">' + islemParcalari + '</span>'
         : '';
       return '<tr>' +
         '<th scope="row"><span class="ihtiyac-ad">' + kacis(adSoyad || tanim.ad) + '</span>' +

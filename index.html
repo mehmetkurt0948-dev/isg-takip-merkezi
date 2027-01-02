@@ -14,7 +14,7 @@
   <link rel="icon" href="assets/img/favicon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/img/apple-touch-icon.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="assets/css/style.css?v=6ceef15e">
+  <link rel="stylesheet" href="assets/css/style.css?v=40ca885f">
 </head>
 <body class="oturum-yok">
   <svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
@@ -611,6 +611,41 @@
       <div class="diyalog-eylem">
         <button type="button" class="dugme ikincil" data-kapat>Vazgeç</button>
         <button type="submit" class="dugme birincil" id="uyeDuzenleGonder">Kaydet</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- FAZ-4.5: OSGB EKİP ÜYESİ ŞİFRE YENİLE (pilot · Edge Function `ekip-sifre-yenile`) -->
+  <dialog class="diyalog" id="uyeSifreDiyalog" aria-labelledby="uyeSifreBaslik">
+    <form method="dialog" id="uyeSifreForm" novalidate>
+      <button type="button" class="diyalog-kapat" data-kapat aria-label="Kapat">
+        <svg class="ikon" aria-hidden="true"><use href="#i-close"></use></svg>
+      </button>
+      <p class="ustyazi">OSGB EKİBİ</p>
+      <h2 id="uyeSifreBaslik">Şifre yenile</h2>
+      <p class="form-ipucu" id="uyeSifreHedef">—</p>
+      <div class="form-izgara">
+        <label class="alan genis">
+          <span>Yöntem *</span>
+          <select name="mod" id="uyeSifreMod" aria-describedby="uyeSifreModIpucu">
+            <option value="sifirlama_epostasi">Sıfırlama bağlantısı e-posta ile gönderilsin</option>
+            <option value="gecici_sifre">Geçici şifre tanımla</option>
+          </select>
+          <small class="alan-ipucu" id="uyeSifreModIpucu">Sıfırlama e-postası: üyeye tek kullanımlık şifre belirleme bağlantısı gönderilir. Geçici şifre: parolayı siz belirlersiniz, e-posta gönderilmez; üye ilk girişte yeni şifresini belirlemek zorundadır.</small>
+        </label>
+        <div class="genis" id="uyeSifreSifreAlani" hidden>
+          <label class="alan">
+            <span>Geçici şifre *</span>
+            <input type="password" name="geciciSifre" id="uyeSifreGeciciSifre" minlength="10" maxlength="72" placeholder="En az 10 karakter, boşluksuz" autocomplete="new-password" autocapitalize="none" spellcheck="false" disabled aria-describedby="uyeSifreGeciciSifreIpucu" enterkeyhint="done">
+            <small class="alan-ipucu" id="uyeSifreGeciciSifreIpucu">10–72 karakter, boşluk içermez. Şifre yalnız bu istekte sunucuya taşınır; ekranda, denetim izinde ve bildirimde gösterilmez, kaydedilmez.</small>
+          </label>
+        </div>
+      </div>
+      <p class="form-ipucu">Bu ekranda üyenin yalnız parolası yenilenir. Rol, nitelik, belge bilgisi ve işyeri erişimi değişmez; işlem denetim izine yazılır. Yönetim rolündeki hesapların parolası buradan yenilenemez.</p>
+      <p class="form-uyari" id="uyeSifreUyari" role="alert" hidden></p>
+      <div class="diyalog-eylem">
+        <button type="button" class="dugme ikincil" data-kapat>Vazgeç</button>
+        <button type="submit" class="dugme birincil" id="uyeSifreGonder">Şifreyi yenile</button>
       </div>
     </form>
   </dialog>
@@ -1452,11 +1487,11 @@
 
   <script src="assets/js/varsayilan-veri.js?v=55c0a699"></script>
   <script src="assets/js/kontrol-listeleri.js?v=abb6396b"></script>
-  <script src="assets/js/depo.js?v=5bed2a5b"></script>
+  <script src="assets/js/depo.js?v=730e5f65"></script>
   <script src="assets/js/bicim.js?v=df2337ea"></script>
   <script src="assets/js/bulut-kimlik.js?v=711254ae"></script>
-  <script src="assets/js/bulut.js?v=f5bf09de"></script>
-  <script src="assets/js/yetki.js?v=ce15098b"></script>
+  <script src="assets/js/bulut.js?v=600cef18"></script>
+  <script src="assets/js/yetki.js?v=eea68bf0"></script>
   <script src="assets/js/saglik-takip.js?v=a950fcf8"></script>
   <script src="assets/js/saglik-toplu.js?v=b1ebc366"></script>
   <script src="assets/js/saglik-calisma-kitabi.js?v=6ec1066d"></script>
@@ -1465,9 +1500,9 @@
   <script src="assets/js/plan-toplu.js?v=200e3c61"></script>
   <script src="assets/js/sayfalar.js?v=7992bf26"></script>
   <script src="assets/js/sayfalar-kayit.js?v=a2fdd442"></script>
-  <script src="assets/js/sayfalar-rapor.js?v=dea01d9f"></script>
+  <script src="assets/js/sayfalar-rapor.js?v=1e7b780d"></script>
   <script src="assets/js/giris.js?v=ce9d737d"></script>
-  <script src="assets/js/uygulama.js?v=9622922e"></script>
+  <script src="assets/js/uygulama.js?v=14badde8"></script>
 </body>
 </html>
 

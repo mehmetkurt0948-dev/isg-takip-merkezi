@@ -3225,6 +3225,12 @@
       if (kapanan && kapanan.id === 'saglikTopluDiyalog') { UI.saglikToplu = null; }
       /* FAZ-4.4: kapatılan düzenleme diyaloğunun hedefi bellekte tutulmaz. */
       if (kapanan && kapanan.id === 'uyeDuzenleDiyalog') { UI.pilotEkipDuzenle = null; }
+      /* FAZ-4.5: kapatılan parola diyaloğunun hedefi ve yazılmış geçici
+         parola bellekte bırakılmaz. ESC ile kapanma `close` olayında ayrıca
+         ele alınır (`uyeSifreDiyalogDurumunuTemizle`). */
+      if (kapanan && kapanan.id === 'uyeSifreDiyalog') {
+        uyeSifreDiyalogDurumunuTemizle();
+      }
       /* B3: onay sorusu "Vazgeç" ile kapatılırsa bekletilen yıkıcı eylem
          DÜŞÜRÜLÜR. Aksi hâlâ yarım kalan onay (arşivleme, kalıcı silme, rol
          değişikliği) bellekte kalır ve sonraki bir onay sorusunda yanlışlıkla
@@ -3286,6 +3292,7 @@
           /* FAZ-4.4: oturum kapanırken açık düzenleme hedefi (bellekteki
              `user_id`) ve ekip listesi bırakılmaz. */
           UI.pilotEkipDuzenle = null;
+          UI.pilotEkipSifre = null;
           UI.pilotEkip = [];
           UI.pilotEkipYuklendi = false;
           UI.pilotEkipOsgb = '';
@@ -3994,6 +4001,11 @@
       case 'ekip-uyesi-durum':
         uyeDurumDegistir(dugme.getAttribute('data-ekip-sira'));
         break;
+      /* FAZ-4.5: parola yenileme diyaloğu. Düğme YALNIZ satır sırası taşır
+         (`data-ekip-sira`); hedef `user_id` bellekteki satırdan çözülür. */
+      case 'ekip-uyesi-sifre-yenile':
+        uyeSifreAc(dugme.getAttribute('data-ekip-sira'));
+        break;
       case 'kullanici-duzenle':
         kullaniciAc(id);
         break;
@@ -4494,6 +4506,10 @@
      kalıcı kayda hiç yazılmaz). Diyalog kapanınca, oturum değişince ve kayıt
      başarılı olunca temizlenir. */
   UI.pilotEkipDuzenle = null;
+  /* FAZ-4.5: açık parola yenileme diyaloğunun hedefi (BELLEKTE; `userId`
+     DOM'a ve kalıcı kayda hiç yazılmaz). Diyalog kapanınca, oturum
+     değişince ve istek başarılı olunca temizlenir. */
+  UI.pilotEkipSifre = null;
 
   /* FAZ-4.5: ekip listesi ve açık düzenleme hedefi bellekteki durumdur; OSGB
      bağlamı değişince (veya oturum kapanınca) bırakılmaz. Uçuşta kalan bir
@@ -4506,6 +4522,7 @@
     UI.pilotEkipGeriDusus = false;
     UI.pilotEkipOsgb = '';
     UI.pilotEkipDuzenle = null;
+    UI.pilotEkipSifre = null;
     pilotEkipIstegi = null;
   }
 
@@ -4549,6 +4566,20 @@
     if (!pilot || typeof pilot.modu !== 'function' || pilot.modu() !== true) { return false; }
     if (typeof pilot.oturumVar === 'function' && pilot.oturumVar() !== true) { return false; }
     if (typeof pilot.ekipUyeGuncelle !== 'function') { return false; }
+    if (pilotEkipOsgbBekleniyor()) { return false; }
+    return typeof ISG.yetki.ekipKapisi === 'function' && ISG.yetki.ekipKapisi() === true;
+  }
+
+  /* FAZ-4.5: parola yenileme kapısı — ekleme/güncelleme kapısıyla AYNI üç
+     koşul, ancak `ekipUyeSifreYenile` ucu istemcide yoksa da kapalıdır. Biri
+     yoksa diyalog açılmaz, istek ATILMAZ (fail-closed). Güvenli geri düşüş
+     listesinde (ham tablo okuması, `user_id` yok) parola yenilenemez. */
+  function pilotEkipSifreYenilenebilir() {
+    var b = ISG.bulut;
+    var pilot = b && b.pilot;
+    if (!pilot || typeof pilot.modu !== 'function' || pilot.modu() !== true) { return false; }
+    if (typeof pilot.oturumVar === 'function' && pilot.oturumVar() !== true) { return false; }
+    if (typeof pilot.ekipUyeSifreYenile !== 'function') { return false; }
     if (pilotEkipOsgbBekleniyor()) { return false; }
     return typeof ISG.yetki.ekipKapisi === 'function' && ISG.yetki.ekipKapisi() === true;
   }
@@ -4990,6 +5021,205 @@
       var metin = (typeof pilot.hataMetni === 'function')
         ? pilot.hataMetni(hata) : 'Üye durumu değiştirilemedi; lütfen yeniden deneyin.';
       B.bildir(metin, 'hata');
+      return null;
+    });
+  }
+
+  /* FAZ-4.5: parola yenileme diyaloğunun bellekteki durumu ve yazılmış
+     geçici parola BIRAKILMAZ: diyalog kapanınca (Vazgeç, X, ESC) hedef ve
+     parola alanı temizlenir. Parola hiçbir kayda (bildirim, `localStorage`,
+     denetim izi) yazılmaz. */
+  function uyeSifreDiyalogDurumunuTemizle() {
+    UI.pilotEkipSifre = null;
+    var alan = el('uyeSifreGeciciSifre');
+    if (alan) { alan.value = ''; }
+    uyeSifreA11ySifirla(el('uyeSifreForm'));
+    uyariGoster('uyeSifreUyari', '');
+  }
+
+  function uyeSifreAlanHata(form, alanAdi, mesaj) {
+    uyariGoster('uyeSifreUyari', mesaj);
+    var alan = form && form.elements ? form.elements[alanAdi] : null;
+    if (!alan) { return; }
+    alan.setAttribute('aria-invalid', 'true');
+    if (typeof alan.focus === 'function') {
+      try { alan.focus(); } catch (hata) { /* yok say */ }
+    }
+  }
+
+  /* Seçili moda göre geçici parola alanının görünürlüğü ve pasifliği
+     güncellenir. `sifirlama_epostasi` modunda alan hem `hidden` hem
+     `disabled` olur (FormData'ya girmez; gizli bir parola yanlışlıkla
+     gönderilmez) ve yazılmış değer temizlenir. */
+  function uyeSifreModAlaniniGuncelle() {
+    var form = el('uyeSifreForm');
+    if (!form || !form.elements) { return; }
+    var mod = String(form.elements.mod ? form.elements.mod.value : '');
+    var gecici = mod === 'gecici_sifre';
+    var kap = el('uyeSifreSifreAlani');
+    if (kap) { kap.hidden = !gecici; }
+    if (form.elements.geciciSifre) {
+      form.elements.geciciSifre.disabled = !gecici;
+      if (!gecici) {
+        form.elements.geciciSifre.value = '';
+        form.elements.geciciSifre.setAttribute('aria-invalid', 'false');
+      }
+    }
+  }
+
+  /* FAZ-4.5 — Modern Web Guidance v1.0.5
+     (accessibility/accessible-error-announcement,
+      forms/validate-input-after-interaction): görsel hata durumu CSS'te
+     `:user-invalid`, programatik durum `aria-invalid` ile gösterilir. Tarayıcı
+     `:user-invalid` için olay yaymadığından köprü, etkileşim olaylarında
+     (`blur`/`change`/`input`/`invalid`) seçiciyi sorgular ve işareti AYNI anda
+     yazar. Başlangıç değeri `aria-invalid="false"`dır (Firefox/Safari boş
+     zorunlu alanı sayfa açılışında geçersiz göstermesin). Seçiciyi
+     desteklemeyen ortamda `matches` hata verir ve köprü sessizce devre dışı
+     kalır; hata metni yine `#uyeSifreUyari` (`role="alert"`) ile duyurulur. */
+  function uyeSifreA11ySifirla(form) {
+    if (!form || !form.elements) { return; }
+    var adlar = ['mod', 'geciciSifre'];
+    for (var i = 0; i < adlar.length; i++) {
+      var alan = form.elements[adlar[i]];
+      if (alan && typeof alan.setAttribute === 'function') {
+        alan.setAttribute('aria-invalid', 'false');
+      }
+    }
+  }
+
+  function uyeSifreKullaniciGecersizMi(alan) {
+    if (!alan || typeof alan.matches !== 'function') { return false; }
+    try { return alan.matches(':user-invalid') === true; } catch (hata) { return false; }
+  }
+
+  /* Dönüş: alan `:user-invalid` ise `true`. `temizle` YALNIZ `input` olayında
+     `true` geçilir: işaret yükseltme her etkileşimde, düşürme ise yalnız
+     kullanıcı alanı düzenlerken yapılır; böylece istemci/sunucu
+     doğrulamasının yazdığı `aria-invalid="true"` (ör. yöntem alanı uyuşmazlığı)
+     kullanıcı alanı düzeltmeden SİLİNMEZ. Pasif/gizli parola alanı işaretlenmez. */
+  function uyeSifreA11yIsaretle(alan, temizle) {
+    if (!alan || typeof alan.getAttribute !== 'function') { return false; }
+    var ad = String(alan.name || '');
+    if (ad !== 'mod' && ad !== 'geciciSifre') { return false; }
+    if (alan.disabled === true) { return false; }
+    if (uyeSifreKullaniciGecersizMi(alan)) {
+      alan.setAttribute('aria-invalid', 'true');
+      return true;
+    }
+    if (temizle === true) { alan.setAttribute('aria-invalid', 'false'); }
+    return false;
+  }
+
+  /* Parola yenileme diyaloğunu açar. Hedef satır bellekteki `pilotEkip`
+     listesinden SIRAYLA çözülür; `user_id` DOM'a yazılmaz. Güvenli geri
+     düşüş listesinde (ham tablo okuması, `user_id` yok) ve yönetim rolü
+     satırlarında açılmaz (sunucu da `hedef_kilitli` der). */
+  function uyeSifreAc(sira) {
+    var form = el('uyeSifreForm');
+    if (!form || !form.elements) { return; }
+    if (!pilotEkipSifreYenilenebilir()) {
+      B.bildir('Parola yenileme yalnız pilot modda ve yetkili hesaplarla kullanılabilir.', 'uyari');
+      return;
+    }
+    var uye = pilotEkipUyesiBul(sira);
+    var hedefId = String((uye && uye.userId) || '').trim();
+    if (UI.pilotEkipGeriDusus === true || !uye || !UYE_EKLE_UUID.test(hedefId)) {
+      B.bildir('Üye bulunamadı; listeyi yenileyin.', 'uyari');
+      return;
+    }
+    if (pilotEkipUyesiYonetimRoluMu(uye)) {
+      B.bildir('Yönetim rolündeki hesapların parolası bu ekrandan yenilenemez.', 'uyari');
+      return;
+    }
+    var adSoyad = String(uye.adSoyad || '').trim();
+    UI.pilotEkipSifre = {
+      sira: Number(sira),
+      userId: hedefId,
+      adSoyad: adSoyad
+    };
+    form.reset();
+    if (form.elements.mod) { form.elements.mod.value = 'sifirlama_epostasi'; }
+    uyeSifreModAlaniniGuncelle();
+    var hedef = el('uyeSifreHedef');
+    if (hedef) {
+      hedef.textContent = adSoyad
+        ? adSoyad + ' için yeni parola belirleme bağlantısı e-posta ile gönderilir.'
+        : 'Seçili üye için yeni parola belirleme bağlantısı e-posta ile gönderilir.';
+    }
+    alanUyariTemizle(form);
+    uyariGoster('uyeSifreUyari', '');
+    uyeSifreA11ySifirla(form);
+    diyalogAc(el('uyeSifreDiyalog'), form.elements.mod);
+  }
+
+  /* Kaydetme: gövde YALNIZ `hedefUserId`, `mod` ve (yalnız `gecici_sifre`
+     modunda) `geciciSifre` taşır; paket beyaz listesi `bulut.js`
+     `pilotEkipSifreGovde` içindedir. Parola KIRPILMAZ (kırpma parolayı
+     değiştirirdi); yalnız tamamen boş/boşluk olması "verilmemiş" sayılır ve
+     o hâlde istek HİÇ atılmaz. Sunucu hata gövdesi TAŞINMAZ (tek kapı:
+     `pilot.hataMetni`) ve diyalog açık kalır. */
+  function uyeSifreKaydet(form) {
+    alanUyariTemizle(form);
+    uyariGoster('uyeSifreUyari', '');
+    if (!pilotEkipSifreYenilenebilir()) {
+      uyariGoster('uyeSifreUyari',
+        'Parola yenileme yalnız pilot modda ve yetkili hesaplarla kullanılabilir.');
+      return;
+    }
+    var hedef = UI.pilotEkipSifre;
+    if (!hedef || !UYE_EKLE_UUID.test(String(hedef.userId || ''))) {
+      uyariGoster('uyeSifreUyari', 'Parolası yenilenecek üye bulunamadı; listeyi yenileyin.');
+      return;
+    }
+    var mod = String(form.elements.mod ? form.elements.mod.value : '');
+    if (mod !== 'sifirlama_epostasi' && mod !== 'gecici_sifre') {
+      uyeSifreAlanHata(form, 'mod', 'Geçerli bir yenileme yöntemi seçin.');
+      return;
+    }
+    var geciciSifre = '';
+    if (mod === 'gecici_sifre') {
+      var sifreHam = String(form.elements.geciciSifre ? form.elements.geciciSifre.value : '');
+      geciciSifre = (sifreHam.trim() === '') ? '' : sifreHam;
+      if (!geciciSifre || geciciSifre.length < UYE_EKLE_SIFRE_MIN ||
+        geciciSifre.length > UYE_EKLE_SIFRE_MAKS ||
+        UYE_EKLE_BOSLUK.test(geciciSifre) || UYE_EKLE_KONTROL.test(geciciSifre)) {
+        uyeSifreAlanHata(form, 'geciciSifre',
+          'Geçici şifre 10–72 karakter olmalı ve boşluk içermemelidir.');
+        return;
+      }
+    }
+    var pilot = ISG.bulut.pilot;
+    var dugme = form.querySelector('button[type="submit"]');
+    if (dugme) { dugme.disabled = true; }
+    var bitir = function () { if (dugme) { dugme.disabled = false; } };
+    var govde = { hedefUserId: hedef.userId, mod: mod };
+    if (mod === 'gecici_sifre') { govde.geciciSifre = geciciSifre; }
+    pilot.ekipUyeSifreYenile(govde).then(function (sonuc) {
+      bitir();
+      if (!sonuc || sonuc.tamam !== true || String(sonuc.mod || '') !== mod) {
+        uyariGoster('uyeSifreUyari', 'Parola yenilenemedi; lütfen yeniden deneyin.');
+        return null;
+      }
+      /* Parola alanı BAŞARI ANINDA temizlenir; değer bildirime, `localStorage`a
+         veya herhangi bir kayda YAZILMAZ. */
+      var ad = String(hedef.adSoyad || 'Üye');
+      uyeSifreDiyalogDurumunuTemizle();
+      diyalogKapat(el('uyeSifreDiyalog'));
+      var notu = (sonuc.mod === 'gecici_sifre' || sonuc.sifreDegistirZorunlu === true)
+        ? ' Geçici şifre tanımlandı; üye ilk girişte yeni şifresini belirleyecek.'
+        : ((sonuc.epostaGonderildi === true)
+          ? ' Şifre belirleme bağlantısı e-posta ile gönderildi.'
+          : '');
+      B.bildir('Parola yenilendi: ' + ad + '.' + notu, 'basari');
+      /* Ekip listesinin görünen alanları (ad, rol, durum, işyeri) değişmez;
+         bu yüzden liste yeniden OKUNMAZ. */
+      return null;
+    }, function (hata) {
+      bitir();
+      var metin = (typeof pilot.hataMetni === 'function')
+        ? pilot.hataMetni(hata) : 'Parola yenilenemedi; lütfen yeniden deneyin.';
+      uyariGoster('uyeSifreUyari', metin);
       return null;
     });
   }
@@ -5788,6 +6018,36 @@
           }
         });
       }
+    }
+
+    /* FAZ-4.5: pilot ekip üyesi parola yenileme formu. Mod değişince geçici
+       parola alanının görünürlüğü/pasifliği güncellenir; `aria-invalid`
+       işareti `:user-invalid` köprüsüyle senkron tutulur. ESC ile kapanma
+       (yerel iptal) `close` olayında hedefi ve yazılmış parolayı temizler. */
+    formuBagla('uyeSifreForm', uyeSifreKaydet);
+    var uyeSifreForm = el('uyeSifreForm');
+    if (uyeSifreForm) {
+      if (uyeSifreForm.elements.mod) {
+        uyeSifreForm.elements.mod.addEventListener('change', function () {
+          uyeSifreModAlaniniGuncelle();
+          uyariGoster('uyeSifreUyari', '');
+        });
+      }
+      /* `aria-invalid` ↔ `:user-invalid` köprüsü: `invalid` yayılmaz (capture
+         gerekir), `blur` da yayılmaz; `input` düşürme yapabilen tek olaydır. */
+      var sifreA11yKopru = function (olay) {
+        uyeSifreA11yIsaretle(olay.target, olay.type === 'input');
+      };
+      uyeSifreForm.addEventListener('blur', sifreA11yKopru, true);
+      uyeSifreForm.addEventListener('change', sifreA11yKopru, true);
+      uyeSifreForm.addEventListener('invalid', sifreA11yKopru, true);
+      uyeSifreForm.addEventListener('input', sifreA11yKopru);
+    }
+    var uyeSifreDiyalog = el('uyeSifreDiyalog');
+    if (uyeSifreDiyalog) {
+      uyeSifreDiyalog.addEventListener('close', function () {
+        uyeSifreDiyalogDurumunuTemizle();
+      });
     }
 
     /* P0-B.1: nitelik değişince belge alanlarının görünürlüğü ve pasifliği
@@ -6749,7 +7009,12 @@
         }
         var atamalar = (kapsam && Array.isArray(kapsam.atama)) ? kapsam.atama : null;
         pilot.atamaEsitle(atamalar).then(function (atamaSonucu) {
-          yenile(isyeriDegisti || !!(atamaSonucu && atamaSonucu.degisti));
+          /* FAZ-4.1c (görevlendirme aynası): kapsam listesi değişmese bile
+             işyeri kaydındaki `uzmanGorevlendirmeleri` aynası değişmiş olabilir
+             (süresi dolan atamanın silinmesi gibi). `yazmaModu()` bu aynadan
+             okunduğu için ekran/izin görünümü tazelenmelidir. */
+          yenile(isyeriDegisti ||
+            !!(atamaSonucu && (atamaSonucu.degisti || atamaSonucu.degisen > 0)));
           modulleriEsitle();
         }, function () {
           yenile(isyeriDegisti);

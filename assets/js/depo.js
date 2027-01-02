@@ -2912,10 +2912,132 @@
          hesaplara dokunulmaz.
        · Idempotenttir: liste (sıra bağımsız) değişmediyse `depo.kaydet()`
          HİÇ çağrılmaz.
-     Dönüş: { kullaniciId, atanan, degisti }. */
-  ISG.depo.pilotAtamaEsitle = function (kullaniciId, yerelIsyeriIds) {
+       · K-4'ten geçen atamalar ayrıca yerel işyeri kaydının
+         `uzmanGorevlendirmeleri` listesine yansıtılır (üçüncü argüman);
+         ayrıntı `pilotGorevlendirmeleriEsitle` başlığındadır.
+     Dönüş: { kullaniciId, atanan, degisti, degisen }. */
+  /* K-4 tarih penceresi: boş tarih o uçta SINIRSIZDIR (O-1); dolu tarih
+     gerçek takvime uyan ISO tarih olmalıdır (`yetki.js`
+     `gorevlendirmeTarihiGecerliMi` ile aynı kural, fail-closed). */
+  function pilotGorevlendirmeTarihiGecerli(metin) {
+    if (!metin) { return true; }
+    return typeof ISG.belgeBitisGecerliMi === 'function'
+      ? ISG.belgeBitisGecerliMi(metin) : /^\d{4}-\d{2}-\d{2}$/.test(metin);
+  }
+
+  /* Tek işyeri kaydında hesabın görevlendirmesini tazeler.
+     · Listede hesabın ESKİ satırları birleştirilip tek kayda indirilir,
+       hesabın olmayan satırlarına DOKUNULMAZ.
+     · Kazanan kayıt `istenen`dir (aktif); birleştirme kuralları
+       `gorevlendirmeBirlestir()` içindedir (boş tarih diğer kayıttaki dolu
+       değeri korur — bilgi kaybı olmaz).
+     · Alanlar aynıysa yazım YAPILMAZ (idempotent). */
+  function pilotGorevlendirmeYaz(isyeri, istenen) {
+    var mevcutListe = Array.isArray(isyeri.uzmanGorevlendirmeleri)
+      ? isyeri.uzmanGorevlendirmeleri : [];
+    var benim = [];
+    var digerleri = [];
+    mevcutListe.forEach(function (atama) {
+      var ayniHesap = !!atama && typeof atama === 'object' &&
+        String(atama.kullaniciId || '').trim() === istenen.kullaniciId;
+      if (ayniHesap) { benim.push(atama); return; }
+      digerleri.push(atama);
+    });
+    var yeni = gorevlendirmeBirlestir(benim.concat([istenen]))[0] || null;
+    if (!yeni) { return false; }
+    var eski = gorevlendirmeBirlestir(benim)[0] || null;
+    if (eski && eski.aktif === yeni.aktif && eski.gorevSinifi === yeni.gorevSinifi &&
+      eski.baslangic === yeni.baslangic && eski.bitis === yeni.bitis) {
+      return false;
+    }
+    isyeri.uzmanGorevlendirmeleri = digerleri.concat([yeni]);
+    return true;
+  }
+
+  /* FAZ-4.1c (görevlendirme aynası): K-4'ten geçmiş atama satırları yerel
+     işyeri kaydının `uzmanGorevlendirmeleri` listesine YANSITILIR. Neden:
+     `yetki.js` doğrudan yazma kararı (`yazmaModu`) ve onay mercii hesabı
+     (`onayDurumu`) görevlendirmeyi İŞYERİ KAYDINDAN okur; kapsam ise
+     `kullanicilar[].isyerleri` alanından gelir. Yalnız kapsam yazıldığında
+     uzman kendi işyerinde "Onay mercii yok" yoluna düşer.
+
+       · Yalnız `pilot: true` yansıma hesabı ve YALNIZ kapsama giren
+         (`istenen`) işyerleri yazılır; kapsam dışı işyerine görevlendirme
+         YAZILMAZ (fail-closed).
+       · Başka hesapların görevlendirme satırlarına DOKUNULMAZ.
+       · Kapsam dışına çıkan işyerlerinde (atama süresi doldu / görevlendirme
+         kapatıldı / satır artık K-4'ten geçmiyor) hesabın ESKİ aynası SİLİNİR:
+         yerel kayıtta hayalet görevlendirme kalmaz (fail-closed).
+       · `gorevSinifi` satırdan gelir; boşsa hesabın kendi sınıfı
+         (`kullanici.uzmanSinifi`) kullanılır ve `ISG.uzmanSinifiKodu` ile tek
+         biçime indirilir. Tanınmayan/boş sınıf `''` yazılır: uydurma sınıf
+         atanmaz (sınıfsız uzman onay mercii sayılmaz kuralı korunur).
+         SEÇİLEN KAYNAK (A): `bulut.js` `PILOT_ATAMA_SORGUSU` `uzman_sinifi`
+         sütununu SEÇMEZ; sınıf, girişte sunucudaki `isg_uyelik.uzman_sinifi`
+         satırından yansıtılan yerel kullanıcı kaydından (`pilotKullaniciKaydet`
+         → `kullanici.uzmanSinifi`) gelir. Böylece sınıf uydurulmaz, RLS'li tek
+         kaynaktan okunur ve sınıf bilinmiyorsa `''` kalır (fail-closed).
+       · Biçimi bozuk tarih satırı REDDEDİLİR; tarih aralığının geçerliliği
+         ayrıca `yetki.js` `gorevlendirmeTarihiGecerliMi` ile denetlenir.
+       · Idempotenttir: alanlar değişmediyse yazım yapılmaz.
+     Dönüş: değişen işyeri kaydı sayısı. */
+  function pilotGorevlendirmeleriEsitle(veri, kullanici, kimlik, istenen, gorevlendirmeler) {
+    var satirlar = Array.isArray(gorevlendirmeler) ? gorevlendirmeler : [];
+    var isyerleri = Array.isArray(veri.isyerleri) ? veri.isyerleri : [];
+    var hesapSinifi = String(kullanici.uzmanSinifi || '');
+    var gorulen = {};
+    var sayi = 0;
+    satirlar.forEach(function (ham) {
+      if (!ham || typeof ham !== 'object') { return; }
+      var isyeriId = String(ham.isyeriId || '').trim();
+      if (!isyeriId || gorulen[isyeriId]) { return; }
+      /* Kapsam dışı (K-4'ten geçmemiş) işyerine görevlendirme yazılmaz. */
+      if (istenen.indexOf(isyeriId) < 0) { return; }
+      var isyeri = isyerleri.filter(function (kayit) {
+        return kayit && String(kayit.id) === isyeriId;
+      })[0] || null;
+      if (!isyeri) { return; }
+      var bas = String(ham.baslangic || '').trim().slice(0, 10);
+      var bit = String(ham.bitis || '').trim().slice(0, 10);
+      if (!pilotGorevlendirmeTarihiGecerli(bas) ||
+        !pilotGorevlendirmeTarihiGecerli(bit)) {
+        return;
+      }
+      var sinifKaynak = String(ham.gorevSinifi || '').trim() || hesapSinifi;
+      var sinif = typeof ISG.uzmanSinifiKodu === 'function'
+        ? ISG.uzmanSinifiKodu(sinifKaynak) : '';
+      gorulen[isyeriId] = true;
+      if (pilotGorevlendirmeYaz(isyeri, {
+        kullaniciId: kimlik,
+        aktif: true,
+        gorevSinifi: sinif,
+        baslangic: bas,
+        bitis: bit
+      })) {
+        sayi += 1;
+      }
+    });
+    /* Kapsam DIŞINA çıkan işyerlerinde hesabın ESKİ aynası SİLİNİR: atama
+       süresi dolduğunda/görevlendirme kapatıldığında yerel kayıtta "hayalet
+       görevlendirme" kalmaz (fail-closed). Başka hesapların satırları korunur. */
+    isyerleri.forEach(function (isyeri) {
+      if (!isyeri || typeof isyeri !== 'object' || gorulen[String(isyeri.id)]) { return; }
+      var mevcutListe = Array.isArray(isyeri.uzmanGorevlendirmeleri)
+        ? isyeri.uzmanGorevlendirmeleri : [];
+      var kalan = mevcutListe.filter(function (atama) {
+        if (!atama || typeof atama !== 'object') { return true; }
+        return String(atama.kullaniciId || '').trim() !== kimlik;
+      });
+      if (kalan.length === mevcutListe.length) { return; }
+      isyeri.uzmanGorevlendirmeleri = kalan;
+      sayi += 1;
+    });
+    return sayi;
+  }
+
+  ISG.depo.pilotAtamaEsitle = function (kullaniciId, yerelIsyeriIds, gorevlendirmeler) {
     var kimlik = String(kullaniciId || '').trim();
-    var sonuc = { kullaniciId: kimlik, atanan: 0, degisti: false };
+    var sonuc = { kullaniciId: kimlik, atanan: 0, degisti: false, degisen: 0 };
     if (!kimlik) { return sonuc; }
     var veri = depo.al();
     var kullanici = (veri.kullanicilar || []).filter(function (kayit) {
@@ -2938,9 +3060,14 @@
     var ayni = mevcut.length === istenen.length && istenen.every(function (id) {
       return mevcut.indexOf(id) >= 0;
     });
-    if (ayni) { return sonuc; }
-    kullanici.isyerleri = istenen;
-    kullanici.tumIsyerleri = false;
+    /* Görevlendirme aynası: kapsam değişmese bile yazılır (kapsam zaten
+       eşitken görevlendirmesi eksik kalan işyeri kendiliğinden tamamlanır). */
+    sonuc.degisen = pilotGorevlendirmeleriEsitle(veri, kullanici, kimlik, istenen, gorevlendirmeler);
+    if (ayni && !sonuc.degisen) { return sonuc; }
+    if (!ayni) {
+      kullanici.isyerleri = istenen;
+      kullanici.tumIsyerleri = false;
+    }
     if (!depo.kaydet()) {
       throw new Error('İşyeri ataması bu cihazın kayıtlarına yazılamadı; depolama alanı dolmuş olabilir.');
     }

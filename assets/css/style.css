@@ -1036,6 +1036,18 @@ button.kpi:focus-visible { outline: 2px solid rgba(20, 121, 108, .5); outline-of
 .alan input[readonly] { background: #f6f8fa; color: var(--ink-soft); }
 .alan textarea { resize: vertical; min-height: 62px; }
 .alan .alan-ipucu { color: var(--ink-mute); font-size: 11px; }
+/* FAZ-4.5 — Modern Web Guidance v1.0.5 (forms/validate-input-after-interaction,
+   accessibility/accessible-error-announcement): hata görünümü, kullanıcı alanla
+   etkileşime girdikten sonra (`:user-invalid`) ve JS'in yazdığı
+   `aria-invalid="true"` ile AYNI anda uygulanır; `:is()` listesi desteklenmeyen
+   seçicide kuralın tamamen düşmesini engeller. Kural yalnız yeni şifre
+   diyaloğuna kapsamlıdır: mevcut formların görünümü değişmez. Renk tek başına
+   anlam taşımaz, hata metni `#uyeSifreUyari` (`role="alert"`) ile duyurulur. */
+#uyeSifreForm .alan :is(input, select):is(:user-invalid, [aria-invalid="true"]) {
+  border-color: var(--red);
+  background: var(--red-bg);
+  box-shadow: 0 0 0 3px rgba(180, 35, 24, .12);
+}
 .form-izgara { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
 /* `display: grid` kuralı tarayıcının `[hidden] { display: none }` varsayılanını
    ezdiği için pilot modda gizlenen ızgara (FAZ-3.5 / B-4) açık kural ister. */

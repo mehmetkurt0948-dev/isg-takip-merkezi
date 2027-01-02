@@ -1562,6 +1562,130 @@ async function pilotGiris(kurulum) {
     .test(uygulamaKaynak),
     'T23: kaynak sözleşmesi — `yenile()` menüyü `ciz()`ten önce tazeler');
 
+  /* --- T24: FAZ-4.1c (görevlendirme aynası) — K-4'ten geçen `isg_uyelik_isyeri`
+     ataması yerel işyeri kaydının `uzmanGorevlendirmeleri` listesine yansıtılır.
+     `yetki.js` `yazmaModu()` doğrudan yazma kararını işyeri kaydındaki aktif
+     görevlendirmeden + hesabın uzman sınıfından (`kullanici.uzmanSinifi`) okur;
+     ayna yazılmadığında uzman kendi işyerinde "onay mercii yok" yoluna düşer.
+     Ayna fail-closed'dur: kapsam dışı, süresi dolmuş, sınıfı yetersiz ya da
+     yerel karşılığı olmayan atama doğrudan yazma hakkı ÜRETMEZ. */
+  const t24 = pencereKur();
+  t24.durum.uyelikSatirlari = [uyelik20('yetkili', { nitelik: 'isgUzmani', uzman_sinifi: 'A' })];
+  t24.durum.isyeriSatirlari = ikiIsyeri20;
+  t24.durum.isyeriAtamaSatirlari = [gecerliAtama20(ISYERI_UUID)];
+  await pilotGiris(t24);
+  await bekle(220);
+  const t24Isyerleri = t24.ISG.depo.al().isyerleri || [];
+  const t24Isyeri = t24Isyerleri.filter((i) => i && i.bulutUuid === ISYERI_UUID)[0];
+  const t24Atanmayan = t24Isyerleri.filter((i) => i && i.bulutUuid === ISYERI_C_UUID)[0];
+  const t24Kimlik = 'pilot-' + AUTH_UID;
+  const t24Benim = function (isyeri) {
+    return ((isyeri && isyeri.uzmanGorevlendirmeleri) || [])
+      .filter((a) => a && String(a.kullaniciId) === t24Kimlik);
+  };
+  const t24Kendi = t24Benim(t24Isyeri);
+  ok(!!t24Isyeri && t24Kendi.length === 1 && t24Kendi[0].aktif === true &&
+    t24Kendi[0].gorevSinifi === 'A' &&
+    t24Kendi[0].baslangic === '' && t24Kendi[0].bitis === '',
+    'T24a: K-4 ataması yerel işyeri kaydının uzmanGorevlendirmeleri listesine yansıtıldı',
+    JSON.stringify(t24Kendi));
+  ok(!!t24Atanmayan && t24Benim(t24Atanmayan).length === 0,
+    'T24a: kapsam dışı işyerine görevlendirme yazılmadı (fail-closed)',
+    JSON.stringify(t24Atanmayan && t24Atanmayan.uzmanGorevlendirmeleri));
+  ok(t24.ISG.yetki.yazmaModu(t24Isyeri.id) === 'dogrudan' &&
+    t24.ISG.yetki.degistirebilir(t24Isyeri.id) === true,
+    'T24a: sınıf eşiğini karşılayan aktif görevlendirme yazmaModu=dogrudan üretir (onay kuyruğu değil)',
+    JSON.stringify({
+      mod: t24.ISG.yetki.yazmaModu(t24Isyeri.id),
+      kapsam: t24.ISG.yetki.kapsam()
+    }));
+
+  /* T24b: idempotent — aynı satırla ikinci eşitleme yazma yapmaz. */
+  const depo24 = t24.ISG.depo;
+  const kaydetAsil24 = depo24.kaydet;
+  let kaydetSayisi24 = 0;
+  depo24.kaydet = function () { kaydetSayisi24 += 1; return kaydetAsil24.apply(this, arguments); };
+  const tekrar24 = await t24.ISG.bulut.pilot.atamaEsitle([gecerliAtama20(ISYERI_UUID)]);
+  depo24.kaydet = kaydetAsil24;
+  ok(!!tekrar24 && tekrar24.degisen === 0 && tekrar24.degisti === false &&
+    kaydetSayisi24 === 0,
+    'T24b: ikinci eşitleme idempotent (degisen 0, depo.kaydet() çağrılmadı)',
+    JSON.stringify({ tekrar24, kaydetSayisi24 }));
+
+  /* T24c: başka hesabın görevlendirme satırına dokunulmaz. */
+  t24Isyeri.uzmanGorevlendirmeleri = (t24Isyeri.uzmanGorevlendirmeleri || []).concat([{
+    kullaniciId: 'u-baska-hesap', aktif: true, gorevSinifi: 'A', baslangic: '', bitis: ''
+  }]);
+  const birlikte24 = await t24.ISG.bulut.pilot.atamaEsitle([gecerliAtama20(ISYERI_UUID)]);
+  const liste24 = t24Isyeri.uzmanGorevlendirmeleri || [];
+  ok(!!birlikte24 && birlikte24.degisen === 0 && liste24.length === 2 &&
+    liste24.some((a) => a.kullaniciId === 'u-baska-hesap') &&
+    t24Benim(t24Isyeri).length === 1,
+    'T24c: başka hesabın görevlendirmesi korunur, hesabın kendi aynası tek satırda kalır',
+    JSON.stringify(liste24));
+
+  /* T24d: yerel karşılığı olmayan uuid ne kapsam ne görevlendirme üretir;
+     kapsam dışına çıkan işyerindeki ESKİ ayna da silinir (hayalet kayıt yok). */
+  const eslesmeyen24 = await t24.ISG.bulut.pilot.atamaEsitle([gecerliAtama20(ISYERI_D_UUID)]);
+  ok(!!eslesmeyen24 && eslesmeyen24.atanan === 0 && t24.ISG.yetki.kapsam().length === 0 &&
+    t24Benim(t24Isyeri).length === 0 && t24Benim(t24Atanmayan).length === 0 &&
+    (t24Isyeri.uzmanGorevlendirmeleri || []).some((a) => a.kullaniciId === 'u-baska-hesap'),
+    'T24d: eşleşmeyen uuid reddedildi, eski ayna silindi, başka hesabın satırı korundu',
+    JSON.stringify({ eslesmeyen24, kapsam: t24.ISG.yetki.kapsam().length }));
+
+  /* T24e: süresi dolmuş / kapatılmış atama aynayı SİLER ve yazma hakkı vermez. */
+  await t24.ISG.bulut.pilot.atamaEsitle([gecerliAtama20(ISYERI_UUID)]);
+  const geriGeldi24 = t24Benim(t24Isyeri).length === 1;
+  const suresi24 = await t24.ISG.bulut.pilot.atamaEsitle([{
+    isyeri_id: ISYERI_UUID, erisim_izni: true, aktif_gorevlendirme: false
+  }]);
+  ok(geriGeldi24 && !!suresi24 && suresi24.degisen === 1 &&
+    t24Benim(t24Isyeri).length === 0 &&
+    t24.ISG.yetki.yazmaModu(t24Isyeri.id) !== 'dogrudan',
+    'T24e: pasif atama aynayı sildi, doğrudan yazma hakkı kalmadı',
+    JSON.stringify({ suresi24, ayna: t24Benim(t24Isyeri) }));
+
+  /* T24f: sınıf eşiğini karşılamayan (C / tehlikeli) görevlendirme yazılır ama
+     doğrudan yazma hakkı vermez; sınıfı bilinmeyen hesapta ayna sınıfı '' kalır. */
+  const t24b = pencereKur();
+  t24b.durum.uyelikSatirlari = [uyelik20('yetkili', { nitelik: 'isgUzmani', uzman_sinifi: 'C' })];
+  t24b.durum.isyeriSatirlari = ikiIsyeri20;
+  t24b.durum.isyeriAtamaSatirlari = [gecerliAtama20(ISYERI_UUID)];
+  await pilotGiris(t24b);
+  await bekle(220);
+  const t24bIsyeri = (t24b.ISG.depo.al().isyerleri || [])
+    .filter((i) => i && i.bulutUuid === ISYERI_UUID)[0];
+  const t24bKendi = t24Benim(t24bIsyeri);
+  ok(!!t24bIsyeri && t24bKendi.length === 1 && t24bKendi[0].gorevSinifi === 'C' &&
+    t24b.ISG.yetki.yazmaModu(t24bIsyeri.id) !== 'dogrudan',
+    'T24f: sınıf eşiğini karşılamayan görevlendirme doğrudan yazma hakkı vermez',
+    JSON.stringify({ ayna: t24bKendi, mod: t24b.ISG.yetki.yazmaModu(t24bIsyeri.id) }));
+
+  const t24c = pencereKur();
+  t24c.durum.uyelikSatirlari = [uyelik20('yetkili', { nitelik: 'isgUzmani', uzman_sinifi: null })];
+  t24c.durum.isyeriSatirlari = ikiIsyeri20;
+  t24c.durum.isyeriAtamaSatirlari = [gecerliAtama20(ISYERI_UUID)];
+  await pilotGiris(t24c);
+  await bekle(220);
+  const t24cIsyeri = (t24c.ISG.depo.al().isyerleri || [])
+    .filter((i) => i && i.bulutUuid === ISYERI_UUID)[0];
+  const t24cKendi = t24Benim(t24cIsyeri);
+  ok(!!t24cIsyeri && t24cKendi.length === 1 && t24cKendi[0].gorevSinifi === '' &&
+    t24c.ISG.yetki.yazmaModu(t24cIsyeri.id) !== 'dogrudan',
+    'T24f: uzman sınıfı bilinmeyen hesapta ayna sınıfı boş kalır (uydurma sınıf yok)',
+    JSON.stringify({ ayna: t24cKendi, mod: t24c.ISG.yetki.yazmaModu(t24cIsyeri.id) }));
+
+  /* T24g: kaynak sözleşmesi — ayna `depo.js` içinde yazılır, `bulut.js` yalnız
+     K-4 süzgecinden geçen satırları taşır; sınıf tek kaynaktan gelir. */
+  ok(/ISG\.depo\.pilotAtamaEsitle = function \(kullaniciId, yerelIsyeriIds, gorevlendirmeler\)/
+    .test(depoKaynak) &&
+    /pilotGorevlendirmeleriEsitle\(veri, kullanici, kimlik, istenen, gorevlendirmeler\)/
+      .test(depoKaynak),
+    'T24g: kaynak sözleşmesi — ayna depo katmanında yazılır');
+  ok(/yerel\.pilotAtamaEsitle\(kimlik, yerelIds, atamalar\)/.test(bulutKaynak) &&
+    /function pilotYerelAtamaSatirlari\(satirlar\)/.test(bulutKaynak),
+    'T24g: kaynak sözleşmesi — bulut katmanı K-4 satırlarını yerel kimliğe çevirip depoya verir');
+
   console.log(process.exitCode ? 'SONUC: FAIL' : 'SONUC: PASS');
   hepsiniKapat();
   process.exit(process.exitCode || 0);

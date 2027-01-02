@@ -242,6 +242,15 @@
     osgbKapsamTemizle();
     oturumKaydi = null;
     oturumYaz(null);
+    /* P0: sağlık kasası (parola korumalı kişisel sağlık verisi) oturum
+       kapanınca bu cihazda BIRAKILMAZ. Kasa anahtarı `isgtakip.saglik.kasa`
+       altında, cihaz sırrıyla şifreli tutulur; oturum kapandıktan sonra
+       erişilebilir kalması, aynı tarayıcıyı kullanan başka bir hesabın
+       veriye uzanmasına yol açabilir. Silme başarısız olsa bile oturum
+       kapanışı engellenmez (depolama kapalı olabilir). */
+    try {
+      if (global.localStorage) { global.localStorage.removeItem('isgtakip.saglik.kasa'); }
+    } catch (e) { /* depolama erişilemezse sessiz geç */ }
     if (o) {
       D.denetimEkle({
         tur: 'cikis', islem: 'oturumKapat', kullaniciId: o.kullaniciId,

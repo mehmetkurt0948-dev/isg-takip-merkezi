@@ -11,6 +11,11 @@
      - DSP: yazma/silme/disa aktarma/karar RET (ayri onay olmadan fail-closed)
      - Niteliksiz yetkili: ham depo yazma/silme RET (YE-102 kapanisi)
      - saglikIzin(eylem, isyeri) ile SAGLIK_ISLEMLERI depo kapisi esdegerligi
+     - F3: oturumKapat() saglik kasasi anahtarini (`isgtakip.saglik.kasa`)
+       bu cihazdan siler; bu yuzden hesap gecisinden sonra "reddedilen silme
+       kaydi bozmadi" olcutu ham anahtarda tohum aramakla degil, cagrinin
+       kasayi hic degistirmemesi (once === sonra) + kaydin bellekteki kasada
+       durmasi ile olculur (bkz. reddedilenSilmeOlcumu)
      - P0-B.2d: depo talep listesi (yetki.js), onay kuyrugu ekrani
        (sayfalar-rapor.js) ve duzenlemeTalepEt (saglik-takip.js) on kapilari
        `saglikKarar` tek karar noktasina baglidir; `rol.yonetir` kalmaz
@@ -195,7 +200,57 @@ ok(hekim && hekim.nitelik === 'isyeriHekimi' && hekim.belgeBitis === '2099-12-31
   '0) hekim fiksturu nitelik + belge bitisi ile yuklendi',
   hekim ? JSON.stringify({ n: hekim.nitelik, b: hekim.belgeBitis }) : 'yok');
 
-function hamKasa() { return String(pencere.localStorage.getItem('isgtakip.saglik.kasa') || ''); }
+var KASA_ANAHTARI = 'isgtakip.saglik.kasa';
+function hamKasa() { return String(pencere.localStorage.getItem(KASA_ANAHTARI) || ''); }
+
+/* F3 (yetki.js `oturumKapat`): oturum kapaninca saglik kasasi anahtari bu
+   cihazdan SILINIR. Bu yuzden hesap gecisinden sonra ham anahtar bostur ve
+   "reddedilen silme kaydi bozmadi" olcutu ham anahtarda tohum aramakla
+   degil, reddedilen cagrinin kasayi HIC DEGISTIRMEMESI (once === sonra) ve
+   kaydin bellekteki kasada durmasi ile olculur. Gecis sonrasi bos anahtara,
+   degismemesi beklenen kontrollu bir test fiksturu konur: yetkili bir silme
+   deponun bellek kasasini serilestirip yazacagi icin fiksturu EZERDI
+   (once !== sonra); reddedilen silme tek bayt degistirmez. Fikstur yalniz
+   olcum icindir (uygulama verisi degildir) ve sonraki hesap gecisinde F3 ile
+   zaten silinir. Ham anahtar kaydi zaten tasiyorsa fikstur kurulmaz, dogal
+   anlik goruntu karsilastirilir. */
+function kasaFiksturu() {
+  return JSON.stringify({
+    kayitlar: TUM_ISYERLERI.map(function (iy) {
+      return {
+        id: 'sk-seed-' + iy, personelId: 'p-az', isyeriId: iy,
+        tarih: '2026-05-05', doktor: 'Dr. Tohum'
+      };
+    }),
+    talepler: [],
+    olcumFiksturu: true
+  });
+}
+function reddedilenSilmeOlcumu(kayitId, silmeFn) {
+  var once = hamKasa();
+  if (once.indexOf(kayitId) < 0) {
+    once = kasaFiksturu();
+    pencere.localStorage.setItem(KASA_ANAHTARI, once);
+  }
+  var hata = hataMetni(silmeFn);
+  var sonra = hamKasa();
+  return {
+    hata: hata,
+    kasaAyni: sonra === once,
+    kasadaDuruyor: sonra.indexOf(kayitId) >= 0
+  };
+}
+/* Kasa okumasi rolden bagimsiz DEGILDIR: `depo.saglikTakipBul` okuma
+   kapisinda yetkisiz rolde null doner (yetki.js SAGLIK_OKUMA_BOS). Bu yuzden
+   "kayit gercekten duruyor" kaniti hekim oturumunda, toplu olarak verilir
+   (bkz. "Silme reddi regresyon" satiri). */
+function silmeReddiGectiMi(olcum) {
+  return !!olcum.hata && olcum.kasaAyni && olcum.kasadaDuruyor;
+}
+function silmeReddiKaniti(olcum) {
+  return 'kasaAyni=' + olcum.kasaAyni + ', kasadaDuruyor=' + olcum.kasadaDuruyor +
+    ', hata=' + (olcum.hata || 'yok');
+}
 
 /* Tohum kayitlar: yalniz izinli hekim oturumuyla yazilir. Silme sinamalari bu
    kayitlar uzerinden yapilir; reddedilen silme kaydi bozmamalidir. */
@@ -207,6 +262,29 @@ TUM_ISYERLERI.forEach(function (iy) {
 });
 ok(TUM_ISYERLERI.every(function (iy) { return hamKasa().indexOf('sk-seed-' + iy) >= 0; }),
   '1) hekim tohum kayitlari kasaya yazabildi (olumlu taban)');
+
+/* 1b) F3 kilidi: oturumKapat() saglik kasasi anahtarini bu cihazda birakmaz.
+   Bu davranis GEVSETILMEZ; yalnizca olcum bicimini belirler (bkz.
+   reddedilenSilmeOlcumu): hesap gecisinden sonra ham anahtar bos olabilir,
+   bu yuzden silme reddi "once === sonra" ilkesiyle olculur. */
+console.log('\n1b) F3: oturumKapat() saglik kasasi anahtarini temizler');
+ok(!!Y.oturum() && hamKasa().indexOf('sk-seed-iy-az') >= 0,
+  'F3 hazirlik: oturum acikken ham kasa anahtari dolu');
+var kasaKapanmaOncesi = hamKasa();
+var kapatmaSonucu = Y.oturumKapat();
+ok(kapatmaSonucu === null && Y.oturum() === null,
+  'F3: oturumKapat() oturumu kapatir');
+ok(kasaKapanmaOncesi.length > 0 && pencere.localStorage.getItem(KASA_ANAHTARI) === null,
+  'F3: oturumKapat() sonrasi isgtakip.saglik.kasa anahtari cihazda YOK',
+  String(pencere.localStorage.getItem(KASA_ANAHTARI)));
+ok(hamKasa() === '',
+  'F3: ham kasa okumasi bos (anahtar silindi, bosaltilmadi)');
+/* F3 yalnizca cihaz anahtarini siler; bellekteki kasada kayitlar kalir.
+   Kanit yetkili rolde (hekim) okunarak verilir: okuma kapisi yetkisiz rolde
+   zaten bos doner, o yuzden burada rol dogru secilmelidir. */
+girisYap(hekim);
+ok(!!D.saglikTakipBul('sk-seed-iy-az'),
+  'F3: oturum kapaninca bellek kasasindaki kayit kaybolmaz (hekim oturumuyla okundu)');
 
 /* 2) K-03: Sistem Yoneticisi ve OSGB Muduru saglik verisine ERISEMEZ. */
 console.log('\n2) K-03: sistem yoneticisi ve OSGB muduru saglik verisi kapsami disinda');
@@ -232,9 +310,12 @@ console.log('\n2) K-03: sistem yoneticisi ve OSGB muduru saglik verisi kapsami d
   });
   ok(!!yazmaHatasi && hamKasa().indexOf('sk-k03-' + aktor.id) < 0,
     'K-03: ' + etiket + ' ham depo yazmasi reddedildi, kasa degismedi', yazmaHatasi);
-  var silmeHatasi = hataMetni(function () { D.saglikTakipSil('sk-seed-iy-az'); });
-  ok(!!silmeHatasi && hamKasa().indexOf('sk-seed-iy-az') >= 0,
-    'K-03: ' + etiket + ' ham depo silmesi reddedildi, kayit duruyor', silmeHatasi);
+  var silmeOlcum = reddedilenSilmeOlcumu('sk-seed-iy-az', function () {
+    D.saglikTakipSil('sk-seed-iy-az');
+  });
+  ok(silmeReddiGectiMi(silmeOlcum),
+    'K-03: ' + etiket + ' ham depo silmesi reddedildi, kasa hic degismedi (once === sonra), kayit duruyor',
+    silmeReddiKaniti(silmeOlcum));
   var kitapHatasi = hataMetni(function () { D.saglikCalismaKitabiKaydet('iy-az', { sifreli: 'x' }); });
   ok(!!kitapHatasi, 'K-03: ' + etiket + ' calisma kitabi yazmasi reddedildi', kitapHatasi);
 });
@@ -318,9 +399,12 @@ var yonYazma = hataMetni(function () {
 });
 ok(!!yonYazma && hamKasa().indexOf('sk-yon') < 0,
   'K-02: niteliksiz yonetici ham depo yazamaz', yonYazma);
-var yonSilme = hataMetni(function () { D.saglikTakipSil('sk-seed-iy-az'); });
-ok(!!yonSilme && hamKasa().indexOf('sk-seed-iy-az') >= 0,
-  'K-02: niteliksiz yonetici ham depo silemez', yonSilme);
+var yonSilme = reddedilenSilmeOlcumu('sk-seed-iy-az', function () {
+  D.saglikTakipSil('sk-seed-iy-az');
+});
+ok(silmeReddiGectiMi(yonSilme),
+  'K-02: niteliksiz yonetici ham depo silemez, kasa once === sonra, kayit kasada duruyor',
+  silmeReddiKaniti(yonSilme));
 var yonServis = hataMetni(function () {
   ISG.saglikTakip.kaydet({
     personelId: 'p-az', isyeriId: 'iy-az', tarih: '2026-06-05', doktor: 'Dr. Test', sonMuayene: 'Elverisli'
@@ -359,9 +443,12 @@ var uzmanYazma = hataMetni(function () {
 });
 ok(uzmanYazma === '' && hamKasa().indexOf('sk-uz-a') >= 0,
   'K-01: uzman ham depo eklemesi basarili', uzmanYazma);
-var uzmanSilme = hataMetni(function () { D.saglikTakipSil('sk-uz-a'); });
-ok(!!uzmanSilme && hamKasa().indexOf('sk-uz-a') >= 0,
-  'K-01: uzman ham depo silemez', uzmanSilme);
+var uzmanSilme = reddedilenSilmeOlcumu('sk-uz-a', function () {
+  D.saglikTakipSil('sk-uz-a');
+});
+ok(silmeReddiGectiMi(uzmanSilme),
+  'K-01: uzman ham depo silemez, kasa once === sonra, kayit kasada duruyor',
+  silmeReddiKaniti(uzmanSilme));
 
 girisYap(uzmanC);
 ok(Y.saglikIzin('ekle', 'iy-az') === true,
@@ -393,8 +480,12 @@ var dspYazma = hataMetni(function () {
   D.saglikTakipKaydet({ id: 'sk-dsp', personelId: 'p-az', isyeriId: 'iy-az', tarih: '2026-06-07' });
 });
 ok(!!dspYazma && hamKasa().indexOf('sk-dsp') < 0, 'DSP: ham depo yazamaz', dspYazma);
-var dspSilme = hataMetni(function () { D.saglikTakipSil('sk-seed-iy-az'); });
-ok(!!dspSilme && hamKasa().indexOf('sk-seed-iy-az') >= 0, 'DSP: ham depo silemez', dspSilme);
+var dspSilme = reddedilenSilmeOlcumu('sk-seed-iy-az', function () {
+  D.saglikTakipSil('sk-seed-iy-az');
+});
+ok(silmeReddiGectiMi(dspSilme),
+  'DSP: ham depo silemez, kasa once === sonra, kayit kasada duruyor',
+  silmeReddiKaniti(dspSilme));
 
 girisYap(yetkili);
 ok(Y.saglikGoruntule() === false,
@@ -406,11 +497,23 @@ var yetkiliYazma = hataMetni(function () {
 });
 ok(!!yetkiliYazma && hamKasa().indexOf('sk-yetkili') < 0,
   'YE-102: niteliksiz yetkili ham depo yazamaz (eski genel istisna kaldirildi)', yetkiliYazma);
-var yetkiliSilme = hataMetni(function () { D.saglikTakipSil('sk-seed-iy-az'); });
-ok(!!yetkiliSilme && hamKasa().indexOf('sk-seed-iy-az') >= 0,
-  'YE-102: niteliksiz yetkili ham depo silemez', yetkiliSilme);
+var yetkiliSilme = reddedilenSilmeOlcumu('sk-seed-iy-az', function () {
+  D.saglikTakipSil('sk-seed-iy-az');
+});
+ok(silmeReddiGectiMi(yetkiliSilme),
+  'YE-102: niteliksiz yetkili ham depo silemez, kasa once === sonra, kayit kasada duruyor',
+  silmeReddiKaniti(yetkiliSilme));
 
 girisYap(hekim);
+/* Toplu "kayit duruyor" kaniti: yukaridaki butun reddedilen silme
+   denemelerinden sonra tohum kayitlari ve uzman eklemesi bellekteki kasada
+   duruyor. Okuma kapisi yetkisiz rolde bos dondugu icin kanit hekim
+   oturumunda alinir; F3 geregi ham anahtar bu oturumda bostur. */
+ok(['sk-seed-iy-az', 'sk-seed-iy-tehlike', 'sk-seed-iy-cok', 'sk-seed-iy-disi', 'sk-uz-a']
+  .every(function (id) { return !!D.saglikTakipBul(id); }),
+  'Silme reddi regresyon: reddedilen silmelerden sonra kayitlar bellekteki kasada duruyor',
+  ['sk-seed-iy-az', 'sk-seed-iy-tehlike', 'sk-seed-iy-cok', 'sk-seed-iy-disi', 'sk-uz-a']
+    .filter(function (id) { return !D.saglikTakipBul(id); }).join(','));
 var kitapOk = hataMetni(function () { D.saglikCalismaKitabiKaydet('iy-az', { sifreli: 'x' }); });
 ok(kitapOk === '', 'K-02: hekim calisma kitabi yazabiliyor (saglikKarar kullaniliyor)', kitapOk);
 ok(hataMetni(function () { D.saglikCalismaKitabiSil('iy-az'); }) === '',
