@@ -2198,9 +2198,10 @@ function bekle(ms) {
   const kullanimlar = Array.from(doc.querySelectorAll('use[href]')).map((u) => u.getAttribute('href'));
   const eksikIkon = kullanimlar.filter((h) => !doc.querySelector(h));
   kontrol('SVG ikon referansları geçerli', eksikIkon.length === 0, eksikIkon.slice(0, 3).join(', '));
-  kontrol('Diyalog sayısı 23', doc.querySelectorAll('dialog').length === 23, String(doc.querySelectorAll('dialog').length));
+  kontrol('Diyalog sayısı 24', doc.querySelectorAll('dialog').length === 24, String(doc.querySelectorAll('dialog').length));
   kontrol('FAZ-4.1 ekip üye ekleme diyaloğu var', !!doc.getElementById('uyeEkleDiyalog'));
   kontrol('FAZ-4.4 ekip üye düzenleme diyaloğu var', !!doc.getElementById('uyeDuzenleDiyalog'));
+  kontrol('FAZ-4.5 ekip üye şifre yenileme diyaloğu var', !!doc.getElementById('uyeSifreDiyalog'));
   kontrol('FAZ-4.3 hazır çalışma planı diyaloğu var', !!doc.getElementById('planHazirDiyalog'));
   kontrol('Sağlık içe aktarma diyaloğu var', !!doc.getElementById('saglikTopluDiyalog'));
   kontrol('Hazır kontrol listesi diyaloğu var', !!doc.getElementById('listeDiyalog'));
